@@ -955,6 +955,8 @@ try:
         check(wait_until(pg, 'window.__remote.shapeList().length === 4', 5), 'Ctrl+Shift+Z redoes')
         pg.click('#undo')
         check(wait_until(pg, 'window.__remote.shapeList().length === 3', 5) and pg.is_enabled('#redo'), 'Undo again: Redo lit')
+        wtap(pg, 700, 520)
+        check(pg.is_enabled('#redo') and pg.evaluate('window.__remote.shapeList().length') == 3, 'a tap on empty paper (nothing drawn) keeps Redo lit')
         pg.click('#snap')
         # dims and holes snap to shapes
         pg.click('#dim'); pg.click('#dimbar button[data-dk="s"]')

@@ -265,8 +265,8 @@
     // dimensions live on the hand sketch only (not on a frozen still)
     R.dimList = function () { return R.list(R.dims); };
 
-    function guardOnly() { if (!R.canDraw()) throw new Error('nopen'); }
-    function guard() { guardOnly(); fresh(); }   // every change except Undo and Redo empties the Redo list
+    function guard() { if (!R.canDraw()) throw new Error('nopen'); }
+    // fresh() (empty Redo) runs right where a drawing change is written, so a stray tap that writes nothing keeps Redo
     R.addStroke = function (pts, color, layer) {
       guard();
       pts = N.thin(pts);
@@ -274,10 +274,10 @@
       var k = ref.child(SP(layer)).push().key;
       var o = { p: N.packPts(pts), t: Date.now() };
       if (color === 'r') o.c = 'r';
-      ref.child(SP(layer) + '/' + k).set(o);
+      fresh(); ref.child(SP(layer) + '/' + k).set(o);
       return k;
     };
-    R.moveStroke = function (id, pts, layer) { guard(); if (SS(layer)[id]) return ref.child(SP(layer) + '/' + id + '/p').set(N.packPts(pts)); };
+    R.moveStroke = function (id, pts, layer) { guard(); if (SS(layer)[id]) { fresh(); return ref.child(SP(layer) + '/' + id + '/p').set(N.packPts(pts)); } };
     R.addLabel = function (text, x, y, size, color, layer) {
       guard();
       text = String(text || '').slice(0, 40);
@@ -285,7 +285,7 @@
       var k = ref.child(LP(layer)).push().key;
       var o = { x: Math.round(x), y: Math.round(y), z: Math.max(4, Math.round(size)), w: text, t: Date.now() };
       if (color === 'r') o.c = 'r';
-      ref.child(LP(layer) + '/' + k).set(o);
+      fresh(); ref.child(LP(layer) + '/' + k).set(o);
       return k;
     };
     // tap a label to change its text; empty text removes it
@@ -293,6 +293,7 @@
       guard();
       if (!LS(layer)[id]) return null;
       text = String(text || '').slice(0, 40);
+      fresh();
       return text.trim() ? ref.child(LP(layer) + '/' + id + '/w').set(text) : ref.child(LP(layer) + '/' + id).remove();
     };
     // "Hole": add one (h = {k, s, f, d, x, y, g}); move it; change a whole group's kind/size/fit/depth
@@ -304,10 +305,10 @@
       if (!o.f) delete o.f;
       if (!o.d) delete o.d;
       var k = ref.child('ho').push().key;
-      ref.child('ho/' + k).set(o);
+      fresh(); ref.child('ho/' + k).set(o);
       return k;
     };
-    R.moveHole = function (id, x, y) { guard(); if (R.holes[id]) return ref.child('ho/' + id).update({ x: Math.round(x), y: Math.round(y) }); };
+    R.moveHole = function (id, x, y) { guard(); if (R.holes[id]) { fresh(); return ref.child('ho/' + id).update({ x: Math.round(x), y: Math.round(y) }); } };
     R.setHoleGroup = function (g, h) {
       guard();
       var u = {}, n = 0;
@@ -318,7 +319,7 @@
         if (!c) return;
         u['ho/' + id + '/k'] = c.k; u['ho/' + id + '/s'] = c.s; u['ho/' + id + '/f'] = c.f || null; u['ho/' + id + '/d'] = c.d || null; n++;
       });
-      if (n) ref.update(u);
+      if (n) { fresh(); ref.update(u); }
       return n;
     };
     // basic shapes (N-66): add one (sh = {k, p: [a, b], c}); move it (its 2 points)
@@ -329,11 +330,11 @@
       if (!o) return null;
       var k = ref.child('sh').push().key, rec = { k: o.k, p: N.packPts(o.p), t: Date.now() };
       if (o.c === 'r') rec.c = 'r';
-      ref.child('sh/' + k).set(rec);
+      fresh(); ref.child('sh/' + k).set(rec);
       return k;
     };
-    R.moveShape = function (id, p) { guard(); if (R.shapes[id]) return ref.child('sh/' + id + '/p').set(N.packPts(p)); };
-    R.moveLabel = function (id, x, y, layer) { guard(); if (LS(layer)[id]) return ref.child(LP(layer) + '/' + id).update({ x: Math.round(x), y: Math.round(y) }); };
+    R.moveShape = function (id, p) { guard(); if (R.shapes[id]) { fresh(); return ref.child('sh/' + id + '/p').set(N.packPts(p)); } };
+    R.moveLabel = function (id, x, y, layer) { guard(); if (LS(layer)[id]) { fresh(); return ref.child(LP(layer) + '/' + id).update({ x: Math.round(x), y: Math.round(y) }); } };
     // "Dim": add one (d = {k, p, q, z, v}); move it (its q); set or clear its typed value
     R.addDim = function (d) {
       guard();
@@ -342,10 +343,10 @@
       var o = { k: d.k, p: N.packPts(d.p), q: N.packPts([d.q]), z: Math.max(4, Math.round(+d.z || 20)), t: Date.now() };
       var v = String(d.v || '').trim().slice(0, 20);
       if (v) o.v = v;
-      ref.child('dm/' + k).set(o);
+      fresh(); ref.child('dm/' + k).set(o);
       return k;
     };
-    R.moveDim = function (id, q) { guard(); if (R.dims[id]) return ref.child('dm/' + id + '/q').set(N.packPts([q])); };
+    R.moveDim = function (id, q) { guard(); if (R.dims[id]) { fresh(); return ref.child('dm/' + id + '/q').set(N.packPts([q])); } };
     // unit: the in | mm toggle when it was typed ('in' is kept as u; mm is the default)
     R.setDimValue = function (id, text, unit) {
       guard();
@@ -353,7 +354,7 @@
       var v = String(text || '').trim().slice(0, 20), u = {};
       u['dm/' + id + '/v'] = v || null;
       u['dm/' + id + '/u'] = v && unit === 'in' && R.dims[id].k !== 'g' ? 'in' : null;
-      return ref.update(u);
+      fresh(); return ref.update(u);
     };
     // dIds: dimensions to remove (hand sketch only)
     R.erase = function (sIds, lIds, layer, dIds, hIds, shIds) {
@@ -364,11 +365,11 @@
       if (layer !== 'f') (hIds || []).forEach(function (id) { if (R.holes[id]) { u['ho/' + id] = null; n++; } });
       (sIds || []).forEach(function (id) { if (SS(layer)[id]) { u[SP(layer) + '/' + id] = null; n++; } });
       (lIds || []).forEach(function (id) { if (LS(layer)[id]) { u[LP(layer) + '/' + id] = null; n++; } });
-      if (n) ref.update(u);
+      if (n) { fresh(); ref.update(u); }
       return n;
     };
     R.undo = function (layer) {
-      guardOnly();
+      guard();
       var all = R.strokeList(layer).map(function (s) { return [SP(layer), s]; }).concat(R.labelList(layer).map(function (l) { return [LP(layer), l]; }));
       if (layer !== 'f') all = all.concat(R.dimList().map(function (d) { return ['dm', d]; })).concat(R.holeList().map(function (h) { return ['ho', h]; }))
         .concat(R.shapeList().map(function (x) { return ['sh', x]; }));
@@ -385,20 +386,20 @@
       return !!top && R.canDraw() && (top.path === SP(layer) || top.path === LP(layer) || (layer !== 'f' && /^(dm|ho|sh)$/.test(top.path)));
     };
     R.redo = function (layer) {
-      guardOnly();
+      guard();
       if (!R.canRedo(layer)) return false;
       var top = redo.pop();
       onChange('redo');
       ref.child(top.path + '/' + top.id).set(JSON.parse(JSON.stringify(top.rec)));
       return true;
     };
-    R.clear = function (layer) { guard(); var u = {}; u[SP(layer)] = null; u[LP(layer)] = null; if (layer !== 'f') { u.dm = null; u.ho = null; u.sh = null; } return ref.update(u); };
+    R.clear = function (layer) { guard(); fresh(); var u = {}; u[SP(layer)] = null; u[LP(layer)] = null; if (layer !== 'f') { u.dm = null; u.ho = null; u.sh = null; } return ref.update(u); };
     // "Freeze and draw": a still of the 3D view becomes a temporary sheet for marks; Close removes it and its marks
-    R.freeze = function (src, w, h) { guard(); return ref.update({ fz: { src: src, w: Math.round(w), h: Math.round(h), by: me.name, at: TS }, fs: null, fl: null }); };
-    R.unfreeze = function () { guard(); return ref.update({ fz: null, fs: null, fl: null }); };
+    R.freeze = function (src, w, h) { guard(); fresh(); return ref.update({ fz: { src: src, w: Math.round(w), h: Math.round(h), by: me.name, at: TS }, fs: null, fl: null }); };
+    R.unfreeze = function () { guard(); fresh(); return ref.update({ fz: null, fs: null, fl: null }); };
     // "Start over": the whole room back to blank for everyone (sketch, still and marks, background, gray shape, model).
     // People, the pen, thickness and the request history for the home PC stay.
-    R.startOver = function () { guard(); return ref.update({ s: null, l: null, dm: null, ho: null, sh: null, fz: null, fs: null, fl: null, bg: null, raw: null, model: null, wait: null, chat: null }); };
+    R.startOver = function () { guard(); fresh(); return ref.update({ s: null, l: null, dm: null, ho: null, sh: null, fz: null, fs: null, fl: null, bg: null, raw: null, model: null, wait: null, chat: null }); };
     // background layer (not erasable): set, rescale/move, remove
     // w, h = picture size in its own px; sc = 1 once "Set scale" made it true to the grid
     R.setBg = function (bg) {
@@ -415,9 +416,9 @@
       return ref.child('bg').update(u);
     };
     R.clearBg = function () { guard(); return ref.child('bg').remove(); };
-    R.setDepth = function (d) { guardOnly(); d = Math.round(+d * 1000) / 1000; if (d > 0) return ref.child('d').set(d); };
+    R.setDepth = function (d) { guard(); d = Math.round(+d * 1000) / 1000; if (d > 0) return ref.child('d').set(d); };
     // passing the pen clears every pen request (they were asks of the old holder)
-    R.passPen = function (id) { guardOnly(); if (!R.people[id] || id === me.id) throw new Error('nobody'); return ref.update({ pen: id, pn: R.people[id].n, rq: null }); };
+    R.passPen = function (id) { guard(); if (!R.people[id] || id === me.id) throw new Error('nobody'); return ref.update({ pen: id, pn: R.people[id].n, rq: null }); };
     // "Request pen": anyone without the pen asks the holder; the entry goes away by itself if they drop out
     var rqRef = ref.child('rq/' + me.id);
     R.requestPen = function () {
@@ -435,7 +436,7 @@
         .sort(function (a, b) { return (a.at - b.at) || (a.id < b.id ? -1 : 1); });
     };
     R.answerRequest = function (id, yes) {
-      guardOnly();
+      guard();
       if (yes) return R.passPen(id);
       if (R.requests[id]) return ref.child('rq/' + id + '/no').set(1);
     };
@@ -454,7 +455,7 @@
     // req.type: 'sketch' (default) or 'markup' (marks on a frozen 3D still, or with over = 'drawing' marks on a
     // background drawing; either way the raw gray shape is left alone)
     R.makeIt3D = function (req) {
-      guardOnly();
+      guard();
       var type = req.type === 'markup' ? 'markup' : 'sketch';
       return ref.child('reqn').transaction(function (n) { return (+n || 0) + 1; }).then(function (r) {
         var n = +r.snapshot.val();
@@ -495,7 +496,7 @@
     // feature null = a plain reply from the chat box ('ask' only); the page offers that box to the pen holder only.
     // Writes req/<n> (no picture), the sender's line in the chat, wait (k = kind) and the index napkin/req/<CODE> = {n, at}.
     R.featureRequest = function (kind, req) {
-      if (kind === 'edit') guardOnly();
+      if (kind === 'edit') guard();
       else if (kind !== 'ask' || R.closed) throw new Error('badkind');
       if (kind === 'edit' && !req.feature) throw new Error('nofeature');
       var f = req.feature;
