@@ -23,6 +23,28 @@ input { font-size: 18px; padding: 6px; border-radius: 6px; border: 0; }
 .row { display: flex; gap: 8px; }
 .row input { flex: 1; min-width: 0; text-transform: uppercase; letter-spacing: 4px; font-family: Consolas, monospace; }
 #startMsg { min-height: 24px; color: #ffb37a; }
+/* N-56: sign in, recent parts, history */
+#start { overflow-y: auto; align-items: safe center; }
+#start.signed .guest { display: none !important; }
+#signin, #home { display: flex; flex-direction: column; gap: 10px; }
+#siPin { letter-spacing: 6px; font-family: Consolas, monospace; }
+#siPin::placeholder { letter-spacing: normal; font-family: Segoe UI, system-ui, sans-serif; }
+#siMsg, #hmsg { min-height: 20px; color: #aab4c0; font-size: 16px; }
+#siMsg.bad, #hmsg.bad { color: #ffb37a; }
+.hrow { align-items: center; justify-content: space-between; }
+#hello { font-size: 20px; color: #9fd3ff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#start button.big { font-size: 26px; padding: 18px; }
+#start #soBtn, #start #hclose { font-size: 16px; padding: 8px 12px; }
+.rtitle { color: #aab4c0; font-size: 15px; margin-bottom: 4px; }
+#recent, #hlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+#recent li button, #hlist li button { width: 100%; text-align: left; display: flex; flex-direction: column; gap: 2px; font-size: 18px !important; padding: 10px 12px !important; white-space: normal; background: #353b44; }
+#recent li .rn, #hlist li .rn { font-weight: 600; }
+#recent li .rm, #hlist li .rm { font-size: 14px; color: #aab4c0; }
+#recent:empty::after { content: 'No parts yet. Start a new drawing.'; color: #aab4c0; font-size: 15px; }
+#history { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: flex-start; justify-content: center; padding: 16px; overflow-y: auto; z-index: 6; }
+#history .card { max-height: calc(100dvh - 32px); }
+#hlist { overflow-y: auto; min-height: 0; }
+#hnone { color: #aab4c0; }
 
 /* app */
 #app { position: fixed; inset: 0; height: 100dvh; display: flex; flex-direction: column; }

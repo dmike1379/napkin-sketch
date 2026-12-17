@@ -487,6 +487,28 @@ finally:
     stub.srv.shutdown()
     shutil.rmtree(tmp, ignore_errors=True)
 
+log('N-56. proposed rules for sign-in (not published) and the page files')
+try:
+    old = json.load(open(os.path.join(ROOT, 'rules_proposed.json'), encoding='utf-8'))['rules']['napkin']
+    new = json.load(open(os.path.join(ROOT, 'rules_users_proposed.json'), encoding='utf-8'))['rules']['napkin']
+except Exception as e:
+    old, new = {}, {}
+    check(False, 'rules files load as JSON: %s' % e)
+check(bool(old) and new.get('rooms') == old.get('rooms') and new.get('req') == old.get('req') and sorted(new) == sorted(list(old) + ['users']),
+      'rules_users_proposed.json = today\'s napkin rules (rooms, req unchanged) + users only')
+u = (new.get('users') or {}).get('$u') or {}
+check('.read' not in (new.get('users') or {}) and '.write' not in (new.get('users') or {}), 'nobody can list napkin/users (no read at the parent)')
+check('$u.matches(/^[a-z0-9_]{1,20}$/)' in u.get('.read', '') and 'newData.exists()' in u.get('.write', ''), 'one user record readable/writable by its key; a record cannot be deleted')
+check("hasChildren(['name', 'salt', 'pinHash'])" in u.get('.validate', '') and 'length === 64' in u.get('pinHash', {}).get('.validate', '')
+      and 'newData.val() === data.val()' in u.get('pinHash', {}).get('.validate', '') and 'newData.val() === data.val()' in u.get('salt', {}).get('.validate', ''),
+      'pinHash must be 64 characters; salt and hash cannot be changed once set')
+check(u.get('$other', {}).get('.validate') is False and (u.get('rooms', {}).get('$code', {}).get('$other', {}).get('.validate') is False)
+      and 'length <= 60' in u.get('rooms', {}).get('$code', {}).get('name', {}).get('.validate', '') and 'length <= 20' in u.get('name', {}).get('.validate', ''),
+      'only known fields, with size limits (name 20, part name 60)')
+sw = open(os.path.join(ROOT, 'sw.js'), encoding='utf-8').read()
+html = open(os.path.join(ROOT, 'index.html'), encoding='utf-8').read()
+check("VERSION = 'v10'" in sw and "'js/users.js'" in sw and 'src="js/users.js"' in html, 'sw.js is v10 and caches js/users.js; the page loads it')
+
 log('%d PASS, %d FAIL' % (passes[0], len(fails)))
 log('ALL PASSED' if not fails else 'FAILED %d' % len(fails))
 log('DONE')

@@ -21,6 +21,7 @@
 </script>
 <script src="js/logic.js"></script>
 <script src="js/room.js"></script>
+<script src="js/users.js"></script>
 <script src="js/firebase_config.js"></script>
 </head>
 <body>
@@ -28,15 +29,40 @@
   <div class="card">
     <h1>Napkin Sketch</h1>
     <p class="sub">Sketch together on grid paper, then turn it into a 3D part.</p>
-    <label for="name">Your name (required)</label>
-    <input id="name" maxlength="20" autocomplete="nickname" placeholder="Type your name">
-    <button id="startBtn" class="go" disabled>Start a room</button>
-    <div class="or">or join one</div>
+    <!-- N-56: sign in (name + PIN) for recent parts and history; or use it as a guest below -->
+    <div id="signin">
+      <label for="siName">Sign in for your recent parts and history</label>
+      <input id="siName" maxlength="20" autocomplete="username" placeholder="Your name">
+      <input id="siPin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="current-password" placeholder="PIN (4 to 6 digits)">
+      <button id="siBtn" class="go" disabled>Sign in</button>
+      <div id="siMsg">First time? Pick a PIN: signing in makes your account.</div>
+      <div class="or">or as a guest</div>
+    </div>
+    <div id="home" hidden>
+      <div class="row hrow"><span id="hello"></span><button id="soBtn">Sign out</button></div>
+      <button id="newBtn" class="go big">Start new drawing</button>
+      <div id="hmsg"></div>
+      <div id="recentBox"><div class="rtitle">Recent</div><ol id="recent"></ol></div>
+      <button id="histBtn">History</button>
+      <div class="or">or join one</div>
+    </div>
+    <label for="name" class="guest">Your name (required)</label>
+    <input id="name" class="guest" maxlength="20" autocomplete="nickname" placeholder="Type your name">
+    <button id="startBtn" class="go guest" disabled>Start a room</button>
+    <div class="or guest">or join one</div>
     <div class="row">
       <input id="code" maxlength="16" autocapitalize="characters" autocomplete="off" placeholder="CODE">
       <button id="joinBtn" class="go" disabled>Join</button>
     </div>
     <div id="startMsg"></div>
+  </div>
+  <div id="history" hidden>
+    <div class="card">
+      <div class="row hrow"><h2>History</h2><button id="hclose">Close</button></div>
+      <input id="hsearch" autocomplete="off" placeholder="Search: part, code, date, people">
+      <ol id="hlist"></ol>
+      <div id="hnone" hidden>Nothing found.</div>
+    </div>
   </div>
 </div>
 

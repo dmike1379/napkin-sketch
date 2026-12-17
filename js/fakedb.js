@@ -57,6 +57,12 @@
     if (s.type === 'child_changed') { for (k in b) if (k in a && JSON.stringify(a[k]) !== JSON.stringify(b[k])) s.fn(snap(k, b[k])); }
   };
   FakeStore.prototype.client = function () { return new FakeClient(this); };
+  // tests: paths the "rules" refuse (store.deny = ['napkin/users'], or the page global __napkinFakeDeny)
+  FakeStore.prototype.denied = function (path) {
+    var list = this.deny || G.__napkinFakeDeny || [];
+    return list.some(function (p) { return path === p || path.indexOf(p + '/') === 0; });
+  };
+  function nope() { var e = new Error('PERMISSION_DENIED: Permission denied'); e.code = 'PERMISSION_DENIED'; return Promise.reject(e); }
 
   function FakeClient(store) { this.store = store; this.od = []; this.connSubs = []; this.on = true; }
   FakeClient.prototype.ref = function (path) { return new FakeRef(this, split(path).join('/')); };
@@ -69,10 +75,11 @@
 
   function FakeRef(cl, path) { this.c = cl; this.path = path; this.key = split(path).pop() || null; }
   FakeRef.prototype.child = function (p) { return new FakeRef(this.c, split(this.path + '/' + p).join('/')); };
-  FakeRef.prototype.set = function (v) { this.c.store.write([[this.path, v]]); return Promise.resolve(); };
+  FakeRef.prototype.set = function (v) { if (this.c.store.denied(this.path)) return nope(); this.c.store.write([[this.path, v]]); return Promise.resolve(); };
   FakeRef.prototype.remove = function () { return this.set(null); };
   FakeRef.prototype.update = function (o) {
     var self = this;
+    if (Object.keys(o).some(function (k) { return self.c.store.denied(split(self.path + '/' + k).join('/')); })) return nope();
     this.c.store.write(Object.keys(o).map(function (k) { return [split(self.path + '/' + k).join('/'), o[k]]; }));
     return Promise.resolve();
   };
@@ -82,6 +89,7 @@
   };
   FakeRef.prototype.once = function () {
     if (this.path === '.info/serverTimeOffset') return Promise.resolve(snap('serverTimeOffset', 0));
+    if (this.c.store.denied(this.path)) return nope();
     return Promise.resolve(snap(this.key, clone(this.c.store.get(this.path)), this));
   };
   FakeRef.prototype.on = function (type, fn) {
@@ -106,6 +114,7 @@
     };
   };
   FakeRef.prototype.transaction = function (fn) {
+    if (this.c.store.denied(this.path)) return nope();
     var cur = clone(this.c.store.get(this.path)), nv = fn(cur), self = this;
     if (nv === undefined) return Promise.resolve({ committed: false, snapshot: snap(this.key, cur) });
     this.c.store.write([[this.path, nv]]);

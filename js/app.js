@@ -50,7 +50,14 @@ function getDb() {
   if (dbPromise) return dbPromise;
   if (FAKE) {
     dbPromise = (N.FakeStore ? Promise.resolve() : addScript('js/fakedb.js')).then(() => {
-      window.__napkinFakeStore = window.__napkinFakeStore || new N.FakeStore();
+      if (!window.__napkinFakeStore) {
+        window.__napkinFakeStore = new N.FakeStore();
+        // tests only (?fake=1&fakekeep=1): the fake database survives a reload of this tab
+        if (params.get('fakekeep') === '1' && tabStore) {
+          try { window.__napkinFakeStore.data = JSON.parse(tabStore.getItem('napkin_fake_data') || 'null'); } catch (e) { /* ignore */ }
+          addEventListener('pagehide', () => { try { tabStore.setItem('napkin_fake_data', JSON.stringify(window.__napkinFakeStore.data)); } catch (e) { /* ignore */ } });
+        }
+      }
       return { db: window.__napkinFakeStore.client(), TS: N.FAKE_TS };
     });
   } else {
@@ -68,17 +75,149 @@ function getDb() {
 }
 function withTimeout(p, ms) { return Promise.race([p, new Promise((_, bad) => setTimeout(() => bad(new Error('timeout')), ms))]); }
 
+// =====================================================================
+// N-56: sign in (name + PIN), recent parts, history. A convenience lock, not security (see js/users.js).
+// If the database rules do not allow napkin/users, it falls back to a name-only join ("History unavailable").
+// =====================================================================
+const USER_KEY = 'napkin_user';
+let user = null;                 // {key, name} when signed in on this device
+let userRec = null;              // the loaded record (rooms, prefs), or null
+let historyOk = true;
+let histList = [];
+const siName = $('siName'), siPin = $('siPin');
+function siMsg(t, bad) { $('siMsg').textContent = t; $('siMsg').classList.toggle('bad', !!bad); }
+function hMsg(t, bad) { $('hmsg').textContent = t; $('hmsg').classList.toggle('bad', !!bad); }
+function refreshSignIn() { $('siBtn').disabled = !N.userKey(siName.value) || !N.validPin(siPin.value); }
+siName.addEventListener('input', refreshSignIn);
+siPin.addEventListener('input', () => { siPin.value = siPin.value.replace(/[^0-9]/g, '').slice(0, 6); refreshSignIn(); });
+siPin.addEventListener('keydown', e => { if (e.key === 'Enter' && !$('siBtn').disabled) $('siBtn').click(); });
+siName.addEventListener('keydown', e => { if (e.key === 'Enter') siPin.focus(); });
+try { const u = JSON.parse((store && store.getItem(USER_KEY)) || 'null'); if (u && u.key && u.name) user = { key: String(u.key), name: N.cleanName(u.name) }; } catch (e) { /* ignore */ }
+function saveUser() { try { if (store) { if (user) store.setItem(USER_KEY, JSON.stringify(user)); else store.removeItem(USER_KEY); } } catch (e) { /* ignore */ } }
+function showHome() {
+  $('start').classList.toggle('signed', !!user);
+  $('signin').hidden = !!user; $('home').hidden = !user;
+  if (user) { $('hello').textContent = 'Signed in as ' + user.name; nameIn.value = user.name; }
+  refreshStart(); refreshSignIn();
+}
+function noHistory() {
+  historyOk = false; userRec = null;
+  $('recentBox').hidden = true; $('histBtn').disabled = true;
+  hMsg('History unavailable (sign-in is not switched on yet). You can still start and join rooms.', true);
+}
+function itemButton(r, meta) {
+  const li = document.createElement('li'), b = document.createElement('button'), a = document.createElement('span'), m = document.createElement('span');
+  b.type = 'button'; b.dataset.code = r.code;
+  a.className = 'rn'; a.textContent = r.name || 'Untitled part';
+  m.className = 'rm'; m.textContent = meta;
+  b.append(a, m); b.onclick = () => rejoin(r.code);
+  li.append(b); return li;
+}
+function renderRecent() {
+  const ol = $('recent'); ol.textContent = '';
+  if (!userRec) return;
+  N.recentRooms(userRec.rooms).forEach(r => ol.append(itemButton(r, 'Room ' + r.code + ' \u00b7 ' + N.agoText(r.last))));
+}
+async function loadRecord() {
+  if (!user) return;
+  try {
+    const { db } = await withTimeout(getDb(), 20000);
+    const rec = await withTimeout(N.loadUser(db, user.key), 15000);
+    if (!user) return;
+    if (!rec) { signOut(); siMsg('Please sign in again.', true); return; }
+    historyOk = true; userRec = rec;
+    $('recentBox').hidden = false; $('histBtn').disabled = false;
+    if ($('hmsg').classList.contains('bad')) hMsg('');
+    renderRecent();
+    const extra = N.extraRooms(rec.rooms);   // keep the record small: the newest HISTORY_MAX rooms
+    if (extra.length) N.dropRooms(db, user, extra).catch(() => { /* fine */ });
+  } catch (e) {
+    if (N.isDenied(e)) noHistory();
+    else hMsg('Could not load your parts. Check the internet.', true);
+  }
+}
+async function signIn() {
+  const name = N.cleanName(siName.value), pin = siPin.value;
+  $('siBtn').disabled = true; siMsg('Signing in...');
+  try {
+    const { db, TS } = await withTimeout(getDb(), 20000);
+    const u = await withTimeout(N.signIn(db, name, pin), 20000);
+    user = { key: u.key, name: u.name }; saveUser(); siPin.value = '';
+    historyOk = true; userRec = null; showHome();
+    hMsg(u.created ? 'Welcome, ' + u.name + '. Your account is made.' : '');
+    siMsg('First time? Pick a PIN: signing in makes your account.');
+    await loadRecord();
+  } catch (e) {
+    const m = String(e && e.message || e);
+    if (m === 'badpin') { siPin.value = ''; siMsg('Wrong PIN for ' + name + '. Try again.', true); siPin.focus(); }
+    else if (m === 'pin') siMsg('A PIN is 4 to 6 digits.', true);
+    else if (m === 'noname') siMsg('Type a name with letters or digits.', true);
+    else if (m === 'nocrypto') { siMsg('Sign-in needs a secure (https) page. Use your name below as a guest.', true); nameIn.value = name; }
+    else if (N.isDenied(e)) { siMsg('Sign-in is not switched on yet, so History unavailable. Use your name below as a guest.', true); nameIn.value = name; }
+    else siMsg('Could not reach the server. Check the internet and try again.', true);
+    refreshStart(); refreshSignIn();
+  }
+}
+function signOut() {
+  user = null; userRec = null; histList = []; saveUser();
+  $('history').hidden = true; $('recent').textContent = ''; hMsg('');
+  try { nameIn.value = (store && store.getItem(NAME_KEY)) || ''; } catch (e) { nameIn.value = ''; }
+  showHome();
+}
+$('siBtn').onclick = signIn;
+$('soBtn').onclick = () => { signOut(); siMsg('Signed out.'); };
+$('newBtn').onclick = () => { if (!$('newBtn').disabled) enter('start'); };
+function rejoin(code) { $('history').hidden = true; codeIn.value = code; refreshStart(); enter('join'); }
+function renderHistory() {
+  const ol = $('hlist'), shown = N.searchHistory(histList, $('hsearch').value);
+  ol.textContent = '';
+  shown.forEach(r => ol.append(itemButton(r, 'Room ' + r.code + ' \u00b7 ' + N.historyDates(r.last)[0] + (r.people.length ? ' \u00b7 ' + r.people.join(', ') : ''))));
+  $('hnone').hidden = shown.length > 0 || !histList.length;
+  if (!histList.length) { $('hnone').hidden = false; $('hnone').textContent = historyOk ? 'No parts yet.' : 'History unavailable.'; }
+  else $('hnone').textContent = 'Nothing found.';
+}
+$('histBtn').onclick = async () => {
+  $('history').hidden = false; $('hsearch').value = ''; $('hlist').textContent = ''; $('hnone').hidden = false; $('hnone').textContent = 'Loading...';
+  try {
+    const { db } = await withTimeout(getDb(), 20000);
+    const rec = await withTimeout(N.loadUser(db, user.key), 15000);
+    userRec = rec || userRec;
+    histList = await withTimeout(N.loadHistory(db, rec && rec.rooms), 20000);
+  } catch (e) { histList = []; if (N.isDenied(e)) noHistory(); }
+  renderHistory();
+};
+$('hsearch').addEventListener('input', renderHistory);
+$('hclose').onclick = () => { $('history').hidden = true; };
+// in a room: my history gets it and its member list gets me (failures only turn history off)
+function noteMine(r) {
+  if (!user) return;
+  const u = user;
+  getDb().then(({ db, TS }) => withTimeout(N.noteRoom(db, u, r.code, (r.model && r.model.name) || '', TS), 15000))
+    .then(() => { historyOk = true; }, e => { if (N.isDenied(e)) historyOk = false; });
+}
+let namedPart = '';
+function notePart(r) {
+  const nm = r && r.model && r.model.name;
+  if (!user || !historyOk || !nm || namedPart === r.code + '/' + nm) return;
+  namedPart = r.code + '/' + nm;
+  const u = user;
+  getDb().then(({ db }) => N.notePartName(db, u, r.code, nm)).catch(() => { /* history only */ });
+}
+showHome();
+loadRecord();
+
 async function enter(mode) {
-  const name = N.cleanName(nameIn.value);
+  const name = user ? user.name : N.cleanName(nameIn.value);
   if (!name) { refreshStart(); nameIn.focus(); return; }
   try { if (store) store.setItem(NAME_KEY, name); } catch (e) { /* ignore */ }
-  $('startBtn').disabled = $('joinBtn').disabled = true;
+  $('startBtn').disabled = $('joinBtn').disabled = $('newBtn').disabled = true;
   $('startMsg').textContent = mode === 'start' ? 'Making a room...' : 'Joining...';
   try {
     const { db, TS } = await withTimeout(getDb(), 20000);
     const me = { id: N.deviceId(tabStore), name };
     room = await withTimeout(N.openRoom(db, { mode, code: mode === 'join' ? codeIn.value : null, me, TS, onChange }), 20000);
     window.__napkinRoom = room;
+    noteMine(room);
     try { const u = new URL(location.href); u.searchParams.set('room', room.code); history.replaceState(null, '', u); } catch (e) { /* ignore */ }
     $('start').hidden = true; $('app').hidden = false;
     $('roomCode').textContent = room.code;
@@ -97,6 +236,7 @@ async function enter(mode) {
     room = null;
     refreshStart();
   }
+  $('newBtn').disabled = false;
 }
 $('startBtn').onclick = () => enter('start');
 $('joinBtn').onclick = () => enter('join');
@@ -108,6 +248,7 @@ $('leave').onclick = async () => {
   shownInitial = false; lastPen = null; declinedSeen = false; clearTimeout(declineTimer); $('asks').hidden = true; wasFrozen = false; sketchView = null; stillSrc = null; bgSrc = null; bgImg = null; pdfDoc = null; $('pages').hidden = true; v.s = 1; v.x = 0; v.y = 0; show({ parts: [] }, '#9aa3ad', '3D', null); waitDone = 0; showBuilding(null); selId = null; showProp(); chatForce = false; $('cin').value = ''; replyAnswers = null; $('vmenu').hidden = true; showChat();
   $('app').hidden = true; $('start').hidden = false; $('startMsg').textContent = 'You left the room. Its sketch stays.';
   codeIn.value = r.code; refreshStart();
+  if (user) loadRecord();
 };
 addEventListener('pagehide', () => { if (room) room.leave(); });
 
@@ -130,6 +271,7 @@ function onChange(kind, extra) {
   else if (kind === 'raw') { /* old rooms only: the instant gray shape is no longer shown (see showRawFallback) */ }
   else if (kind === 'wait') refreshBuilding();
   else if (kind === 'model') {
+    notePart(r);
     if (extra) return showInitial(r);
     if (N.hasModel(r.model)) {
       if (r.wait) waitDone = r.wait.n;     // this model answers the request that is pending
