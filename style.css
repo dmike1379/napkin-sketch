@@ -60,6 +60,10 @@ input { font-size: 18px; padding: 6px; border-radius: 6px; border: 0; }
 /* without the pen: only the controls a viewer can use */
 #bar.viewer .tool, #bar.viewer .thick, #bar.viewer .sep { display: none !important; }
 .short { display: none; }
+/* tablets and laptops (Mike's 1280 px tablet): short labels and a tighter bar, so it stays ONE row with room for the status line */
+@media (max-width: 1500px) { #bar .long { display: none; } #bar .short { display: inline; } #bar { gap: 6px; padding: 6px 8px; } #bar button { font-size: 16px; padding: 8px 10px; } }
+/* finger-sized buttons on tablets and desktops (phones keep their tighter rows below) */
+@media (min-width: 701px) { #bar button { min-height: 40px; } }
 /* narrower windows: short labels, so the bar takes fewer rows */
 @media (max-width: 900px) { #bar .long { display: none; } #bar .short { display: inline; } #bar button { font-size: 16px; padding: 8px 11px; } }
 @media (max-width: 700px) {
@@ -73,7 +77,11 @@ input { font-size: 18px; padding: 6px; border-radius: 6px; border: 0; }
 #bar .sep { flex: none; width: 1px; height: 30px; background: #48505b; }
 .thick { flex: none; font-size: 16px; white-space: nowrap; }
 .thick input { width: 64px; }
-#status { flex: none; font-size: 15px; color: #9fd3ff; padding: 4px 12px; background: #23282e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* the status line takes the bar's leftover space on the same row; under 120 px left it drops to a full-width row of its own (phones) */
+#status { flex: 1 1 120px; min-width: 0; font-size: 15px; color: #9fd3ff; padding: 4px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+/* tap the status: the whole text in a box under the bar (a tap anywhere closes it) */
+#statusPop { position: fixed; z-index: 31; left: 8px; right: 8px; max-width: 720px; margin-left: auto; padding: 10px 14px; font-size: 16px; line-height: 1.35;
+  color: #cfe8ff; background: #2a2f36; border: 2px solid #48505b; border-radius: 10px; box-shadow: 0 6px 18px rgba(0,0,0,.55); white-space: normal; overflow-wrap: anywhere; }
 #main { flex: 1; min-height: 0; display: flex; position: relative; --split: 50%; }
 #left, #right { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
 #left { flex: 0 0 var(--split); }

@@ -83,7 +83,10 @@
     <button id="fileBtn" class="mbtn" data-menu="fileMenu" aria-haspopup="true" title="Photo, Open, Paste, Set scale, Save STL">File &#9662;</button>
     <button id="viewBtn" class="mbtn" data-menu="viewMenu" aria-haspopup="true" title="Reset zoom, Picture in picture, Full screen">View &#9662;</button>
     <button id="moreBtn" class="mbtn" data-menu="moreMenu" aria-haspopup="true" title="Room: Clear, Start over, Leave">&#8943;</button>
+    <!-- the status line lives in the bar's leftover space (no row of its own); tap it to read all of it -->
+    <div id="status" role="status" title="Tap to read all of it">Connecting...</div>
   </div>
+  <div id="statusPop" hidden></div>
   <!-- the bar's menus (File, View, and the room menu: Clear / Start over / Leave fenced off) -->
   <div id="fileMenu" class="menu" hidden>
     <button id="photo" class="tool bgtool" title="Take a photo of a drawing (camera on phones)">Photo</button>
@@ -104,7 +107,6 @@
     <button id="startOver" class="tool">Start over...</button>
     <button id="leave">Leave room</button>
   </div>
-  <div id="status">Connecting...</div>
   <div id="main">
     <div id="left"><canvas id="pad"></canvas><div class="tag" id="lefttag">Sketch</div>
       <!-- N-67: the pen section, upper right of the sketch: pencils, shapes, Hand (look), Snap / Freeform, in | mm, Undo, Redo -->

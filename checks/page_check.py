@@ -72,14 +72,27 @@ def draw_loop(pg, cx, cy, r, n=40):
     pg.mouse.up()
 
 
-BAR_JS = '''() => { const b = document.getElementById('bar');
-  const vis = [...b.children].filter(e => getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 0);
-  const rs = vis.map(e => e.getBoundingClientRect()), cy = rs.map(r => (r.top + r.bottom) / 2).sort((a, c) => a - c);
-  let rows = cy.length ? 1 : 0; for (let i = 1; i < cy.length; i++) if (cy[i] - cy[i - 1] > 12) rows++;
-  const m = document.getElementById('main').getBoundingClientRect();
+# rows / ids: the bar's buttons (the status line inside the bar is left out); rowsAll counts it too;
+# head = from the top of the page to the top of the panes (bar + anything else above them)
+BAR_JS = '''() => { const b = document.getElementById('bar'), st = document.getElementById('status');
+  const all = [...b.children].filter(e => getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 0), vis = all.filter(e => e !== st);
+  const nrows = els => { const cy = els.map(e => { const r = e.getBoundingClientRect(); return (r.top + r.bottom) / 2; }).sort((a, c) => a - c);
+    let n = cy.length ? 1 : 0; for (let i = 1; i < cy.length; i++) if (cy[i] - cy[i - 1] > 12) n++; return n; };
+  const rs = vis.map(e => e.getBoundingClientRect()), m = document.getElementById('main').getBoundingClientRect(), sr = st.getBoundingClientRect();
   return { sw: b.scrollWidth, cw: b.clientWidth, right: Math.max(...rs.map(r => r.right)), left: Math.min(...rs.map(r => r.left)),
-           iw: innerWidth, ih: innerHeight, rows, h: Math.round(b.getBoundingClientRect().height), mainH: Math.round(m.height), mainB: m.bottom,
+           iw: innerWidth, ih: innerHeight, rows: nrows(vis), rowsAll: nrows(all), h: Math.round(b.getBoundingClientRect().height), mainH: Math.round(m.height), mainB: m.bottom,
+           head: Math.round(m.top - document.getElementById('app').getBoundingClientRect().top), statusIn: st.parentElement === b, statusW: Math.round(sr.width),
+           minBtn: Math.round(Math.min(...vis.filter(e => e.tagName === 'BUTTON').map(e => e.getBoundingClientRect().height))),
            ids: vis.map(e => e.id || e.className) }; }'''
+
+
+def header_check(pg, tag, max_head, min_status=120, min_btn=40):
+    """the header (the bar with the status line in it) is one row and no taller than max_head px"""
+    b = bar_fits(pg, tag)
+    check(b['statusIn'] and b['rowsAll'] == 1 and b['head'] <= max_head and b['head'] == b['h'],
+          '%s: bar, buttons and status line in ONE row, nothing else above the panes (header %d px, max %d)' % (tag, b['head'], max_head))
+    check(b['statusW'] >= min_status and b['minBtn'] >= min_btn, '%s: status gets %d px of the row, buttons %d px tall' % (tag, b['statusW'], b['minBtn']))
+    return b
 VIEWER = ['roomChip', 'penChip', 'reqPen', 'fileBtn', 'viewBtn', 'moreBtn']
 HOLDER_ONLY = ['erase', 'type', 'move', 'dim', 'hole', 'thick', 'go', 'freeze']
 
@@ -253,6 +266,23 @@ try:
         check(pg.evaluate(R + '.me.name') == 'Tester One', 'the account name is the name in the room')
         check(('room=' + code) in pg.url, 'address now carries ?room=%s (reload or share)' % code)
         check(wait_until(pg, 'typeof NAPKIN_DEBUG !== "undefined"', 20), 'page script loaded (three.js from the CDN)')
+        log('1b. header: one row at 1280 px, the status line inside the bar (was 130 px: 2 bar rows + a status row)')
+        header_check(pg, '1280 px pen holder', 56)
+        long_msg = 'Claude: round standoff, 2 deg draft, R2 fillet, M5 hole. Tap a feature or a surface to talk to me about it. ' * 2
+        pg.evaluate('NAPKIN_DEBUG.setStatus(%s)' % json.dumps(long_msg))
+        sr = pg.locator('#status').bounding_box()
+        check(pg.evaluate('(() => { const s = document.getElementById("status"); return s.scrollWidth > s.clientWidth && getComputedStyle(s).textOverflow === "ellipsis"; })()')
+              and pg.get_attribute('#status', 'title') == long_msg and pg.is_hidden('#statusPop'), 'a long status is cut with ... in the bar; the full text is its tooltip')
+        pg.click('#status')
+        pb_ = pg.locator('#statusPop').bounding_box()
+        check(pg.is_visible('#statusPop') and pg.text_content('#statusPop') == long_msg and pb_['y'] >= sr['y'] + sr['height'] - 1 and pb_['x'] + pb_['width'] <= 1281,
+              'tap the status: the whole text in a box under the bar (%dx%d)' % (pb_['width'], pb_['height']))
+        pg.evaluate('NAPKIN_DEBUG.setStatus("Next message.")')
+        check(pg.text_content('#statusPop') == 'Next message.', 'the open box follows a new status')
+        x0, y0 = pad_xy(pg, 0.2, 0.8); pg.mouse.click(x0, y0)
+        check(pg.is_hidden('#statusPop'), 'a tap anywhere else closes it')
+        pg.click('#status'); pg.click('#status')
+        check(pg.is_hidden('#statusPop'), 'a second tap on the status closes it')
         shot(pg, 'desk_1_room')
 
         log('2. a second device joins')
@@ -1405,6 +1435,7 @@ try:
         b = bar_fits(pp, '390 px phone, pen holder')
         check(all(i in bar_ids(b) for i in HOLDER_ONLY + VIEWER[:2] + ['fileBtn', 'viewBtn', 'moreBtn']), '390 px: every holder button on screen (%d rows)' % b['rows'])
         check(b['rows'] <= 3, '390 px pen holder bar: %d rows (was 5), bar %d px' % (b['rows'], b['h']))
+        check(b['statusIn'] and b['rowsAll'] <= 3 and b['head'] == b['h'] and b['head'] <= 112, '390 px: the status line shares the bar\'s last row (header %d px, was 137)' % b['head'])
         pb = pp.locator('#pens').bounding_box(); lb2 = pp.locator('#left').bounding_box()
         check(pb and pb['x'] + pb['width'] <= lb2['x'] + lb2['width'] + 1 and pb['y'] >= lb2['y'] - 1 and pb['x'] > lb2['x'] + lb2['width'] / 2,
               '390 px: the pen section sits in the upper right of the sketch')
@@ -1580,6 +1611,18 @@ try:
         shot(p8, 'w800_2_viewer')
         c8.close()
 
+        log('8c. header at 1920 x 1080 and 1180 x 800: one row (was 84 px at 1920)')
+        c19 = no_live_db(br.new_context(viewport={'width': 1920, 'height': 1080}))
+        p19 = c19.new_page(); watch(p19, '1920')
+        p19.goto(BASE + 'index.html?fake=1', wait_until='load')
+        new_room(p19, 'Tester One')
+        wait_until(p19, 'typeof NAPKIN_DEBUG !== "undefined"', 20)
+        header_check(p19, '1920 px pen holder', 58, min_status=400)
+        p19.set_viewport_size({'width': 1180, 'height': 800}); p19.wait_for_timeout(300)
+        header_check(p19, '1180 px pen holder', 56, min_status=100)
+        shot(p19, 'w1180_header')
+        c19.close()
+
         log('8c. sign-in, recent parts and history (N-56)')
         cu = no_live_db(br.new_context(viewport={'width': 1280, 'height': 800}))
         up = cu.new_page(); watch(up, 'user')
@@ -1748,8 +1791,8 @@ try:
         c2 = no_live_db(br.new_context(viewport={'width': 1000, 'height': 700}))
         sp = c2.new_page(); watch(sp, 'sw')
         sp.goto('http://localhost:%d/index.html' % PORT, wait_until='load')
-        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v13")', 20)
-        check(ok, 'service worker cached the app as napkin-v13')
+        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v14")', 20)
+        check(ok, 'service worker cached the app as napkin-v14')
         check(sp.evaluate('fetch("manifest.webmanifest").then(r => r.json()).then(m => m.display)') == 'fullscreen', 'manifest asks for full screen')
         # stale page fix: our page and code come network first (past the browser's HTTP cache), the cache only offline
         sp.reload(wait_until='load')

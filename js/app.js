@@ -10,7 +10,8 @@ import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 const N = window.NAPKIN;
 const PX_PER_MM = N.PX_PER_MM;
 const $ = id => document.getElementById(id);
-const status = t => { $('status').textContent = t; };
+// the status line sits in the bar's leftover space (one line, cut with ...); its full text is in the tooltip and in the tap-open box
+const status = t => { $('status').textContent = t; $('status').title = t; if (!$('statusPop').hidden) $('statusPop').textContent = t; };
 const params = new URLSearchParams(location.search);
 const FAKE = params.get('fake') === '1';          // tests only: an in-memory database instead of Firebase
 const store = (() => { try { return localStorage; } catch (e) { return null; } })();
@@ -1226,6 +1227,13 @@ for (const b of document.querySelectorAll('.mbtn')) b.onclick = () => {
 };
 for (const m of document.querySelectorAll('.menu')) m.addEventListener('click', e => { if (e.target.closest('button')) closeMenus(); });
 document.addEventListener('pointerdown', e => { if (!e.target.closest('.menu, .mbtn')) closeMenus(); }, true);
+// tap the status line: the whole text in a box under the bar; a second tap or a tap anywhere else closes it
+$('status').addEventListener('click', () => {
+  const p = $('statusPop');
+  if (!p.hidden) { p.hidden = true; return; }
+  p.textContent = $('status').textContent; p.style.top = Math.round($('bar').getBoundingClientRect().bottom + 6) + 'px'; p.hidden = false;
+});
+document.addEventListener('pointerdown', e => { if (!e.target.closest('#status, #statusPop')) $('statusPop').hidden = true; }, true);
 
 // =====================================================================
 // background drawing: a photo, picture, PDF page or pasted screen grab under the sketch, to mark up
@@ -2081,7 +2089,7 @@ window.NAPKIN_DEBUG = {
       const mat = Array.isArray(o.material) ? o.material[0] : o.material; colors.push(mat && mat.color ? '#' + mat.color.getHexString() : null); } });
     const b = new THREE.Box3().setFromObject(model); return { meshes, tris, colors, min: b.min.toArray(), max: b.max.toArray() }; }, viewTag: () => $('viewtag').textContent, note: () => $('note').textContent,
   keyboard: () => ({ float: kb.float, x: kb.x, y: kb.y, w: kb.w, h: kb.h, fs: $('kpad').style.getPropertyValue('--kfs') }),
-  status: () => $('status').textContent, layout: () => Object.assign({}, lay),
+  status: () => $('status').textContent, setStatus: t => status(t), layout: () => Object.assign({}, lay),
   prefs: () => viewNow(), flushPrefs: () => flushPrefs(), pendingCam: () => pendingCam,
   pip: () => ({ box: lay.pipBox && Object.assign({}, lay.pipBox), pad: [pad.width, pad.height], dpr: devicePixelRatio || 1,
     view: [renderer.domElement.clientWidth, renderer.domElement.clientHeight], aspect: cam.aspect }), mode: () => (erasing ? 'erase' : typing ? 'type' : moving ? 'move' : dimming ? 'dim' : holing ? 'hole' : shaping ? 'shape' : handing ? 'hand' : 'draw'),
