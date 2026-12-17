@@ -702,6 +702,7 @@ function show(spec, color, label, note) {
       const geo = new THREE.ExtrudeGeometry(shapeFrom(outline, holes), { depth: p.depth || 10, bevelEnabled: false, curveSegments: 48 });
       const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: p.color || color, roughness: .55, metalness: .1 }));
       if (p.z) m.position.z = p.z;
+      m.userData.featureId = 'f' + (g.children.length + 1);   // a parts model: part i is Extrude<i> (f<i>)
       g.add(m);
     } catch (e) { /* skip a bad part */ }
   }
@@ -774,6 +775,7 @@ function showFeatures(m) {
   if (selId && !list.some(f => f.id === selId)) selId = null;   // a new model without that feature
   surface = null;
   showProp();
+  highlightFeature(selId);
   showChat();
 }
 
@@ -787,6 +789,7 @@ const FIELDS = t => N.FEATURE_FIELDS[t] || [];
 function selectFeature(id, surf) {
   selId = id; surface = surf || null;
   showProp();
+  highlightFeature(selId);
   if (id) { const f = featById(id); $('fpask').placeholder = 'Talk to Claude about ' + (surface ? 'this surface of ' : '') + f.name + '...'; }
 }
 const fmtVal = v => typeof v === 'number' ? String(Math.round(v * 10000) / 10000) : String(v);
@@ -929,6 +932,88 @@ function showChat() {
   if (atEnd || !ol.dataset.seen) ol.scrollTop = ol.scrollHeight;   // stay at the newest line unless someone scrolled up
   ol.dataset.seen = list.length ? '1' : '';
 }
+// =====================================================================
+// pick a surface on the 3D model (click; long-press on touch): the triangle's feature (cad_kit tags every GLB
+// triangle: mesh extras napkin_faces = uint16 per triangle, 1 = f1) opens in the property panel, with the face
+// point (x, y, z mm, the part's own coordinates) and normal as "this surface" context for Claude.
+// =====================================================================
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+let hlMeshes = [];
+function tagsOf(o) {
+  if (o.userData.__tags !== undefined) return o.userData.__tags;
+  let b64 = null;
+  for (let p = o; p && !b64; p = p.parent) b64 = p.userData && p.userData.napkin_faces;
+  let t = null;
+  if (typeof b64 === 'string') {
+    try { const s = atob(b64); t = new Uint16Array(s.length >> 1); for (let i = 0; i < t.length; i++) t[i] = s.charCodeAt(2 * i) | (s.charCodeAt(2 * i + 1) << 8); }
+    catch (e) { t = null; }
+  }
+  o.userData.__tags = t;
+  return t;
+}
+function featureOfFace(o, faceIndex) {
+  const t = tagsOf(o);
+  if (t && faceIndex != null && faceIndex < t.length) return t[faceIndex] ? 'f' + t[faceIndex] : null;
+  return o.userData.featureId || null;
+}
+function clearHighlight() { for (const h of hlMeshes) { if (h.parent) h.parent.remove(h); h.geometry.dispose(); } hlMeshes = []; }
+const HL_MAT = new THREE.MeshBasicMaterial({ color: '#ffa630', transparent: true, opacity: 0.6, side: THREE.DoubleSide,
+  polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4, depthWrite: false });
+// the picked feature's faces glow orange on the model (all triangles that feature made)
+function highlightFeature(fid) {
+  clearHighlight();
+  if (!fid) return;
+  const meshes = [];
+  model.traverse(o => { if (o.isMesh && !o.userData.isHighlight) meshes.push(o); });
+  for (const o of meshes) {
+    const g = o.geometry, pos = g.attributes.position, idx = g.index, ntri = idx ? idx.count / 3 : pos.count / 3;
+    const t = tagsOf(o), out = [];
+    if (!t && o.userData.featureId !== fid) continue;
+    for (let i = 0; i < ntri; i++) {
+      if (t && 'f' + t[i] !== fid) continue;
+      for (let k = 0; k < 3; k++) { const v = idx ? idx.getX(3 * i + k) : 3 * i + k; out.push(pos.getX(v), pos.getY(v), pos.getZ(v)); }
+    }
+    if (!out.length) continue;
+    const hg = new THREE.BufferGeometry(); hg.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+    const h = new THREE.Mesh(hg, HL_MAT); h.userData.isHighlight = true; h.raycast = () => {};
+    o.add(h); hlMeshes.push(h);
+  }
+}
+function pickAt(cx, cy) {
+  const r = renderer.domElement.getBoundingClientRect();
+  ndc.set((cx - r.left) / r.width * 2 - 1, -(cy - r.top) / r.height * 2 + 1);
+  ray.setFromCamera(ndc, cam);
+  model.updateMatrixWorld(true);
+  const h = ray.intersectObject(model, true).find(x => x.object.isMesh && !x.object.userData.isHighlight);
+  if (!h) return null;
+  const o = h.object, p = o.worldToLocal(h.point.clone()), n = h.face ? h.face.normal : null;
+  const r2 = v => Math.round(v * 100) / 100, r3 = v => Math.round(v * 1000) / 1000;
+  return { feature: featureOfFace(o, h.faceIndex), face: h.faceIndex, point: [r2(p.x), r2(p.y), r2(p.z)], normal: n ? [r3(n.x), r3(n.y), r3(n.z)] : null };
+}
+function pickSurface(cx, cy) {
+  const hit = pickAt(cx, cy);
+  if (!hit) return;
+  if (!hit.feature || !featById(hit.feature)) { status('This model does not say which feature made that surface.'); return; }
+  selectFeature(hit.feature, { feature: hit.feature, point: hit.point, normal: hit.normal });
+  status('Picked a surface of ' + featById(hit.feature).name + '. Ask Claude about it in the panel.');
+}
+{
+  const cv = renderer.domElement;
+  let press = null, lpTimer = null;
+  const stop = () => { press = null; clearTimeout(lpTimer); };
+  cv.addEventListener('pointerdown', e => {
+    if (!e.isPrimary) return stop();          // a second finger: pinch or turn, not a pick
+    press = { x: e.clientX, y: e.clientY, t: performance.now(), type: e.pointerType };
+    clearTimeout(lpTimer);
+    if (e.pointerType !== 'mouse') lpTimer = setTimeout(() => { if (press) { const p = press; press = null; pickSurface(p.x, p.y); } }, 550);   // long-press
+  });
+  cv.addEventListener('pointermove', e => { if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) stop(); });
+  cv.addEventListener('pointerup', e => {
+    const p = press; stop();
+    if (p && p.type === 'mouse' && e.button === 0 && performance.now() - p.t < 600) pickSurface(p.x, p.y);   // a click, not a drag
+  });
+  cv.addEventListener('pointercancel', stop);
+}
 $('chead').onclick = () => { chatOpen = !chatOpen; try { if (store) store.setItem(CHAT_KEY, chatOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } showChat(); };
 $('fthead').onclick = () => { ftOpen = !ftOpen; try { if (store) store.setItem(FT_KEY, ftOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } ftApply(); };
 ftApply();
@@ -1057,6 +1142,32 @@ window.NAPKIN_DEBUG = {
     apply: !$('fpapply').hidden && !$('fpapply').disabled, surface: $('fpsurf').hidden ? null : $('fpsurf').textContent, placeholder: $('fpask').placeholder,
     fields: [...$('fpfields').querySelectorAll('label:not(.thru)')].map(l => { const el = l.querySelector('[data-key]'), u = l.querySelector('.fu'), cb = l.querySelector('input[data-thru]');
       return { label: l.querySelector('.fl').textContent, key: el.dataset.key, value: el.value, unit: u ? u.textContent : '', disabled: el.disabled, thru: cb ? cb.checked : null }; }) },
+  highlight: () => hlMeshes.reduce((a, h) => a + h.geometry.attributes.position.count / 3, 0),
+  faceCount: fid => { let n = 0; model.traverse(o => { if (o.isMesh && !o.userData.isHighlight) { const t = tagsOf(o); if (t) for (const x of t) if ('f' + x === fid) n++; } }); return n; },
+  pickAt: (x, y) => pickAt(x, y),
+  // a screen point (page px) where a click lands on a face made by fid (for the checks)
+  screenOf: fid => {
+    model.updateMatrixWorld(true);
+    const r = renderer.domElement.getBoundingClientRect(), found = [];
+    model.traverse(o => { if (o.isMesh && !o.userData.isHighlight) found.push(o); });
+    for (const o of found) {
+      const t = tagsOf(o), g = o.geometry, pos = g.attributes.position, idx = g.index;
+      if (!t) continue;
+      for (let i = 0; i < t.length; i += 7) {
+        if ('f' + t[i] !== fid) continue;
+        const c = new THREE.Vector3();
+        for (let k = 0; k < 3; k++) { const v = idx.getX(3 * i + k); c.add(new THREE.Vector3(pos.getX(v), pos.getY(v), pos.getZ(v))); }
+        c.multiplyScalar(1 / 3); o.localToWorld(c); c.project(cam);
+        const x = r.left + (c.x + 1) / 2 * r.width, y = r.top + (1 - c.y) / 2 * r.height;
+        if (x < r.left + 5 || x > r.right - 5 || y < r.top + 5 || y > r.bottom - 5) continue;
+        const el = document.elementFromPoint(x, y);
+        if (el !== renderer.domElement) continue;
+        const hit = pickAt(x, y);
+        if (hit && hit.feature === fid) return { x, y };
+      }
+    }
+    return null;
+  },
   chat: () => $('chat').hidden ? null : { open: !$('chat').classList.contains('shut'), items: [...$('clist').children].map(li => li.textContent) },
   meshInfo: () => { model.updateMatrixWorld(true); let tris = 0, meshes = 0, colors = [];
     model.traverse(o => { if (o.isMesh) { meshes++; const g = o.geometry; tris += (g.index ? g.index.count : g.attributes.position.count) / 3;

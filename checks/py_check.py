@@ -1,6 +1,6 @@
 """Napkin Sketch - checks for watch_rooms.py and post_model.py against a LOCAL stand-in for the database REST API.
 Nothing goes to the internet. Prints PASS/FAIL lines and DONE.   Run from v2:  python checks/py_check.py"""
-import base64, json, os, shutil, struct, subprocess, sys, tempfile, threading, time, zlib
+import base64, json, math, os, shutil, struct, subprocess, sys, tempfile, threading, time, zlib
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -297,6 +297,24 @@ try:
     ck.reset_features(); b2 = ck.box(20, 20, 5); c2 = ck.cylinder(3, 10); ck.difference(b2, c2)
     cut = ck.features()[1]
     check(cut['name'] == 'Cut1' and cut['params'].get('dia') == 6 and cut['params'].get('op') == 'subtract' and cut['params'].get('depth') == 10, 'a cylinder turned into Cut1 keeps its params: %s' % cut['params'])
+    log('5b. face tags: which feature made each triangle (for picking a surface in the page)')
+    gj2 = json.loads(glb_b[20:20 + jl])
+    tags = np.frombuffer(base64.b64decode(gj2['meshes'][0]['extras']['napkin_faces']), dtype='<u2')
+    check(len(tags) == nt, 'GLB extras napkin_faces: one tag per triangle (%d)' % len(tags))
+    u = {int(k): int(v) for k, v in zip(*np.unique(tags, return_counts=True))}
+    check(set(u) == {1, 3, 4, 5}, 'demo faces come from Revolve1 (f1), Chamfer1 (f3), Fillet1 (f4), Hole1 (f5); the draft stays with the revolve: %s' % u)
+    ck.reset_features(); post = ck.demo_part(); ft = ck.face_features(post); mm = post.to_mesh()
+    vv = np.asarray(mm.vert_properties)[:, :3]; cen = vv[np.asarray(mm.tri_verts)].mean(axis=1); rr = np.hypot(cen[:, 0], cen[:, 1])
+    fil = ft == 3
+    check(fil.sum() > 100 and np.abs(np.hypot(rr[fil] - 10, cen[fil, 2] - 7) - 2).max() < 0.1, 'Fillet1 faces lie on the R2 arc about (r 10, z 7): %d triangles' % fil.sum())
+    hol = ft == 4
+    check(hol.sum() > 10 and np.abs(rr[hol] - 3.2).max() < 0.05, 'Hole1 faces are the 6.4 mm bore (%d triangles)' % hol.sum())
+    ch = ft == 2
+    check(ch.sum() > 10 and np.all(cen[ch, 2] > 29.4), 'Chamfer1 faces are at the top edge (%d triangles)' % ch.sum())
+    ck.reset_features(); sq = ck.fillet_all([(0, 0), (20, 0), (20, 10), (0, 10)], 2); pl = ck.extrude(sq, 5)
+    ft = ck.face_features(pl); names = [f['name'] for f in ck.features()]
+    check(names[0] == 'Extrude1' and set(np.unique(ft)) == {0, 1, 2, 3, 4}, 'extrude with 4 profile fillets: top/bottom/flat walls = Extrude1, rounded walls = Fillet1..4 (%s)' % names)
+    check(ck.report(pl)['closed'] and abs(pl.volume() - (200 - 4 * (4 - math.pi)) * 5) < 1, 'tagging keeps the solid closed and the volume right')
     import post_model as pm
     cl = pm.clean_features([{'id': 'f9<x>', 'type': 'fillet', 'name': 'Fillet9', 'detail': 'R1', 'params': {'radius': 1, 'pts': [1, 2], 'o': {'a': 1}, 'ok': True, 'w': 'x' * 200}}])
     check(cl[0]['id'] == 'f9x' and cl[0]['params'] == {'radius': 1, 'ok': True, 'w': 'x' * 80}, 'post_model keeps ids and flat params only (lists/objects dropped, text capped): %s' % {k: (v if k != 'w' else len(v)) for k, v in cl[0]['params'].items()})

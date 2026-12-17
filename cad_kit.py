@@ -25,6 +25,10 @@ Feature tree (shown read-only in the page's "Features" panel, SolidWorks-style)
     hole {dia, depth (mm or "THRU"), x, y}, fillet {radius, where}, chamfer {distance, where}, draft {angle_deg, where},
     boolean {op}. Profile features also get parent: the id of the revolve/extrude they shape.
     export_glb/export_stl also write <file>.features.json beside the file; post_model.py --mesh picks it up.
+Face tags (pick a surface in the page)
+    Every triangle carries the feature that made it (face ids; they survive moves and booleans). Profile fillets/chamfers
+    get their own tag; a drafted wall stays with its revolve/extrude. export_glb writes them as mesh extras
+    napkin_faces (base64 uint16 per triangle, 1 = f1, 0 = unknown). face_features(part) -> per-triangle feature index.
 Output
     export_stl(part, path)                        binary STL
     export_glb(part, path, color=(0.25, 0.5, 0.9))  GLB: positions, normals (sharp edges kept), indices, one material
@@ -32,7 +36,7 @@ Output
 
     python cad_kit.py demo    builds a revolved stepped post (2 deg draft, a fillet), writes demo.glb and demo.stl, prints DONE
 """
-import json, math, os, struct, sys
+import base64, json, math, os, struct, sys
 
 import numpy as np
 import manifold3d as m3
@@ -65,11 +69,73 @@ def _rec(type, detail, part=None, params=None):
     _feats.append({'type': type, 'detail': detail, 'params': dict(params or {})})
     me = len(_feats) - 1
     if part is not None:
+        part = _tag(part, me, [(me + 1 + k, f.get('_geo')) for k, f in enumerate(_pending)], type)
         _owner.append((part, me))
     for f in _pending:
+        f.pop('_geo', None)
         f['params']['parent'] = me      # an index for now; features() turns it into the parent's id
     _feats.extend(_pending); del _pending[:]
     return part
+
+
+# ---------------------------------------------------------------- face tags (which feature made each triangle)
+# Every triangle of a shape gets face_id = FACE_BASE + feature index; manifold3d carries face ids through moves and
+# booleans, so the final mesh says which feature made each face. Profile fillets/chamfers of a revolve or extrude are
+# found by where the triangle sits in the profile plane (revolve: (radius, z); extrude: side walls at (x, y)).
+# A drafted wall stays with its revolve/extrude (draft() does not know which wall it is).
+FACE_BASE = 1000000
+
+
+def _seg_dist(p, a, b):
+    """Distance from points p (N,2) to the segment a-b."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    ab = b - a
+    L = float(ab @ ab)
+    t = np.clip(((p - a) @ ab) / L, 0, 1) if L > 0 else np.zeros(len(p))
+    return np.linalg.norm(p - (a + t[:, None] * ab), axis=1)
+
+
+def _revolve_segments(v):
+    """How many steps a revolve used (from the distinct angles of its vertices off the axis)."""
+    r = np.hypot(v[:, 0], v[:, 1])
+    off = r > 1e-6
+    if not off.any():
+        return 96
+    ang = np.round(np.degrees(np.arctan2(v[off, 1], v[off, 0])) % 360, 3)
+    return max(3, len(np.unique(ang)))
+
+
+def _tag(part, idx, profile_feats=(), kind=None):
+    """part with every triangle tagged as feature idx (profile fillets/chamfers: their own index)."""
+    m = part.to_mesh()
+    vp = np.array(m.vert_properties, dtype=np.float32, copy=True)
+    tv = np.array(m.tri_verts, dtype=np.uint32, copy=True)
+    tags = np.full(len(tv), FACE_BASE + idx, dtype=np.uint32)
+    geos = [(i, g) for i, g in profile_feats if g and len(g) >= 2]
+    if geos and len(tv) and kind in ('revolve', 'extrude'):
+        v = vp[:, :3].astype(np.float64)
+        a, b, c = v[tv[:, 0]], v[tv[:, 1]], v[tv[:, 2]]
+        cen = (a + b + c) / 3
+        if kind == 'revolve':
+            p2 = np.stack([np.hypot(cen[:, 0], cen[:, 1]), cen[:, 2]], axis=1)
+            rmax = float(np.max(np.hypot(v[:, 0], v[:, 1])))
+            tol = 0.02 + rmax * (1 - math.cos(math.pi / _revolve_segments(v))) * 1.5   # a flat facet sits a bit inside the circle
+            mask = np.ones(len(tv), bool)
+        else:
+            n = np.cross(b - a, c - a)
+            nz = np.abs(n[:, 2]) / np.maximum(np.linalg.norm(n, axis=1), 1e-12)
+            p2, tol, mask = cen[:, :2], 0.02, nz < 0.5          # side walls only
+        for i, g in geos:
+            d = np.min(np.stack([_seg_dist(p2, g[k], g[k + 1]) for k in range(len(g) - 1)]), axis=0)
+            tags[mask & (d < tol)] = FACE_BASE + i
+    return Manifold(m3.Mesh(vert_properties=vp, tri_verts=tv, face_id=tags))
+
+
+def face_features(part):
+    """Per triangle (in part.to_mesh() order): the index of the feature that made it, or -1."""
+    f = np.asarray(part.to_mesh().face_id, dtype=np.int64) - FACE_BASE
+    f[(f < 0) | (f >= len(_feats) + len(_pending))] = -1
+    return f
 
 
 def _fmt(v):
@@ -138,7 +204,7 @@ def hole(part, x, y, d, depth=None, z_top=None, segments=64):
     lo = part.bounding_box()
     top = lo[5] if z_top is None else float(z_top)
     h = (top - lo[2] + 2) if depth is None else float(depth)
-    cut = Manifold.cylinder(h + 1, d / 2.0, d / 2.0, int(segments)).translate((float(x), float(y), top - h))
+    cut = _tag(Manifold.cylinder(h + 1, d / 2.0, d / 2.0, int(segments)), len(_feats)).translate((float(x), float(y), top - h))
     out = part - cut
     _feats.append({'type': 'hole', 'detail': '\u00d8%s %s' % (_fmt(d), 'THRU' if depth is None else 'x %s mm' % _fmt(depth)),
                    'params': {'dia': _num(d), 'depth': 'THRU' if depth is None else _num(depth), 'x': _num(x), 'y': _num(y)}})
@@ -179,6 +245,7 @@ def fillet(points, index, r, steps=None):
     _pending.append({'type': 'fillet', 'detail': 'R%s' % _fmt(r),
                      'params': {'radius': _num(r), 'where': 'profile corner %d at (%s, %s)' % (index, _fmt(P[0]), _fmt(P[1]))}})
     arc = [tuple(C + r * np.array([math.cos(a1 + da * k / steps), math.sin(a1 + da * k / steps)])) for k in range(steps + 1)]
+    _pending[-1]['_geo'] = [tuple(map(float, q)) for q in arc]      # the profile polyline it made (for face tags)
     return pts[:index] + arc + pts[index + 1:]
 
 
@@ -200,7 +267,9 @@ def chamfer(points, index, d):
         raise ValueError('chamfer d=%g does not fit at corner %d' % (d, index))
     _pending.append({'type': 'chamfer', 'detail': '%s mm' % _fmt(d),
                      'params': {'distance': _num(d), 'where': 'profile corner %d at (%s, %s)' % (index, _fmt(P[0]), _fmt(P[1]))}})
-    return pts[:index] + [tuple(P + (A - P) / la * d), tuple(P + (B - P) / lb * d)] + pts[index + 1:]
+    c1, c2 = tuple(map(float, P + (A - P) / la * d)), tuple(map(float, P + (B - P) / lb * d))
+    _pending[-1]['_geo'] = [c1, c2]
+    return pts[:index] + [c1, c2] + pts[index + 1:]
 
 
 # ---------------------------------------------------------------- booleans and moves
@@ -268,6 +337,13 @@ def _arrays(part, sharp_deg=30.0):
     return pos, (nrm / ln).astype(np.float32), np.asarray(mesh.tri_verts, dtype=np.uint32)
 
 
+def face_tags(part, sharp_deg=30.0):
+    """Per GLB triangle (same order as export_glb): 1-based feature number (1 = f1, ...), 0 = unknown."""
+    f = np.asarray(part.calculate_normals(0, float(sharp_deg)).to_mesh().face_id, dtype=np.int64) - FACE_BASE
+    f[(f < 0) | (f >= len(_feats) + len(_pending))] = -1
+    return (f + 1).astype(np.uint16)
+
+
 def export_stl(part, path):
     mesh = part.to_mesh()
     v = np.asarray(mesh.vert_properties, dtype=np.float64)[:, :3]
@@ -293,7 +369,9 @@ def export_glb(part, path, color=(0.25, 0.5, 0.9), name='part'):
     gltf = {
         'asset': {'version': '2.0', 'generator': 'napkin cad_kit'},
         'scene': 0, 'scenes': [{'nodes': [0]}], 'nodes': [{'mesh': 0, 'name': name}],
-        'meshes': [{'name': name, 'primitives': [{'attributes': {'POSITION': 0, 'NORMAL': 1}, 'indices': 2, 'material': 0}]}],
+        # extras.napkin_faces: base64 uint16 per triangle, the feature that made it (1 = f1, 0 = unknown); three.js puts it in userData
+        'meshes': [{'name': name, 'primitives': [{'attributes': {'POSITION': 0, 'NORMAL': 1}, 'indices': 2, 'material': 0}],
+                    'extras': {'napkin_faces': base64.b64encode(face_tags(part).astype('<u2').tobytes()).decode('ascii')}}],
         'materials': [{'name': 'body', 'pbrMetallicRoughness': {'baseColorFactor': col, 'metallicFactor': 0.0, 'roughnessFactor': 0.6}}],
         'buffers': [{'byteLength': len(blob)}],
         'bufferViews': [

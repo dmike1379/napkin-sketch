@@ -349,6 +349,42 @@ try:
         pg.evaluate(POST, [code, {'name': 'post', 'note': 'GLB from cad_kit', 'units': 'mm', 'mesh': {'format': 'glb', 'data': MESH['glb']}, 'features': MESH['glb_feats2']}])
         check(wait_until(pg, 'NAPKIN_DEBUG.prop() && NAPKIN_DEBUG.prop().fields[0].value === "3"', 10) and pg.evaluate('NAPKIN_DEBUG.selected()') == 'f4', 'a rebuilt model keeps Fillet1 picked and shows its new radius (3)')
         pg.click('#fpclose')
+
+        log('4a2. pick a surface on the 3D model')
+        nf = pg.evaluate('NAPKIN_DEBUG.faceCount("f4")')
+        check(nf > 100, 'the GLB says which feature made each triangle (Fillet1: %d triangles)' % nf)
+        check(pg.evaluate('NAPKIN_DEBUG.highlight()') == 0, 'nothing highlighted with no pick')
+        xy = pg.evaluate('NAPKIN_DEBUG.screenOf("f4")')
+        check(xy is not None, 'a visible Fillet1 face on screen at %s' % xy)
+        if xy:
+            pg.mouse.click(xy['x'], xy['y'])
+            pr = pg.evaluate('NAPKIN_DEBUG.prop()')
+            check(pr and pr['name'] == 'Fillet1' and pg.evaluate('NAPKIN_DEBUG.selected()') == 'f4', 'click the fillet face: Fillet1 opens in the panel, its row highlighted')
+            check(pr and pr['surface'] and pr['surface'].startswith('This surface: (') and pr['placeholder'] == 'Talk to Claude about this surface of Fillet1...', 'panel shows "%s" and the chat box says "this surface"' % (pr and pr['surface']))
+            check(pg.evaluate('NAPKIN_DEBUG.highlight()') == nf, 'the picked face region (all %d Fillet1 triangles) glows on the model' % nf)
+            shot(pg, 'desk_2f_pick_fillet')
+            n1 = reqn()
+            pg.fill('#fpask', 'Can this round be bigger?'); pg.press('#fpask', 'Enter')
+            check(wait_until(pg, 'window.__napkinFakeStore.get("napkin/rooms/%s/reqn") === %d' % (code, n1 + 1), 5), 'question about the surface sent')
+            sf = (req(n1 + 1) or {}).get('j', {}).get('surface') or {}
+            import math as _m
+            pt, nm = sf.get('point') or [0, 0, 0], sf.get('normal') or [0, 0, 0]
+            on_arc = abs(_m.hypot(_m.hypot(pt[0], pt[1]) - 10, pt[2] - 7) - 2) < 0.2
+            check(sf.get('feature') == 'f4' and len(pt) == 3 and len(nm) == 3 and on_arc and abs(_m.hypot(*nm) - 1) < 0.01,
+                  'the request has "this surface": feature f4, point %s mm (on the R2 arc, part coordinates), unit normal %s' % (pt, nm))
+            pg.evaluate('''(code) => window.__napkinFakeStore.client().ref('napkin/rooms/' + code).update({wait: null})''', code)
+            pg.click('#fpclose')
+            check(pg.evaluate('NAPKIN_DEBUG.highlight()') == 0, 'close: highlight gone')
+            pg.mouse.move(xy['x'], xy['y']); pg.mouse.down(); pg.mouse.move(xy['x'] + 60, xy['y'] + 20, steps=5); pg.mouse.up()
+            check(pg.evaluate('NAPKIN_DEBUG.prop()') is None, 'dragging to turn the view does not pick a face')
+        xy1 = pg.evaluate('NAPKIN_DEBUG.screenOf("f1")')
+        if xy1:
+            pg.mouse.click(xy1['x'], xy1['y'])
+        check(xy1 and pg.evaluate('NAPKIN_DEBUG.prop() && NAPKIN_DEBUG.prop().name') == 'Revolve1', 'click the body: Revolve1 opens')
+        pg.click('#ftlist li[data-id="f3"]')
+        check(pg.evaluate('NAPKIN_DEBUG.highlight()') == pg.evaluate('NAPKIN_DEBUG.faceCount("f3")') > 0 and pg.evaluate('NAPKIN_DEBUG.prop().surface') is None,
+              'picking Chamfer1 in the tree highlights its faces too (no surface point)')
+        pg.click('#fpclose')
         with pg.expect_download() as dl:
             pg.click('#stl')
         data = open(dl.value.path(), 'rb').read()
@@ -366,6 +402,12 @@ try:
         check(wait_until(pg, 'NAPKIN_DEBUG.status() === "Could not read the model from Claude."', 10), 'a broken GLB: a plain message, no crash')
         pg.evaluate(RING, code)
         check(wait_until(pg, 'NAPKIN_DEBUG.note() === "Read as a 40 mm ring" && NAPKIN_DEBUG.modelParts() === 1', 10), 'back to the ring model for the next checks')
+        pg.click('#ftlist li[data-id="f1"]')
+        check(pg.evaluate('NAPKIN_DEBUG.highlight()') > 10, 'a parts model: picking Extrude1 highlights that part (%d triangles)' % pg.evaluate('NAPKIN_DEBUG.highlight()'))
+        rb2 = pg.locator('#right').bounding_box()
+        hit = pg.evaluate('NAPKIN_DEBUG.pickAt(%f, %f)' % (rb2['x'] + rb2['width'] / 2, rb2['y'] + rb2['height'] / 2))
+        check(hit is None or hit['feature'] in ('f1', None), 'a parts model: a face of part 1 belongs to Extrude1 (%s)' % (hit and hit['feature']))
+        pg.click('#fpclose')
 
         log('4b. red pen, Freeze and draw')
         pg.click('#red')
@@ -731,6 +773,21 @@ try:
         pp.click('#fpclose')
         check(pp.is_visible('#ftree'), 'phone: closing the panel brings the tree back')
         pp.click('#fthead')
+        xy = pp.evaluate('NAPKIN_DEBUG.screenOf("f4")') or pp.evaluate('NAPKIN_DEBUG.screenOf("f1")')
+        if xy:
+            cdp = ph.new_cdp_session(pp)
+            tp = [{'x': xy['x'], 'y': xy['y'], 'id': 1}]
+            cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': tp})
+            pp.wait_for_timeout(250)
+            check(pp.evaluate('NAPKIN_DEBUG.prop()') is None, 'phone: a short touch does not pick yet')
+            pp.wait_for_timeout(600)
+            cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+            pr = pp.evaluate('NAPKIN_DEBUG.prop()')
+            check(pr and pr['name'] in ('Fillet1', 'Revolve1') and pr['surface'], 'phone: long-press on the model picks the face (%s, %s)' % (pr and pr['name'], pr and pr['surface']))
+            shot(pp, 'phone_1e_longpress')
+            pp.click('#fpclose')
+        else:
+            check(False, 'phone: no visible face to long-press')
         db = pp.locator('#divider').bounding_box()
         pp.mouse.move(db['x'] + db['width'] / 2, db['y'] + db['height'] / 2); pp.mouse.down(); pp.mouse.move(db['x'] + db['width'] / 2, db['y'] + 150, steps=4); pp.mouse.up()
         check(pp.locator('#left').bounding_box()['height'] > lb['height'] + 100, 'portrait divider drags up and down')
@@ -769,8 +826,8 @@ try:
         c2 = br.new_context(viewport={'width': 1000, 'height': 700})
         sp = c2.new_page(); watch(sp, 'sw')
         sp.goto('http://localhost:%d/index.html' % PORT, wait_until='load')
-        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v5")', 20)
-        check(ok, 'service worker cached the app as napkin-v5')
+        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v6")', 20)
+        check(ok, 'service worker cached the app as napkin-v6')
         check(sp.evaluate('fetch("manifest.webmanifest").then(r => r.json()).then(m => m.display)') == 'fullscreen', 'manifest asks for full screen')
 
         log('10. INFO: the real database before the rules are added')
