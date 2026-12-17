@@ -145,28 +145,79 @@
       var f = String(m.format || '').toLowerCase();
       if ((f !== 'glb' && f !== 'stl') || typeof m.data !== 'string' || !m.data || m.data.length > N.MESH_MAX_CHARS) return null;
       return { name: typeof v.name === 'string' ? v.name : '', note: typeof v.note === 'string' ? v.note : '', units: v.units || 'mm',
-        posted_at: +v.posted_at || 0, mesh: { format: f, data: m.data }, parts: [], features: Array.isArray(v.features) ? v.features : null };
+        posted_at: +v.posted_at || 0, mesh: { format: f, data: m.data }, parts: [], features: Array.isArray(v.features) ? v.features : null,
+        faces: typeof v.faces === 'string' && v.faces.length < N.MESH_MAX_CHARS ? v.faces : null };
     }
     return N.normalizeSpec(v);
   };
-  // the feature tree (read-only): the model's own "features" list, or Extrude1..n made from a parts spec
-  N.FEATURE_TYPES = ['revolve', 'extrude', 'cut', 'hole', 'fillet', 'chamfer', 'draft', 'pattern', 'other'];
+  // the feature tree: the model's own "features" list, or Extrude1..n made from a parts spec.
+  // Each feature: {id ('f1'...), type, name, detail, params (flat: numbers, short text, true/false)}
+  N.FEATURE_TYPES = ['revolve', 'extrude', 'cut', 'hole', 'fillet', 'chamfer', 'draft', 'pattern', 'boolean', 'other'];
+  N.cleanParams = function (p) {
+    var out = {}, n = 0;
+    if (!p || typeof p !== 'object' || Array.isArray(p)) return out;
+    for (var k in p) {
+      if (n >= 16) break;
+      var key = String(k).replace(/[^A-Za-z0-9_]/g, '').slice(0, 24), v = p[k];
+      if (!key) continue;
+      if (typeof v === 'number' && isFinite(v)) out[key] = v;
+      else if (typeof v === 'boolean') out[key] = v;
+      else if (typeof v === 'string') out[key] = v.slice(0, 80);
+      else continue;
+      n++;
+    }
+    return out;
+  };
   N.modelFeatures = function (m) {
     if (!m) return [];
     if (Array.isArray(m.features) && m.features.length) {
-      var count = {};
-      return m.features.slice(0, 80).filter(function (f) { return f && typeof f === 'object'; }).map(function (f) {
+      var count = {}, used = {};
+      return m.features.slice(0, 80).filter(function (f) { return f && typeof f === 'object'; }).map(function (f, i) {
         var t = String(f.type || 'other').toLowerCase();
         if (N.FEATURE_TYPES.indexOf(t) < 0) t = 'other';
         count[t] = (count[t] || 0) + 1;
-        return { type: t, name: String(f.name || (t.charAt(0).toUpperCase() + t.slice(1) + count[t])).slice(0, 40), detail: String(f.detail || '').slice(0, 80) };
+        var id = String(f.id || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 12);
+        if (!id || used[id]) id = 'f' + (i + 1);
+        used[id] = 1;
+        return { id: id, type: t, name: String(f.name || (t.charAt(0).toUpperCase() + t.slice(1) + count[t])).slice(0, 40),
+          detail: String(f.detail || '').slice(0, 80), params: N.cleanParams(f.params) };
       });
     }
     return (m.parts || []).map(function (p, i) {
       var nh = arr(p.holes).length, d = +p.depth || 10;
       var what = p.circle ? 'circle \u00d8' + (Math.round(p.circle.r * 20) / 10) + ', ' : '';
-      return { type: 'extrude', name: 'Extrude' + (i + 1), detail: what + (Math.round(d * 10) / 10) + ' mm' + (nh ? ', ' + nh + ' hole' + (nh > 1 ? 's' : '') : '') };
+      var params = { depth: Math.round(d * 100) / 100, direction: '+Z', end: 'blind' };
+      if (p.circle) params.dia = Math.round(p.circle.r * 200) / 100;
+      if (nh) params.holes = nh;
+      return { id: 'f' + (i + 1), type: 'extrude', name: 'Extrude' + (i + 1), params: params,
+        detail: what + (Math.round(d * 10) / 10) + ' mm' + (nh ? ', ' + nh + ' hole' + (nh > 1 ? 's' : '') : '') };
     });
+  };
+  // the property panel: which fields a feature type shows (key in params, label, unit, kind)
+  // kind: 'num' (number), 'deg' (angle), 'text', or a list of choices [[value, label], ...]
+  var DIRS = [['+Z', 'Up (+Z)'], ['-Z', 'Down (-Z)'], ['mid-plane', 'Mid-plane']];
+  var ENDS = [['blind', 'Blind'], ['through', 'Through all']];
+  N.FEATURE_FIELDS = {
+    extrude: [['depth', 'Depth', 'mm', 'num'], ['direction', 'Direction', '', DIRS], ['end', 'End condition', '', ENDS]],
+    cut: [['depth', 'Depth', 'mm', 'num'], ['direction', 'Direction', '', DIRS], ['end', 'End condition', '', ENDS]],
+    revolve: [['angle_deg', 'Angle', '\u00b0', 'deg'], ['axis', 'Axis', '', [['X', 'X'], ['Y', 'Y'], ['Z', 'Z']]]],
+    fillet: [['radius', 'Radius', 'mm', 'num'], ['where', 'Location', '', 'text']],
+    chamfer: [['distance', 'Distance', 'mm', 'num'], ['where', 'Location', '', 'text']],
+    draft: [['angle_deg', 'Angle', '\u00b0', 'deg'], ['where', 'Faces', '', 'text']],
+    hole: [['dia', 'Diameter', 'mm', 'num'], ['depth', 'Depth', 'mm', 'thru'], ['x', 'X', 'mm', 'num'], ['y', 'Y', 'mm', 'num']],
+    boolean: [['op', 'Operation', '', [['union', 'Union'], ['subtract', 'Subtract'], ['intersect', 'Intersect']]]],
+    pattern: [['count', 'Count', '', 'num'], ['angle_deg', 'Angle', '\u00b0', 'deg']],
+    other: []
+  };
+  // what changed between two param sets (only the keys the panel shows): {key: {old, new}}
+  N.paramChanges = function (oldP, newP) {
+    var out = {}, any = false;
+    for (var k in newP) {
+      var a = oldP ? oldP[k] : undefined, b = newP[k];
+      if (a === undefined && (b === '' || b === null)) continue;
+      if (String(a) !== String(b)) { out[k] = { old: a === undefined ? null : a, 'new': b }; any = true; }
+    }
+    return any ? out : null;
   };
   // something to show: mesh or at least one part
   N.hasModel = function (m) { return !!(m && (m.mesh || (m.parts && m.parts.length))); };

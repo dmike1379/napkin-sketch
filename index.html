@@ -77,9 +77,24 @@
   <div id="main">
     <div id="left"><canvas id="pad"></canvas><div class="tag" id="lefttag">Sketch</div></div>
     <div id="divider" title="Drag to resize"></div>
-    <div id="right"><div class="tag" id="viewtag">3D</div><div id="note" hidden></div>
-      <div id="ftree" hidden><button id="fthead" type="button" aria-expanded="true">Features <span id="ftarrow">&#9662;</span></button><ol id="ftlist"></ol></div>
+    <div id="right"><div class="tag" id="viewtag">3D</div>
+      <div id="fdock">
+        <div id="ftree" hidden><button id="fthead" type="button" aria-expanded="true">Features <span id="ftarrow">&#9662;</span></button><ol id="ftlist"></ol></div>
+        <div id="fprop" hidden>
+          <div id="fphead"><span id="fpicon" class="fi"></span><span id="fpname"></span><button id="fpclose" type="button" title="Close">&times;</button></div>
+          <div id="fpdetail"></div>
+          <div id="fpfields"></div>
+          <div id="fpro" hidden>View only: the pen holder can change values.</div>
+          <button id="fpapply" type="button" class="go">Ask Claude to apply</button>
+          <div id="fpsurf" hidden></div>
+          <div id="fpaskrow"><input id="fpask" maxlength="1000" autocomplete="off" placeholder="Talk to Claude about this feature..."><button id="fpsend" type="button">Send</button></div>
+        </div>
+      </div>
       <div id="building" hidden><div id="bspin"></div><div id="btext">Claude is building...</div><div id="btime"></div></div>
+      <div id="bdock">
+        <div id="chat" hidden><button id="chead" type="button" aria-expanded="true">Chat with Claude <span id="ccount"></span> <span id="carrow">&#9662;</span></button><ol id="clist"></ol></div>
+        <div id="note" hidden></div>
+      </div>
     </div>
     <div id="asks" hidden></div>
   </div>

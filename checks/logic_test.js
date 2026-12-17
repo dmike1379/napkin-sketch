@@ -287,6 +287,43 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   await qb.leave(); await qc.leave();
   check(q.subs.length === 0, 'request listeners removed too (' + q.subs.length + ')');
 
+  console.log('8c. feature property panel: ids, params, edit and ask requests, chat');
+  const fq = N.modelFeatures(N.normalizeModel({ mesh: { format: 'glb', data: 'AA' }, features: [
+    { id: 'f1', type: 'revolve', name: 'Revolve1', params: { angle_deg: 360, axis: 'Z', pts: [1, 2] } },
+    { id: 'f1', type: 'fillet', name: 'Fillet1', params: { radius: 2, where: 'corner', parent: 'f1' } }, { type: 'boolean', params: { op: 'union' } }] }));
+  check(fq[0].id === 'f1' && fq[1].id === 'f2' && fq[2].id === 'f3' && fq[2].type === 'boolean', 'ids kept; a repeated or missing id becomes f<n>; boolean is a known type');
+  check(fq[0].params.angle_deg === 360 && fq[0].params.axis === 'Z' && !('pts' in fq[0].params) && fq[1].params.radius === 2, 'flat params kept, lists dropped');
+  const fp = N.modelFeatures(N.normalizeModel({ parts: [{ circle: { cx: 0, cy: 0, r: 10 }, depth: 6 }] }));
+  check(fp[0].id === 'f1' && fp[0].params.depth === 6 && fp[0].params.end === 'blind' && fp[0].params.direction === '+Z' && fp[0].params.dia === 20, 'a parts model: Extrude1 gets id f1 and depth/direction/end params');
+  check(N.FEATURE_FIELDS.fillet.map(x => x[1]).join() === 'Radius,Location' && N.FEATURE_FIELDS.extrude.map(x => x[1]).join() === 'Depth,Direction,End condition' &&
+    N.FEATURE_FIELDS.hole.map(x => x[1]).join() === 'Diameter,Depth,X,Y' && N.FEATURE_FIELDS.revolve.map(x => x[1]).join() === 'Angle,Axis', 'panel fields per type (Fillet, Extrude, Hole, Revolve)');
+  const chg = N.paramChanges({ radius: 2, where: 'corner' }, { radius: 3, where: 'corner' });
+  check(JSON.stringify(chg) === '{"radius":{"old":2,"new":3}}' && N.paramChanges({ radius: 2 }, { radius: 2 }) === null, 'paramChanges: only what changed, old and new');
+  const e = new N.FakeStore(), EA = e.client(), EB = e.client(), EC = e.client();
+  const ea = await N.openRoom(EA, { mode: 'start', me: { id: 'dA', name: 'Ann' }, TS: N.FAKE_TS });
+  const eb = await N.openRoom(EB, { mode: 'join', code: ea.code, me: { id: 'dB', name: 'Ben' }, TS: N.FAKE_TS });
+  const ec = await N.openRoom(EC, { mode: 'join', code: ea.code, me: { id: 'dC', name: 'Cy' }, TS: N.FAKE_TS });
+  await e.client().ref('napkin/rooms/' + ea.code + '/model').set({ name: 'post', note: 'n', parts: [{ circle: { cx: 0, cy: 0, r: 5 }, depth: 4 }] });
+  const feat = { id: 'f1', name: 'Extrude1', type: 'extrude', params: { depth: 4 } };
+  let eerr = null; try { await eb.featureRequest('edit', { feature: feat, changes: { depth: { old: 4, new: 6 } } }); } catch (x) { eerr = x.message; }
+  check(eerr === 'nopen', 'a viewer cannot send an edit (pen holder only)');
+  const ne = await ea.featureRequest('edit', { feature: feat, changes: { depth: { old: 4, new: 6 } }, summary: 'Change Extrude1: Depth 4 -> 6 mm' });
+  const re = e.get('napkin/rooms/' + ea.code + '/req/' + ne), je = JSON.parse(re.j);
+  check(re.type === 'edit' && !re.png && re.by === 'Ann' && je.feature.id === 'f1' && je.changes.depth.new === 6 && je.model.name === 'post', 'edit request: no picture; feature, changes, who, model name');
+  check(eb.wait && eb.wait.n === ne && eb.wait.k === 'edit' && ec.wait.k === 'edit', 'everyone gets the building marker (k = edit)');
+  check(JSON.stringify(Object.keys(e.get('napkin/req/' + ea.code)).sort()) === '["at","n"]' && e.get('napkin/req/' + ea.code).n === ne, 'index napkin/req/<CODE> = {n, at} only');
+  const na = await eb.featureRequest('ask', { feature: feat, text: 'Can it be 3 mm?' });
+  check(na === ne + 1 && JSON.parse(e.get('napkin/rooms/' + ea.code + '/req/' + na).j).text === 'Can it be 3 mm?' && ea.wait.k === 'ask', 'a viewer can ask; wait k = ask ("Claude is thinking...")');
+  let aerr = null; try { await eb.featureRequest('ask', { feature: feat, text: '  ' }); } catch (x) { aerr = x.message; }
+  check(aerr === 'notext', 'an empty question is not sent');
+  await e.client().ref('napkin/rooms/' + ea.code).update({ ['chat/c' + Date.now() + 'ab']: { who: 'Claude', text: 'Yes, 3 mm is fine.', at: Date.now() + 5, feature: 'f1' }, wait: null });
+  const cl = ec.chatList();
+  check(cl.length === 3 && cl[0].who === 'Ann' && cl[0].k === 'edit' && /Depth 4 -> 6/.test(cl[0].text) && cl[1].who === 'Ben' && cl[2].who === 'Claude' && cl[2].feature === 'f1', 'chat on every device, oldest first: Ann edit, Ben ask, Claude reply');
+  check(!ea.wait && !ec.wait, 'the reply clears the wait');
+  await ea.startOver();
+  check(!ec.chatList().length, 'Start over clears the chat too');
+  await ea.leave(); await eb.leave(); await ec.leave();
+
   if (process.argv.includes('--next') && fs.existsSync(NEXT)) {
     require(NEXT);
     console.log('9. engineering 3-view drawing (pure math)');

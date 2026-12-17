@@ -104,7 +104,7 @@ $('leave').onclick = async () => {
   const r = room; room = null;
   try { await r.leave(); } catch (e) { /* ignore */ }
   setMode('draw');
-  shownInitial = false; lastPen = null; declinedSeen = false; clearTimeout(declineTimer); $('asks').hidden = true; wasFrozen = false; sketchView = null; stillSrc = null; bgSrc = null; bgImg = null; pdfDoc = null; $('pages').hidden = true; v.s = 1; v.x = 0; v.y = 0; show({ parts: [] }, '#9aa3ad', '3D', null); waitDone = 0; showBuilding(null);
+  shownInitial = false; lastPen = null; declinedSeen = false; clearTimeout(declineTimer); $('asks').hidden = true; wasFrozen = false; sketchView = null; stillSrc = null; bgSrc = null; bgImg = null; pdfDoc = null; $('pages').hidden = true; v.s = 1; v.x = 0; v.y = 0; show({ parts: [] }, '#9aa3ad', '3D', null); waitDone = 0; showBuilding(null); selId = null; showProp(); showChat();
   $('app').hidden = true; $('start').hidden = false; $('startMsg').textContent = 'You left the room. Its sketch stays.';
   codeIn.value = r.code; refreshStart();
 };
@@ -121,7 +121,8 @@ function onChange(kind, extra) {
   if (kind === 'strokes' || kind === 'labels') redraw();
   else if (kind === 'frozen') frozenChanged();
   else if (kind === 'bg') { refreshPen(); redraw(); }
-  else if (kind === 'people' || kind === 'pen' || kind === 'requests') refreshPen();
+  else if (kind === 'people' || kind === 'pen' || kind === 'requests') { refreshPen(); if (kind === 'pen') propAccess(); }
+  else if (kind === 'chat') showChat();
   else if (kind === 'depth') { if (document.activeElement !== $('depth')) $('depth').value = r.depth; }
   else if (kind === 'raw') { /* old rooms only: the instant gray shape is no longer shown (see showRawFallback) */ }
   else if (kind === 'wait') refreshBuilding();
@@ -146,14 +147,16 @@ let waitDone = 0, buildTimer = null, clockSkew = 0;
 function refreshBuilding() {
   const r = room;
   const w = r && r.wait && r.wait.n > waitDone ? r.wait : null;
-  showBuilding(w ? N.waitState(w, r.serverNow() + clockSkew) : null);
+  const st = w ? N.waitState(w, r.serverNow() + clockSkew) : null;
+  if (st) st.k = w.k;
+  showBuilding(st);
 }
 function showBuilding(st) {
   const el = $('building');
   el.hidden = !st;
   if (!st) { clearInterval(buildTimer); buildTimer = null; return; }
   el.classList.toggle('late', st.state === 'late');
-  $('btext').textContent = st.state === 'late' ? "Claude didn't answer. Is the home PC running?" : 'Claude is building...';
+  $('btext').textContent = st.state === 'late' ? "Claude didn't answer. Is the home PC running?" : st.k === 'ask' ? 'Claude is thinking...' : 'Claude is building...';
   $('btime').textContent = st.state === 'late' ? '' : (st.secs < 60 ? st.secs + ' s' : Math.floor(st.secs / 60) + ' min ' + (st.secs % 60) + ' s');
   if (!buildTimer) buildTimer = setInterval(refreshBuilding, 1000);
 }
@@ -173,7 +176,7 @@ function frozenChanged() {
   $('lefttag').textContent = f ? '3D still: mark it up, then Send' : 'Sketch';
   refreshPen(); redraw();
 }
-function refreshAll() { frozenChanged(); refreshPen(); redraw(); if (room) { $('depth').value = room.depth; showInitial(room); } }
+function refreshAll() { frozenChanged(); refreshPen(); redraw(); if (room) { $('depth').value = room.depth; showInitial(room); } showChat(); propAccess(); }
 function refreshPen() {
   if (!room) return;
   const mine = room.canDraw(), who = room.penName();
@@ -460,7 +463,8 @@ function key(k) {
 $('keys').addEventListener('click', e => { const b = e.target.closest('button'); if (b) key(b.dataset.k); });
 addEventListener('keydown', e => {
   const scaleKeys = scaling && scaling.pts.length === 2;
-  if (!(typing || scaleKeys) || document.activeElement === $('depth') || document.activeElement === $('pnum')) return;
+  const ae = document.activeElement;
+  if (!(typing || scaleKeys) || (ae && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName))) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;   // Ctrl+V and other shortcuts are not typing
   if (e.key === 'Enter' && scaleKeys) { applyScale(); e.preventDefault(); }
   else if (e.key === 'Backspace') { key('⌫'); e.preventDefault(); }
@@ -677,6 +681,7 @@ let model = new THREE.Group(); scene.add(model);
 function sizeView() {
   const r = right.getBoundingClientRect();
   if (!r.width || !r.height) return;
+  right.classList.toggle('narrow', r.width < 560);   // narrow 3D pane: the property panel takes the tree's place while open
   renderer.setPixelRatio(devicePixelRatio); renderer.setSize(r.width, r.height);
   cam.aspect = r.width / r.height; cam.updateProjectionMatrix();
 }
@@ -750,19 +755,181 @@ function ftApply() {
   $('fthead').setAttribute('aria-expanded', ftOpen ? 'true' : 'false');
   $('ftarrow').textContent = ftOpen ? '\u25BE' : '\u25B8';
 }
+let curFeatures = [], selId = null;
 function showFeatures(m) {
   const list = N.modelFeatures(m), ol = $('ftlist');
+  curFeatures = list;
   ol.textContent = '';
   for (const f of list) {
     const li = document.createElement('li');
+    li.dataset.id = f.id;
     const i = document.createElement('span'); i.className = 'fi'; i.textContent = FT_ICON[f.type] || FT_ICON.other;
     const d = document.createElement('span'); d.className = 'fd'; d.textContent = f.detail ? ' - ' + f.detail : '';
-    li.append(i, document.createTextNode(f.name), d); li.title = f.name + (f.detail ? ' - ' + f.detail : '');
+    li.append(i, document.createTextNode(f.name), d); li.title = f.name + (f.detail ? ' - ' + f.detail : '') + ' (tap for its properties)';
+    li.onclick = () => selectFeature(f.id === selId && !$('fprop').hidden ? null : f.id);
     ol.appendChild(li);
   }
   $('ftree').hidden = !list.length;
   ftApply();
+  if (selId && !list.some(f => f.id === selId)) selId = null;   // a new model without that feature
+  surface = null;
+  showProp();
+  showChat();
 }
+
+// =====================================================================
+// property panel (like a CAD PropertyManager): the picked feature's values; the pen holder edits and asks Claude
+// to apply them; anyone can ask Claude about it. The page never rebuilds the model itself.
+// =====================================================================
+let surface = null;                              // Phase B: a picked face {feature, point, normal}
+const featById = id => curFeatures.find(f => f.id === id) || null;
+const FIELDS = t => N.FEATURE_FIELDS[t] || [];
+function selectFeature(id, surf) {
+  selId = id; surface = surf || null;
+  showProp();
+  if (id) { const f = featById(id); $('fpask').placeholder = 'Talk to Claude about ' + (surface ? 'this surface of ' : '') + f.name + '...'; }
+}
+const fmtVal = v => typeof v === 'number' ? String(Math.round(v * 10000) / 10000) : String(v);
+function showProp() {
+  const f = selId && featById(selId);
+  for (const li of $('ftlist').children) li.classList.toggle('sel', !!f && li.dataset.id === selId);
+  $('fprop').hidden = !f;
+  $('fdock').classList.toggle('picked', !!f);
+  if (!f) return;
+  $('fpicon').textContent = FT_ICON[f.type] || FT_ICON.other;
+  $('fpname').textContent = f.name;
+  const parent = f.params.parent && featById(f.params.parent);
+  $('fpdetail').textContent = (f.detail || '') + (parent ? (f.detail ? ' \u00b7 ' : '') + 'on ' + parent.name : '');
+  const box = $('fpfields'); box.textContent = '';
+  for (const [key, label, unit, kind] of FIELDS(f.type)) {
+    const v = f.params[key];
+    const row = document.createElement('label'), l = document.createElement('span'), val = document.createElement('span');
+    l.className = 'fl'; l.textContent = label; val.className = 'fv';
+    let el;
+    if (Array.isArray(kind)) {
+      el = document.createElement('select');
+      const opts = kind.slice();
+      if (v !== undefined && !opts.some(o => o[0] === v)) opts.push([v, String(v)]);
+      if (v === undefined) opts.unshift(['', '-']);
+      for (const [ov, ol] of opts) { const o = document.createElement('option'); o.value = ov; o.textContent = ol; el.appendChild(o); }
+      el.value = v === undefined ? '' : v;
+    } else {
+      el = document.createElement('input');
+      el.type = kind === 'text' ? 'text' : 'number';
+      if (el.type === 'number') el.step = 'any';
+      el.value = v === undefined || v === 'THRU' ? '' : fmtVal(v);
+    }
+    el.dataset.key = key; el.dataset.kind = Array.isArray(kind) ? 'choice' : kind;
+    val.appendChild(el);
+    if (unit) { const u = document.createElement('span'); u.className = 'fu'; u.textContent = unit; val.appendChild(u); }
+    if (kind === 'thru') {           // hole depth: a number, or "Thru all"
+      const t = document.createElement('label'), cb = document.createElement('input');
+      t.className = 'thru'; cb.type = 'checkbox'; cb.dataset.thru = key; cb.checked = v === 'THRU';
+      t.append(cb, document.createTextNode('Thru all'));
+      val.appendChild(t);
+    }
+    row.append(l, val); box.appendChild(row);
+  }
+  if (!FIELDS(f.type).length) { const p = document.createElement('div'); p.className = 'fl'; p.textContent = 'No values to change. Ask Claude about it below.'; box.appendChild(p); }
+  $('fpsurf').hidden = !surface;
+  if (surface) $('fpsurf').textContent = 'This surface: (' + surface.point.map(x => x.toFixed(1)).join(', ') + ') mm';
+  propAccess();
+}
+// pen holder edits; everyone else sees the same values read-only
+function propAccess() {
+  if ($('fprop').hidden) return;
+  const mine = !!(room && room.canDraw());
+  for (const el of $('fpfields').querySelectorAll('input, select')) el.disabled = !mine;
+  for (const cb of $('fpfields').querySelectorAll('input[data-thru]')) {
+    const num = $('fpfields').querySelector('input[data-key="' + cb.dataset.thru + '"]');
+    if (num) num.disabled = !mine || cb.checked;
+  }
+  $('fpro').hidden = mine; $('fpapply').hidden = !mine;
+  propDirty();
+}
+// the values now in the fields (only the keys the panel shows)
+function propValues() {
+  const out = {};
+  for (const el of $('fpfields').querySelectorAll('[data-key]')) {
+    const k = el.dataset.key, kind = el.dataset.kind;
+    const cb = $('fpfields').querySelector('input[data-thru="' + k + '"]');
+    if (cb && cb.checked) { out[k] = 'THRU'; continue; }
+    if (kind === 'text' || kind === 'choice') { if (el.value !== '') out[k] = el.value; continue; }
+    if (el.value.trim() === '') continue;
+    const n = +el.value;
+    out[k] = isFinite(n) ? n : el.value;
+  }
+  return out;
+}
+function propChanges() { const f = selId && featById(selId); return f ? N.paramChanges(f.params, propValues()) : null; }
+function propDirty() {
+  const ch = propChanges() || {};
+  for (const el of $('fpfields').querySelectorAll('[data-key]')) el.classList.toggle('changed', el.dataset.key in ch);
+  $('fpapply').disabled = !Object.keys(ch).length;
+}
+$('fpfields').addEventListener('input', () => { propAccess(); });
+$('fpfields').addEventListener('change', () => { propAccess(); });
+$('fpclose').onclick = () => selectFeature(null);
+function changeSummary(f, ch) {
+  const lab = {};
+  for (const [key, label, unit] of FIELDS(f.type)) lab[key] = [label, unit];
+  return 'Change ' + f.name + ': ' + Object.keys(ch).map(k => {
+    const [label, unit] = lab[k] || [k, ''], u = unit && unit !== '\u00b0' ? ' ' + unit : unit || '';
+    const show = v => v === null || v === undefined ? '-' : v === 'THRU' ? 'Thru all' : fmtVal(v) + (typeof v === 'number' ? u : '');
+    return label + ' ' + show(ch[k].old) + ' \u2192 ' + show(ch[k].new);
+  }).join(', ');
+}
+const featureOut = f => ({ id: f.id, name: f.name, type: f.type, params: f.params });
+$('fpapply').onclick = async () => {
+  const f = selId && featById(selId), ch = propChanges();
+  if (!room || !f || !ch) return;
+  if (!room.canDraw()) { status('Only the pen holder can change values.'); return; }
+  const note = $('fpask').value.trim(), summary = changeSummary(f, ch);
+  try {
+    const n = await room.featureRequest('edit', { feature: featureOut(f), changes: ch, summary: summary + (note ? '. ' + note : ''), text: note, surface: surfaceOut() });
+    $('fpask').value = '';
+    status('Sent to Claude as request ' + n + ': ' + summary);
+  } catch (e) { status('Could not send the change. Check the internet and try again.'); }
+};
+function surfaceOut() { return surface ? { feature: surface.feature, point: surface.point, normal: surface.normal } : null; }
+async function sendAsk() {
+  const f = selId && featById(selId), text = $('fpask').value.trim();
+  if (!room || !f) return;
+  if (!text) { status('Type a question for Claude first.'); return; }
+  try {
+    const n = await room.featureRequest('ask', { feature: featureOut(f), text, surface: surfaceOut() });
+    $('fpask').value = '';
+    status('Asked Claude (request ' + n + ').');
+  } catch (e) { status('Could not send the question. Check the internet and try again.'); }
+}
+$('fpsend').onclick = sendAsk;
+$('fpask').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sendAsk(); } });
+
+// chat with Claude: bottom of the 3D pane, above the note; everyone sees it; the header folds it (remembered)
+const CHAT_KEY = 'napkin_chat';
+let chatOpen = (() => { let v = null; try { v = store && store.getItem(CHAT_KEY); } catch (e) { /* ignore */ } return v ? v === 'open' : true; })();
+function showChat() {
+  const r = room, list = r ? r.chatList() : [], ol = $('clist');
+  $('chat').hidden = !list.length;
+  $('chat').classList.toggle('shut', !chatOpen);
+  $('chead').setAttribute('aria-expanded', chatOpen ? 'true' : 'false');
+  $('carrow').textContent = chatOpen ? '\u25BE' : '\u25B8';
+  $('ccount').textContent = list.length ? '(' + list.length + ')' : '';
+  const atEnd = ol.scrollTop + ol.clientHeight >= ol.scrollHeight - 4;
+  ol.textContent = '';
+  for (const c of list.slice(-60)) {
+    const li = document.createElement('li'), w = document.createElement('span');
+    li.className = c.who === 'Claude' ? 'claude' : 'user';
+    w.className = 'cw'; w.textContent = c.who + ': ';
+    li.append(w, document.createTextNode(c.text));
+    const f = c.feature && featById(c.feature);
+    if (c.feature) { const t = document.createElement('span'); t.className = 'cf'; t.textContent = ' \u00b7 ' + (f ? f.name : c.feature); li.appendChild(t); }
+    ol.appendChild(li);
+  }
+  if (atEnd || !ol.dataset.seen) ol.scrollTop = ol.scrollHeight;   // stay at the newest line unless someone scrolled up
+  ol.dataset.seen = list.length ? '1' : '';
+}
+$('chead').onclick = () => { chatOpen = !chatOpen; try { if (store) store.setItem(CHAT_KEY, chatOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } showChat(); };
 $('fthead').onclick = () => { ftOpen = !ftOpen; try { if (store) store.setItem(FT_KEY, ftOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } ftApply(); };
 ftApply();
 
@@ -885,6 +1052,12 @@ window.NAPKIN_DEBUG = {
   building: () => $('building').hidden ? null : { text: $('btext').textContent, time: $('btime').textContent },
   skew: ms => { clockSkew = +ms || 0; refreshBuilding(); },
   features: () => $('ftree').hidden ? null : { open: !$('ftree').classList.contains('shut'), items: [...$('ftlist').children].map(li => li.textContent) },
+  selected: () => { const li = $('ftlist').querySelector('li.sel'); return li ? li.dataset.id : null; },
+  prop: () => $('fprop').hidden ? null : { name: $('fpname').textContent, detail: $('fpdetail').textContent, readOnly: !$('fpro').hidden,
+    apply: !$('fpapply').hidden && !$('fpapply').disabled, surface: $('fpsurf').hidden ? null : $('fpsurf').textContent, placeholder: $('fpask').placeholder,
+    fields: [...$('fpfields').querySelectorAll('label:not(.thru)')].map(l => { const el = l.querySelector('[data-key]'), u = l.querySelector('.fu'), cb = l.querySelector('input[data-thru]');
+      return { label: l.querySelector('.fl').textContent, key: el.dataset.key, value: el.value, unit: u ? u.textContent : '', disabled: el.disabled, thru: cb ? cb.checked : null }; }) },
+  chat: () => $('chat').hidden ? null : { open: !$('chat').classList.contains('shut'), items: [...$('clist').children].map(li => li.textContent) },
   meshInfo: () => { model.updateMatrixWorld(true); let tris = 0, meshes = 0, colors = [];
     model.traverse(o => { if (o.isMesh) { meshes++; const g = o.geometry; tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
       const mat = Array.isArray(o.material) ? o.material[0] : o.material; colors.push(mat && mat.color ? '#' + mat.color.getHexString() : null); } });

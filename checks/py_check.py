@@ -62,9 +62,11 @@ class Stub:
                 data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
                 o = stub.tree
                 for k in ks: o = o.setdefault(k, {})
-                for k, val in data.items():
-                    if val is None: o.pop(k, None)
-                    else: o[k] = val
+                for k, val in data.items():      # like the real REST API, a key may be a path (chat/<key>)
+                    parts = k.split('/'); t = o
+                    for kk in parts[:-1]: t = t.setdefault(kk, {})
+                    if val is None: t.pop(parts[-1], None)
+                    else: t[parts[-1]] = val
                 self.reply(200, json.dumps(data))
             def do_PUT(self):
                 stub.hits += 1
@@ -275,7 +277,105 @@ try:
     with open(ff, 'w') as f: json.dump([{'type': 'weird', 'name': 'Thing1', 'detail': 'x'}], f)
     rc, out = run(['post_model.py', 'TESTAB', spec_path, '--features', ff, '--db', stub.url], inbox)
     m = stub.tree['napkin']['rooms']['TESTAB'].get('model') or {}
-    check(rc == 0 and m.get('parts') and m.get('features') == [{'type': 'other', 'name': 'Thing1', 'detail': 'x'}], '--features file works in spec mode (unknown type -> other)')
+    check(rc == 0 and m.get('parts') and m.get('features') == [{'id': 'f1', 'type': 'other', 'name': 'Thing1', 'detail': 'x'}], '--features file works in spec mode (unknown type -> other, id f1 given)')
+
+    log('5. feature ids and params (property panel)')
+    ck.demo_part(); F = ck.features()
+    check([f['id'] for f in F] == ['f1', 'f2', 'f3', 'f4', 'f5'], 'stable ids f1..f5 in build order')
+    P = {f['name']: f['params'] for f in F}
+    check(P['Revolve1'].get('angle_deg') == 360 and P['Revolve1'].get('axis') == 'Z' and P['Revolve1'].get('profile_points', 0) > 6, 'Revolve1 params: %s' % P['Revolve1'])
+    check(P['Fillet1'].get('radius') == 2 and 'corner' in P['Fillet1'].get('where', '') and P['Fillet1'].get('parent') == 'f1', 'Fillet1 params (radius, where, parent f1): %s' % P['Fillet1'])
+    check(P['Chamfer1'].get('distance') == 0.5 and P['Draft1'].get('angle_deg') == 2 and P['Draft1'].get('parent') == 'f1', 'Chamfer1 distance 0.5, Draft1 angle 2 (parent f1)')
+    check(P['Hole1'] == {'dia': 6.4, 'depth': 'THRU', 'x': 0, 'y': 0}, 'Hole1 params: %s' % P['Hole1'])
+    ck.reset_features(); a = ck.box(10, 10, 4); b = ck.move(ck.cylinder(2, 6), 0, 0, 0); ck.union(a, b)
+    ck.intersection(a, b); ck.hole(a, 5, 5, 3, depth=2); ck.difference(a, ck.sphere(1))
+    F = ck.features(); byname = {f['name']: f for f in F}
+    check(byname['Extrude1']['params'].get('depth') == 4 and byname['Extrude1']['params'].get('end') == 'blind' and byname['Extrude1']['params'].get('direction') == '+Z', 'box: extrude depth/end/direction')
+    check(byname['Boolean1']['params']['op'] == 'union' and byname['Boolean2']['params']['op'] == 'intersect', 'union and intersection recorded as Boolean (op)')
+    check(byname['Hole1']['params'] == {'dia': 3, 'depth': 2, 'x': 5, 'y': 5}, 'blind hole: depth 2 mm, at x 5 y 5')
+    check(F[-1]['type'] == 'cut' and F[-1]['params'].get('op') == 'subtract', 'a cutter that is not a shape from cad_kit: Cut with op subtract')
+    ck.reset_features(); b2 = ck.box(20, 20, 5); c2 = ck.cylinder(3, 10); ck.difference(b2, c2)
+    cut = ck.features()[1]
+    check(cut['name'] == 'Cut1' and cut['params'].get('dia') == 6 and cut['params'].get('op') == 'subtract' and cut['params'].get('depth') == 10, 'a cylinder turned into Cut1 keeps its params: %s' % cut['params'])
+    import post_model as pm
+    cl = pm.clean_features([{'id': 'f9<x>', 'type': 'fillet', 'name': 'Fillet9', 'detail': 'R1', 'params': {'radius': 1, 'pts': [1, 2], 'o': {'a': 1}, 'ok': True, 'w': 'x' * 200}}])
+    check(cl[0]['id'] == 'f9x' and cl[0]['params'] == {'radius': 1, 'ok': True, 'w': 'x' * 80}, 'post_model keeps ids and flat params only (lists/objects dropped, text capped): %s' % {k: (v if k != 'w' else len(v)) for k, v in cl[0]['params'].items()})
+    rc, out = run(['post_model.py', 'TESTAB', '--mesh', os.path.join(tmp, 'demo.glb'), '--db', stub.url], inbox)
+    m = stub.tree['napkin']['rooms']['TESTAB'].get('model') or {}
+    check(rc == 0 and m['features'][3]['id'] == 'f4' and m['features'][3]['params']['radius'] == 2, 'posted model carries ids and params (Fillet1 = f4, radius 2)')
+
+    log('6. post_model.py --reply (chat with Claude)')
+    room = stub.tree['napkin']['rooms']['TESTAB']
+    room['wait'] = {'n': 7, 'at': 1, 'by': 'Tester', 'k': 'ask'}
+    rc, out = run(['post_model.py', 'TESTAB', '--reply', 'R2 is the smallest that prints well.', '--feature', 'f4', '--db', stub.url], inbox)
+    chat = room.get('chat') or {}
+    msgs = list(chat.values())
+    check(rc == 0 and 'DONE' in out and len(msgs) == 1 and msgs[0]['who'] == 'Claude' and msgs[0]['text'] == 'R2 is the smallest that prints well.' and msgs[0]['feature'] == 'f4' and isinstance(msgs[0]['at'], int),
+          '--reply alone: one chat message {who: Claude, text, at, feature: f4}')
+    k0 = list(chat)[0]
+    check(not k0.isdigit() and k0.startswith('c'), 'chat key is not a plain number (%s)' % k0)
+    check('wait' not in room and m == room.get('model'), 'the reply clears "Claude is thinking..." and leaves the model alone')
+    room['wait'] = {'n': 8, 'at': 1, 'by': 'Tester', 'k': 'edit'}
+    rc, out = run(['post_model.py', 'TESTAB', '--reply', 'Working on it', '--keep-wait', '--db', stub.url], inbox)
+    check(rc == 0 and room.get('wait', {}).get('n') == 8 and len(room['chat']) == 2, '--keep-wait: message posted, building marker kept')
+    rc, out = run(['post_model.py', 'TESTAB', '--mesh', os.path.join(tmp, 'demo.glb'), '--reply', 'Fillet is now R3.', '--feature', 'f4', '--db', stub.url], inbox)
+    texts = sorted(v['text'] for v in room['chat'].values())
+    check(rc == 0 and 'Fillet is now R3.' in texts and 'wait' not in room and room['model'].get('mesh'), 'a model post with --reply: model, chat message and wait cleared in one PATCH')
+    before = stub.hits
+    rc, out = run(['post_model.py', 'TESTAB', '--reply', '  ', '--db', stub.url], inbox)
+    check(rc == 2 and 'ERROR' in out and stub.hits == before, 'an empty --reply is refused before sending')
+
+    log('7. watch_rooms.py: EDIT and ASK requests (no picture)')
+    def add_text_req(code, n, kind, body):
+        rm = stub.tree['napkin']['rooms'].setdefault(code, {})
+        at = int(time.time() * 1000)
+        rm.setdefault('req', {})[str(n)] = {'n': n, 'type': kind, 'j': json.dumps(body), 'by': 'Tester', 'at': at}
+        stub.tree['napkin']['req'][code] = {'n': n, 'at': at}
+    add_text_req('EDIT', 1, 'edit', {'type': 'edit', 'feature': {'id': 'f4', 'name': 'Fillet1', 'type': 'fillet', 'params': {'radius': 2}},
+                                      'changes': {'radius': {'old': 2, 'new': 3}}, 'text': '', 'model': {'name': 'post', 'note': ''}})
+    add_text_req('ASKK', 1, 'ask', {'type': 'ask', 'feature': {'id': 'f5', 'name': 'Hole1', 'type': 'hole', 'params': {'dia': 6.4}}, 'text': 'Will an M6 bolt fit?',
+                                     'model': {'name': 'post', 'note': ''}})
+    rc, out = run(['watch_rooms.py', '--once', '--db', stub.url], inbox)
+    el = [l for l in out.splitlines() if l.startswith('EDIT ') or l.startswith('ASK ')]
+    check(rc == 0 and any(l.startswith('EDIT EDIT 1 ') and l.endswith('EDIT_1.json') for l in el), 'prints EDIT <CODE> <n> <json path>: %s' % el)
+    check(any(l.startswith('ASK ASKK 1 ') and l.endswith('ASKK_1.json') for l in el), 'prints ASK <CODE> <n> <json path>')
+    je = json.load(open(os.path.join(inbox, 'EDIT_1.json'), encoding='utf-8'))
+    check(je['type'] == 'edit' and je['feature']['id'] == 'f4' and je['changes'] == {'radius': {'old': 2, 'new': 3}} and je['by'] == 'Tester' and je['model']['name'] == 'post',
+          'EDIT .json: feature, changes old/new, who, model name')
+    check(not os.path.exists(os.path.join(inbox, 'EDIT_1.png')) and not os.path.exists(os.path.join(inbox, 'EDIT_1.json.part')), 'no picture and no half-written file left')
+    rc, out = run(['watch_rooms.py', '--once', '--db', stub.url, '--recent', '1'], inbox)
+    check(rc == 0 and 'EDIT EDIT' not in out and 'ASK ASKK' not in out, 'restart: edit/ask not fetched twice')
+    # the exact record the page writes (room.js featureRequest on the in-memory database), through the watcher
+    node_js = r'''
+const N = require(process.argv[1] + '/js/logic.js'); require(process.argv[1] + '/js/room.js'); require(process.argv[1] + '/js/fakedb.js');
+(async () => {
+  const st = new N.FakeStore(), a = await N.openRoom(st.client(), { mode: 'start', code: 'TESTPG', me: { id: 'dA', name: 'Ann' }, TS: N.FAKE_TS });
+  await st.client().ref('napkin/rooms/TESTPG/model').set({ name: 'post', note: 'n', parts: [{ circle: { cx: 0, cy: 0, r: 5 }, depth: 4 }] });
+  await a.featureRequest('edit', { feature: { id: 'f1', name: 'Extrude1', type: 'extrude', params: { depth: 4 } }, changes: { depth: { old: 4, new: 6 } }, summary: 'Change Extrude1: Depth 4 -> 6 mm' });
+  await a.featureRequest('ask', { feature: { id: 'f1', name: 'Extrude1', type: 'extrude', params: { depth: 4 } }, text: 'Thicker?', surface: { feature: 'f1', point: [1, 2, 4], normal: [0, 0, 1] } });
+  console.log(JSON.stringify({ req: st.get('napkin/rooms/TESTPG/req'), index: st.get('napkin/req/TESTPG') }));
+  await a.leave(); process.exit(0);
+})();'''
+    p = subprocess.run(['node', '-e', node_js, ROOT], capture_output=True, text=True, timeout=60)
+    try:
+        pg = json.loads(p.stdout.strip().splitlines()[-1])
+    except Exception:
+        pg = None
+        log('    node said: ' + (p.stdout + p.stderr)[-400:])
+    check(pg and pg['index']['n'] == 2 and set(pg['index']) == {'n', 'at'}, 'page (room.js) writes the index as just {n, at}')
+    if pg:
+        stub.tree['napkin']['rooms'].setdefault('TESTPG', {})['req'] = pg['req']
+        stub.tree['napkin']['req']['TESTPG'] = {'n': 1, 'at': int(time.time() * 1000)}      # one at a time: a new watcher only takes the newest
+        rc, out = run(['watch_rooms.py', '--once', '--db', stub.url, '--recent', '5'], inbox)
+        stub.tree['napkin']['req']['TESTPG'] = {'n': 2, 'at': int(time.time() * 1000)}
+        rc, out2 = run(['watch_rooms.py', '--once', '--db', stub.url, 'TESTPG', '--recent', '5'], inbox)
+        both = out + out2
+        j1 = json.load(open(os.path.join(inbox, 'TESTPG_1.json'), encoding='utf-8')) if os.path.exists(os.path.join(inbox, 'TESTPG_1.json')) else {}
+        j2 = json.load(open(os.path.join(inbox, 'TESTPG_2.json'), encoding='utf-8')) if os.path.exists(os.path.join(inbox, 'TESTPG_2.json')) else {}
+        check('EDIT TESTPG 1 ' in both and 'ASK TESTPG 2 ' in both, 'page-written edit and ask records: watcher prints EDIT and ASK')
+        check(j1.get('changes') == {'depth': {'old': 4, 'new': 6}} and j1.get('feature', {}).get('name') == 'Extrude1' and j1.get('by') == 'Ann' and j1.get('model', {}).get('name') == 'post',
+              'page edit .json: changes, feature, who, model name')
+        check(j2.get('text') == 'Thicker?' and j2.get('surface', {}).get('point') == [1, 2, 4], 'page ask .json: question text and surface point')
 finally:
     stub.srv.shutdown()
     shutil.rmtree(tmp, ignore_errors=True)

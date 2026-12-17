@@ -9,6 +9,10 @@ A "Freeze and draw" request (marks drawn on a still of the 3D view; "type": "mar
                        MARKUP <CODE> <n> <path to .png>
 Marks over a background drawing (Make it 3D with a picture or PDF under the sketch) also print MARKUP;
 their .json has "over": "drawing", png_px_per_mm, origin_px and background {x, y, s, w, h, scale_set}.
+From the feature property panel (no picture; only inbox/<CODE>_<n>.json is saved):
+    EDIT <CODE> <n> <path to .json>   "Ask Claude to apply": feature {id, name, type, params}, changes {key: {old, new}}, text
+    ASK <CODE> <n> <path to .json>    a question about a feature: feature, text, surface (face point/normal) if picked
+  Both .json files also carry by, at and model {name, note}. Answer with post_model.py (--reply "text" for a chat message).
 Errors print "ERROR ..." and it keeps going. Ctrl+C stops it (prints DONE).
 
 The index napkin/req is write-only for the public. To list it the watcher uses the database secret in
@@ -31,6 +35,7 @@ INBOX = os.environ.get('NAPKIN_INBOX') or os.path.join(HERE, 'inbox')   # NAPKIN
 DEFAULT_DB = 'https://family-games-c7db4-default-rtdb.firebaseio.com'
 CODE_RE = re.compile(r'^([A-Z]{4}|TEST[A-Z0-9]{2,12})$')
 SECRET_FILE = os.environ.get('NAPKIN_SECRET_FILE') or os.path.join(HERE, '.secret', 'db_secret.txt')
+TEXT_KINDS = ('edit', 'ask')      # requests from the feature property panel: no picture
 
 
 def load_secret(path=None):
@@ -103,10 +108,38 @@ class Watcher:
         log('ERROR ' + mask(msg, self.auth))
 
     def have(self, code, n):
-        return os.path.exists(os.path.join(INBOX, '%s_%d.png' % (code, n)))
+        base = os.path.join(INBOX, '%s_%d' % (code, n))
+        if os.path.exists(base + '.png'):
+            return True
+        # an edit/ask request has no picture: its .json (written in one go) is the "done" marker
+        try:
+            with open(base + '.json', encoding='utf-8') as f:
+                return json.load(f).get('type') in TEXT_KINDS
+        except (OSError, ValueError, AttributeError):
+            return False
+
+    def save_text(self, code, n, r):
+        """An edit or ask request: no picture, just the .json. Prints EDIT/ASK <CODE> <n> <json path>."""
+        try:
+            body = json.loads(r.get('j') or '{}')
+        except ValueError:
+            body = {'bad_json_text': r.get('j')}
+        if not isinstance(body, dict):
+            body = {'value': body}
+        kind = r.get('type')
+        body.update({'type': kind, 'code': code, 'n': n, 'by': r.get('by'), 'at': r.get('at')})
+        os.makedirs(INBOX, exist_ok=True)
+        base = os.path.join(INBOX, '%s_%d' % (code, n))
+        with open(base + '.json.part', 'w', encoding='utf-8') as f:
+            json.dump(body, f, indent=1)
+        os.replace(base + '.json.part', base + '.json')     # appears whole, so have() never reads half a file
+        self.saved += 1
+        log('%s %s %d %s' % (kind.upper(), code, n, base + '.json'))
 
     def save(self, code, n):
         r = self.get('napkin/rooms/%s/req/%d' % (code, n))
+        if isinstance(r, dict) and r.get('type') in TEXT_KINDS:
+            return self.save_text(code, n, r)
         if not isinstance(r, dict) or not isinstance(r.get('png'), str):
             raise ValueError('request %s %d is missing or has no picture' % (code, n))
         png = r['png']

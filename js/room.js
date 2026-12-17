@@ -14,9 +14,14 @@
      bg       {src,x,y,s,w,h,sc,at}  background drawing (JPEG data URL, long side <= 1600 px, w x h picture px) placed at
                                x,y in sketch px; s = sketch px per picture px; sc = 1 once "Set scale" made it true to the grid
      raw      {j, by, at}      old rooms only: a raw 3D spec (JSON text). No longer written or shown (the raw spec is in each request)
-     wait     {n, at, by}      "Claude is building...": set by every "Make it 3D" / Send; cleared when the model is posted
+     wait     {n, at, by, k}   "Claude is building...": set by every "Make it 3D" / Send / feature edit; k = 'ask' shows
+                               "Claude is thinking..." instead. Cleared when the model or a chat reply is posted
+     chat/<key> {who, text, at, feature?, k?}  the room's chat with Claude: questions and edits from the property panel
+                               (who = the sender's name, k = 'ask' | 'edit') and Claude's replies (who = 'Claude', from post_model.py)
      reqn     number           how many "Make it 3D" requests so far
      req/<n>  {n,png,j,by,at}  each request: 1:1 sketch picture + strokes/labels (JSON text)
+              {n,type,j,by,at} type 'edit' or 'ask' (from the feature property panel): no picture; j = feature, changes,
+                               text, surface, model name
      model    {...}            the model, written by post_model.py: a parts spec (shown blue) or
                                {name, note, units, mesh: {format: 'glb'|'stl', data: base64}}
      fz       {src,w,h,by,at}  "Freeze and draw": a still of the 3D view (data URL), shown in the sketch pane
@@ -83,7 +88,7 @@
     var ref = db.ref(ROOT + code), listeners = [], beat = null;
     var R = {
       code: code, me: me, strokes: {}, labels: {}, people: {}, pen: null, depth: 10,
-      raw: null, model: null, wait: null, bg: null, requests: {}, fStrokes: {}, fLabels: {}, frozen: null, modelSeen: false, rawSeen: false, closed: false, online: true
+      raw: null, model: null, wait: null, bg: null, chat: {}, requests: {}, fStrokes: {}, fLabels: {}, frozen: null, modelSeen: false, rawSeen: false, closed: false, online: true
     };
     function on(path, type, fn) {
       var r = ref.child(path);
@@ -140,9 +145,14 @@
     });
     on('wait', 'value', function (sn) {
       var v = sn.val();
-      R.wait = v && +v.n > 0 ? { n: +v.n, at: +v.at || 0, by: N.cleanName(v.by) || '' } : null;
+      R.wait = v && +v.n > 0 ? { n: +v.n, at: +v.at || 0, by: N.cleanName(v.by) || '', k: v.k === 'ask' || v.k === 'edit' ? v.k : 'build' } : null;
       onChange('wait');
     });
+    keyed('chat', R.chat, function (v) {
+      if (!v || typeof v.text !== 'string' || !v.text) return null;
+      return { who: String(v.who || '?').slice(0, 30), text: v.text.slice(0, 2000), at: +v.at || 0,
+        feature: typeof v.feature === 'string' ? v.feature.slice(0, 12) : null, k: v.k === 'ask' || v.k === 'edit' ? v.k : null };
+    }, 'chat');
     on('model', 'value', function (sn) {
       R.model = N.normalizeModel(sn.val());
       var first = !R.modelSeen; R.modelSeen = true; onChange('model', first);
@@ -228,7 +238,7 @@
     R.unfreeze = function () { guard(); return ref.update({ fz: null, fs: null, fl: null }); };
     // "Start over": the whole room back to blank for everyone (sketch, still and marks, background, gray shape, model).
     // People, the pen, thickness and the request history for the home PC stay.
-    R.startOver = function () { guard(); return ref.update({ s: null, l: null, fz: null, fs: null, fl: null, bg: null, raw: null, model: null, wait: null }); };
+    R.startOver = function () { guard(); return ref.update({ s: null, l: null, fz: null, fs: null, fl: null, bg: null, raw: null, model: null, wait: null, chat: null }); };
     // background layer (not erasable): set, rescale/move, remove
     // w, h = picture size in its own px; sc = 1 once "Set scale" made it true to the grid
     R.setBg = function (bg) {
@@ -301,6 +311,37 @@
         return ref.child('req/' + n).set({ n: n, type: type, png: req.png, j: JSON.stringify(body), by: me.name, at: TS })
           .then(function () { return ref.child('wait').set({ n: n, at: TS, by: me.name }); })
           // the index is a help for the home PC; if the rules do not allow it, the request still counts
+          .then(function () { return Promise.resolve(db.ref(INDEX + code).set({ n: n, at: TS })).catch(function () { /* fine */ }); })
+          .then(function () { return n; });
+      });
+    };
+    // the chat, oldest first
+    R.chatList = function () {
+      return Object.keys(R.chat).map(function (k) { var o = R.chat[k], c = { id: k }; for (var x in o) c[x] = o[x]; return c; })
+        .sort(function (a, b) { return (a.at - b.at) || (a.id < b.id ? -1 : 1); });
+    };
+    // the feature property panel: 'edit' ("Ask Claude to apply", pen holder only) or 'ask' (a question; anyone in the room).
+    // req: {feature: {id, name, type, params}, changes: {key: {old, new}} (edit), text, surface (optional: {feature, point, normal})}
+    // Writes req/<n> (no picture), the sender's line in the chat, wait (k = kind) and the index napkin/req/<CODE> = {n, at}.
+    R.featureRequest = function (kind, req) {
+      if (kind === 'edit') guard();
+      else if (kind !== 'ask' || R.closed) throw new Error('badkind');
+      var f = req.feature || {};
+      var feature = { id: String(f.id || ''), name: String(f.name || ''), type: String(f.type || ''), params: N.cleanParams(f.params) };
+      var text = String(req.text || '').slice(0, 1000);
+      if (kind === 'ask' && !text.trim()) throw new Error('notext');
+      if (kind === 'edit' && !req.changes) throw new Error('nochange');
+      return ref.child('reqn').transaction(function (n) { return (+n || 0) + 1; }).then(function (r) {
+        var n = +r.snapshot.val();
+        var body = { type: kind, feature: feature, text: text, model: R.model ? { name: R.model.name || '', note: R.model.note || '' } : null };
+        if (kind === 'edit') body.changes = req.changes;
+        if (req.surface) body.surface = req.surface;
+        var line = { who: me.name, text: (kind === 'edit' ? req.summary || text : text).slice(0, 1000) || '(edit)', at: TS, feature: feature.id, k: kind };
+        var u = {};
+        u['req/' + n] = { n: n, type: kind, j: JSON.stringify(body), by: me.name, at: TS };
+        u['chat/' + ref.child('chat').push().key] = line;
+        u.wait = { n: n, at: TS, by: me.name, k: kind };
+        return ref.update(u)
           .then(function () { return Promise.resolve(db.ref(INDEX + code).set({ n: n, at: TS })).catch(function () { /* fine */ }); })
           .then(function () { return n; });
       });

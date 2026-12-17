@@ -2,12 +2,16 @@
 
     python post_model.py <CODE> <spec.json> [--db URL]
     python post_model.py <CODE> --mesh part.glb|part.stl [--name NAME] [--note TEXT] [--features F.json] [--db URL]
+    python post_model.py <CODE> --reply "text" [--feature f2] [--keep-wait] [--db URL]      (a chat message, no model)
+    Any model post can also carry --reply "text" [--feature f2].
 
 Writes the model to napkin/rooms/<CODE>/model (and clears the room's "Claude is building..." marker). Everyone in the room sees it, with its "note".
 Spec mode: the parts spec below, shown in blue. Mesh mode: {name, note, units: "mm", mesh: {format, data (base64)}};
 a GLB keeps its own colors, an STL shows blue.
-Features (the read-only feature tree in the page): --features F.json, a list of {type, name, detail}
-(type: revolve|extrude|cut|hole|fillet|chamfer|draft|pattern|other). Without it, --mesh uses <mesh>.features.json
+Features (the feature tree + property panel in the page): --features F.json, a list of {id, type, name, detail, params}
+(type: revolve|extrude|cut|hole|fillet|chamfer|draft|pattern|boolean|other; params: flat {key: number|text|true/false}).
+--reply posts a message from Claude to the room's chat (napkin/rooms/<CODE>/chat/<key> = {who: "Claude", text, at, feature?})
+and clears "Claude is building/thinking..." (unless --keep-wait). Without it, --mesh uses <mesh>.features.json
 when cad_kit wrote one beside the mesh. Works in spec mode too (otherwise the page lists Extrude1..n from the parts). The file must be under 3 MB (about 4 MB as base64).
 Spec format (same as v1 model.json): {"name", "units": "mm", "note", "parts": [{"type": "extrude",
   "outline": [[x,y],...] or "circle": {"cx","cy","r"}, "holes": [...], "depth", "color", "z"}]}
@@ -48,7 +52,7 @@ def check_spec(spec):
     return None
 
 
-FEATURE_TYPES = ('revolve', 'extrude', 'cut', 'hole', 'fillet', 'chamfer', 'draft', 'pattern', 'other')
+FEATURE_TYPES = ('revolve', 'extrude', 'cut', 'hole', 'fillet', 'chamfer', 'draft', 'pattern', 'boolean', 'other')
 
 
 def clean_features(v):
@@ -59,9 +63,42 @@ def clean_features(v):
         if not isinstance(f, dict):
             raise ValueError('feature %d is not an object' % i)
         t = str(f.get('type') or 'other').lower()
-        out.append({'type': t if t in FEATURE_TYPES else 'other', 'name': str(f.get('name') or 'Feature%d' % (i + 1))[:40],
-                    'detail': str(f.get('detail') or '')[:80]})
+        o = {'id': re.sub(r'[^A-Za-z0-9_-]', '', str(f.get('id') or 'f%d' % (i + 1)))[:12] or 'f%d' % (i + 1),
+             'type': t if t in FEATURE_TYPES else 'other', 'name': str(f.get('name') or 'Feature%d' % (i + 1))[:40],
+             'detail': str(f.get('detail') or '')[:80]}
+        p = clean_params(f.get('params'))
+        if p:
+            o['params'] = p
+        out.append(o)
     return out
+
+
+def clean_params(p):
+    """Flat params only: up to 16 keys, values number / short text / true-false (lists and objects dropped)."""
+    if not isinstance(p, dict):
+        return {}
+    out = {}
+    for k, v in list(p.items())[:16]:
+        k = re.sub(r'[^A-Za-z0-9_]', '', str(k))[:24]
+        if not k:
+            continue
+        if isinstance(v, bool) or (isinstance(v, (int, float)) and v == v and abs(v) < 1e9):
+            out[k] = v
+        elif isinstance(v, str):
+            out[k] = v[:80]
+    return out
+
+
+def chat_key():
+    """A unique chat key that sorts by time and is never a plain number (the database would make a list of those)."""
+    return 'c%013d%s' % (int(time.time() * 1000), os.urandom(3).hex())
+
+
+def chat_message(text, feature=None):
+    m = {'who': 'Claude', 'text': str(text)[:2000], 'at': int(time.time() * 1000)}
+    if feature:
+        m['feature'] = re.sub(r'[^A-Za-z0-9_-]', '', str(feature))[:12]
+    return m
 
 
 def mesh_model(path, name=None, note=None):
@@ -84,10 +121,16 @@ def mesh_model(path, name=None, note=None):
 
 def main(argv):
     db = os.environ.get('NAPKIN_DB', DEFAULT_DB)
-    args, mesh, name, note, feats = [], None, None, None, None
+    args, mesh, name, note, feats, reply, feature, keep_wait = [], None, None, None, None, None, None, False
     i = 0
     while i < len(argv):
-        if argv[i] == '--db':
+        if argv[i] == '--reply':
+            reply = argv[i + 1]; i += 1
+        elif argv[i] == '--feature':
+            feature = argv[i + 1]; i += 1
+        elif argv[i] == '--keep-wait':
+            keep_wait = True
+        elif argv[i] == '--db':
             db = argv[i + 1]; i += 1
         elif argv[i] == '--mesh':
             mesh = argv[i + 1]; i += 1
@@ -100,11 +143,18 @@ def main(argv):
         else:
             args.append(argv[i])
         i += 1
-    if len(args) != (1 if mesh else 2):
+    reply_only = reply is not None and not mesh and len(args) == 1
+    if reply is not None and not str(reply).strip():
+        log('ERROR --reply needs some text'); log('DONE (nothing sent)'); return 2
+    if not reply_only and len(args) != (1 if mesh else 2):
         log(__doc__); log('DONE (nothing sent)'); return 2
     code = re.sub(r'[^A-Z0-9]', '', args[0].upper())
     if not CODE_RE.match(code):
         log('ERROR not a room code: %s' % args[0]); log('DONE (nothing sent)'); return 2
+    if reply_only:
+        log('1/3 a chat reply from Claude%s' % (' about %s' % feature if feature else ''))
+        return send(db, code, {'chat/' + chat_key(): chat_message(reply, feature)} if keep_wait else
+                    {'chat/' + chat_key(): chat_message(reply, feature), 'wait': None}, 'a chat reply (%d characters)' % len(reply))
     src = mesh or args[1]
     log('1/3 reading %s' % src)
     if mesh:
@@ -137,7 +187,16 @@ def main(argv):
         log('    with %d features from %s' % (len(fl), feats))
     spec['posted_at'] = int(time.time() * 1000)
     # one PATCH on the room: the model, and the "Claude is building..." marker (wait) cleared in the same write
-    body = json.dumps({'model': spec, 'wait': None}).encode('utf-8')
+    patch = {'model': spec, 'wait': None}
+    if reply is not None:
+        patch['chat/' + chat_key()] = chat_message(reply, feature)
+    what = ('%s mesh, %d KB' % (spec['mesh']['format'].upper(), len(spec['mesh']['data']) // 1024)) if mesh else '%d parts' % len(spec['parts'])
+    return send(db, code, patch, '"%s" (%s)%s' % (spec.get('name', 'model'), what, ' with a chat reply' if reply is not None else ''))
+
+
+def send(db, code, patch, what):
+    """One PATCH on napkin/rooms/<CODE> (keys may be paths like chat/<key>)."""
+    body = json.dumps(patch).encode('utf-8')
     auth = os.environ.get('NAPKIN_DB_AUTH')
     url = '%s/napkin/rooms/%s.json%s' % (db.rstrip('/'), code, ('?' + urllib.parse.urlencode({'auth': auth})) if auth else '')
     log('2/3 sending %d bytes to room %s' % (len(body), code))
@@ -149,8 +208,7 @@ def main(argv):
         msg = str(e)
         if auth: msg = msg.replace(auth, '***').replace(urllib.parse.quote(auth, safe=''), '***')
         log('ERROR sending: %s' % msg); log('DONE (not sent)'); return 1
-    what = ('%s mesh, %d KB' % (spec['mesh']['format'].upper(), len(spec['mesh']['data']) // 1024)) if mesh else '%d parts' % len(spec['parts'])
-    log('3/3 sent: room %s now shows "%s" (%s)' % (code, spec.get('name', 'model'), what))
+    log('3/3 sent: room %s now shows %s' % (code, what))
     log('DONE')
     return 0
 

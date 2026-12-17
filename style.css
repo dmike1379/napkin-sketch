@@ -63,7 +63,9 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 #right canvas { display: block; touch-action: none; }
 .tag { position: absolute; top: 8px; left: 10px; font-size: 15px; padding: 4px 8px; border-radius: 6px; background: rgba(0,0,0,.55); pointer-events: none; }
 #left .tag { color: #333; background: rgba(255,255,255,.8); }
-#note { position: absolute; bottom: 10px; left: 10px; right: 10px; font-size: 15px; padding: 6px 10px; border-radius: 6px; background: rgba(47,125,225,.85); color: #fff; pointer-events: none; }
+#note { font-size: 15px; padding: 6px 10px; border-radius: 6px; background: rgba(47,125,225,.85); color: #fff; pointer-events: none; }
+/* bottom of the 3D pane: the chat with Claude, then the model's note */
+#bdock { position: absolute; bottom: 10px; left: 10px; right: 10px; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
 
 /* typing keypad (over the 3D view, as in v1) */
 #keys { position: fixed; inset: auto 0 0 0; max-width: 640px; margin: 0 auto; background: #2a2f36ee; padding: 8px; border-top: 2px solid #2f7de1; z-index: 4; }
@@ -99,17 +101,63 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 #pages .row input { letter-spacing: 0; text-transform: none; font-size: 22px; }
 
 /* feature tree: a see-through, read-only list in the upper left of the 3D pane (only the header toggles) */
-#ftree { position: absolute; top: 44px; left: 10px; max-width: min(300px, 70%); max-height: calc(100% - 110px); overflow: auto;
+#fdock { position: absolute; top: 44px; left: 10px; right: 10px; bottom: 70px; display: flex; flex-wrap: wrap; gap: 8px;
+  align-items: flex-start; align-content: flex-start; pointer-events: none; }
+#ftree { max-width: min(300px, 70%); max-height: 100%; overflow: auto;
   background: rgba(10,14,20,.55); color: #e8eef5; border: 1px solid rgba(255,255,255,.15); border-radius: 8px;
   font-size: 13px; pointer-events: none; backdrop-filter: blur(2px); }
 #fthead { pointer-events: auto; display: block; width: 100%; text-align: left; background: transparent; color: #fff; border: 0;
   font-size: 13px; font-weight: 600; padding: 5px 10px; cursor: pointer; min-height: 0; }
 #ftree.shut #ftlist { display: none; }
 #ftlist { list-style: none; margin: 0; padding: 0 10px 6px; }
-#ftlist li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 2px 0; }
+#ftlist li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 2px 4px; margin: 0 -4px; border-radius: 4px;
+  pointer-events: auto; cursor: pointer; }
+#ftlist li:hover { background: rgba(255,255,255,.1); }
+#ftlist li.sel { background: rgba(47,125,225,.55); color: #fff; }
+#ftlist li.sel .fd { color: #e8eef5; }
+/* property panel (CAD PropertyManager look): docked beside the tree, see-through like it */
+#fprop { width: 250px; max-width: 100%; max-height: 100%; overflow: auto; pointer-events: auto; background: rgba(10,14,20,.6); color: #e8eef5;
+  border: 1px solid rgba(143,193,255,.35); border-radius: 8px; font-size: 13px; backdrop-filter: blur(2px); padding: 0 0 8px; }
+#fphead { display: flex; align-items: center; gap: 6px; padding: 5px 6px 5px 10px; font-weight: 600; font-size: 14px;
+  border-bottom: 1px solid rgba(255,255,255,.15); background: rgba(47,125,225,.3); border-radius: 8px 8px 0 0; }
+#fphead .fi { color: #8fc1ff; width: 1.2em; text-align: center; }
+#fpname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#fpclose { background: transparent; border: 0; color: #fff; font-size: 18px; padding: 0 6px; min-height: 0; line-height: 1; cursor: pointer; }
+#fpdetail { color: #b9c4d0; padding: 4px 10px 0; font-size: 12px; }
+#fpfields { padding: 4px 10px 0; }
+#fpfields label { display: flex; align-items: center; gap: 6px; margin: 5px 0; }
+#fpfields .fl { width: 86px; flex: none; color: #cfd8e2; }
+#fpfields .fv { flex: 1; display: flex; align-items: center; gap: 4px; min-width: 0; }
+#fpfields input, #fpfields select, #fpask { flex: 1; min-width: 0; width: 100%; font-size: 13px; padding: 3px 5px; border-radius: 4px;
+  border: 1px solid rgba(255,255,255,.3); background: rgba(255,255,255,.92); color: #111; }
+#fpfields input:disabled, #fpfields select:disabled { background: rgba(255,255,255,.12); color: #e8eef5; border-color: rgba(255,255,255,.15); opacity: 1; }
+#fpfields input.changed, #fpfields select.changed { outline: 2px solid #ffb547; }
+#fpfields .fu { color: #b9c4d0; min-width: 1.6em; }
+#fpfields .thru { flex: none; display: flex; align-items: center; gap: 2px; font-size: 12px; white-space: nowrap; }
+#fpfields .thru input { flex: none; width: auto; }
+#fpro { color: #b9c4d0; font-size: 12px; padding: 6px 10px 0; font-style: italic; }
+#fpapply { display: block; margin: 8px 10px 0; width: calc(100% - 20px); font-size: 13px; min-height: 0; padding: 5px; }
+#fpapply:disabled { opacity: .45; }
+#fpsurf { margin: 6px 10px 0; font-size: 12px; color: #ffd38a; }
+#fpaskrow { display: flex; gap: 4px; padding: 8px 10px 0; }
+#fpsend { font-size: 13px; min-height: 0; padding: 3px 8px; }
+/* chat with Claude: everyone sees it; the header folds it */
+#chat { pointer-events: auto; background: rgba(10,14,20,.6); color: #e8eef5; border: 1px solid rgba(255,255,255,.15); border-radius: 8px;
+  font-size: 13px; backdrop-filter: blur(2px); align-self: stretch; max-width: 560px; }
+#chead { display: block; width: 100%; text-align: left; background: transparent; color: #fff; border: 0; font-size: 13px; font-weight: 600;
+  padding: 5px 10px; cursor: pointer; min-height: 0; }
+#chat.shut #clist { display: none; }
+#clist { list-style: none; margin: 0; padding: 0 10px 6px; max-height: 150px; overflow: auto; }
+#clist li { padding: 2px 0; white-space: pre-wrap; word-break: break-word; }
+#clist .cw { font-weight: 600; color: #b9c4d0; }
+#clist li.claude .cw { color: #8fc1ff; }
+#clist .cf { color: #9aa3ad; font-size: 12px; }
 #ftlist .fi { display: inline-block; width: 1.4em; text-align: center; color: #8fc1ff; }
 #ftlist .fd { color: #b9c4d0; }
-#main.pip .small #ftree { display: none; }
+#main.pip .small #fdock, #main.pip .small #chat { display: none; }
+/* a narrow 3D pane (phone): like a CAD PropertyManager tab, the panel shows in place of the tree; closing it brings the tree back */
+#right.narrow #fdock.picked #ftree { display: none; }
+#right.narrow #fprop { width: 100%; max-width: 320px; }
 /* "Claude is building...": centered in the 3D pane, over the old model (which stays) */
 #building { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; color: #fff;
   background: rgba(10,14,20,.75); padding: 16px 22px; border-radius: 12px; font-size: 17px; pointer-events: none; max-width: 85%; }

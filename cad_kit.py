@@ -19,7 +19,11 @@ Feature tree (shown read-only in the page's "Features" panel, SolidWorks-style)
     Every shape and profile helper records a feature as it runs (Revolve1, Extrude1, Cut1, Hole1, Fillet1, ...).
     Profile helpers (fillet, chamfer, draft) are listed right after the revolve/extrude that uses that profile.
     A cylinder or box used as a cutter in difference() becomes a Cut. hole() records a Hole.
-    features() -> [{type, name, detail}]   reset_features()   note(type, detail) adds one by hand
+    features() -> [{id, type, name, detail, params}]   reset_features()   note(type, detail, **params) adds one by hand
+    id: "f1", "f2"... in list (build) order; the same script gives the same ids. params: structured values the page's
+    property panel shows and edits, e.g. revolve {angle_deg, axis, profile_points}, extrude {depth, direction, end},
+    hole {dia, depth (mm or "THRU"), x, y}, fillet {radius, where}, chamfer {distance, where}, draft {angle_deg, where},
+    boolean {op}. Profile features also get parent: the id of the revolve/extrude they shape.
     export_glb/export_stl also write <file>.features.json beside the file; post_model.py --mesh picks it up.
 Output
     export_stl(part, path)                        binary STL
@@ -40,22 +44,30 @@ Manifold, CrossSection = m3.Manifold, m3.CrossSection
 _feats = []          # [{'type', 'detail'}]; names are given in features()
 _pending = []        # profile features waiting for the revolve/extrude that uses them
 _owner = []          # [(part, index into _feats)]: which feature made which part (refs kept so ids stay unique)
-TYPES = ('revolve', 'extrude', 'cut', 'hole', 'fillet', 'chamfer', 'draft', 'pattern', 'other')
+TYPES = ('revolve', 'extrude', 'cut', 'hole', 'fillet', 'chamfer', 'draft', 'pattern', 'boolean', 'other')
 
 
 def reset_features():
     del _feats[:], _pending[:], _owner[:]
 
 
-def note(type, detail=''):
-    """Add a feature by hand (e.g. note('pattern', '6 x 60 deg'))."""
-    _feats.append({'type': type if type in TYPES else 'other', 'detail': str(detail)})
+def note(type, detail='', **params):
+    """Add a feature by hand (e.g. note('pattern', '6 x 60 deg', count=6, angle_deg=60))."""
+    _feats.append({'type': type if type in TYPES else 'other', 'detail': str(detail), 'params': dict(params)})
 
 
-def _rec(type, detail, part=None):
-    _feats.append({'type': type, 'detail': detail})
+def _num(v):
+    v = float(v)
+    return int(v) if v == int(v) else round(v, 4)
+
+
+def _rec(type, detail, part=None, params=None):
+    _feats.append({'type': type, 'detail': detail, 'params': dict(params or {})})
+    me = len(_feats) - 1
     if part is not None:
-        _owner.append((part, len(_feats) - 1))
+        _owner.append((part, me))
+    for f in _pending:
+        f['params']['parent'] = me      # an index for now; features() turns it into the parent's id
     _feats.extend(_pending); del _pending[:]
     return part
 
@@ -67,9 +79,13 @@ def _fmt(v):
 def features():
     """The feature list in order, numbered per type: [{'type': 'revolve', 'name': 'Revolve1', 'detail': '...'}]."""
     count, out = {}, []
-    for f in _feats + _pending:
+    for i, f in enumerate(_feats + _pending):
         count[f['type']] = count.get(f['type'], 0) + 1
-        out.append({'type': f['type'], 'name': '%s%d' % (f['type'].capitalize(), count[f['type']]), 'detail': f['detail']})
+        params = dict(f.get('params') or {})
+        if isinstance(params.get('parent'), int):
+            params['parent'] = 'f%d' % (params['parent'] + 1)
+        out.append({'id': 'f%d' % (i + 1), 'type': f['type'], 'name': '%s%d' % (f['type'].capitalize(), count[f['type']]),
+                    'detail': f['detail'], 'params': params})
     return out
 
 
@@ -92,25 +108,29 @@ def revolve(profile, segments=96, degrees=360.0):
     """Turn a 2D profile about the Z axis. Profile X = radius (>= 0), Y = height."""
     pts = [(max(0.0, float(x)), float(y)) for x, y in profile]
     part = Manifold.revolve(_cs(pts), int(segments), float(degrees))
-    return _rec('revolve', 'profile, %s\u00b0' % _fmt(degrees), part)
+    return _rec('revolve', 'profile, %s\u00b0' % _fmt(degrees), part,
+                {'angle_deg': _num(degrees), 'axis': 'Z', 'profile_points': len(pts), 'segments': int(segments)})
 
 
 def extrude(polygon, height, holes=None, z=0.0):
     part = Manifold.extrude(_cs(polygon, holes), float(height)).translate((0, 0, float(z)))
-    return _rec('extrude', '%s mm' % _fmt(height) + (', %d hole%s' % (len(holes), 's' if len(holes) > 1 else '') if holes else ''), part)
+    return _rec('extrude', '%s mm' % _fmt(height) + (', %d hole%s' % (len(holes), 's' if len(holes) > 1 else '') if holes else ''), part,
+                {'depth': _num(height), 'direction': '+Z', 'end': 'blind', 'z': _num(z), 'profile_points': len(polygon), 'holes': len(holes or [])})
 
 
 def cylinder(r, h, segments=96, center=False, r_top=None):
     part = Manifold.cylinder(float(h), float(r), float(r if r_top is None else r_top), int(segments), bool(center))
-    return _rec('extrude', '\u00d8%s x %s mm' % (_fmt(2 * r), _fmt(h)), part)
+    return _rec('extrude', '\u00d8%s x %s mm' % (_fmt(2 * r), _fmt(h)), part,
+                {'depth': _num(h), 'direction': 'mid-plane' if center else '+Z', 'end': 'blind', 'dia': _num(2 * r)})
 
 
 def box(x, y, z, center=False):
-    return _rec('extrude', '%s x %s x %s mm' % (_fmt(x), _fmt(y), _fmt(z)), Manifold.cube((float(x), float(y), float(z)), bool(center)))
+    return _rec('extrude', '%s x %s x %s mm' % (_fmt(x), _fmt(y), _fmt(z)), Manifold.cube((float(x), float(y), float(z)), bool(center)),
+                {'depth': _num(z), 'direction': 'mid-plane' if center else '+Z', 'end': 'blind', 'x': _num(x), 'y': _num(y)})
 
 
 def sphere(r, segments=64):
-    return _rec('other', 'sphere \u00d8%s' % _fmt(2 * r), Manifold.sphere(float(r), int(segments)))
+    return _rec('other', 'sphere \u00d8%s' % _fmt(2 * r), Manifold.sphere(float(r), int(segments)), {'dia': _num(2 * r)})
 
 
 def hole(part, x, y, d, depth=None, z_top=None, segments=64):
@@ -120,14 +140,16 @@ def hole(part, x, y, d, depth=None, z_top=None, segments=64):
     h = (top - lo[2] + 2) if depth is None else float(depth)
     cut = Manifold.cylinder(h + 1, d / 2.0, d / 2.0, int(segments)).translate((float(x), float(y), top - h))
     out = part - cut
-    _feats.append({'type': 'hole', 'detail': '\u00d8%s %s' % (_fmt(d), 'THRU' if depth is None else 'x %s mm' % _fmt(depth))})
+    _feats.append({'type': 'hole', 'detail': '\u00d8%s %s' % (_fmt(d), 'THRU' if depth is None else 'x %s mm' % _fmt(depth)),
+                   'params': {'dia': _num(d), 'depth': 'THRU' if depth is None else _num(depth), 'x': _num(x), 'y': _num(y)}})
     return out
 
 
 # ---------------------------------------------------------------- profile helpers
 def draft(h, deg):
     """How far a wall moves in over height h at a draft angle of deg degrees (records Draft)."""
-    _pending.append({'type': 'draft', 'detail': '%s\u00b0' % _fmt(deg)})
+    _pending.append({'type': 'draft', 'detail': '%s\u00b0' % _fmt(deg),
+                     'params': {'angle_deg': _num(deg), 'where': 'walls over %s mm of height' % _fmt(h)}})
     return float(h) * math.tan(math.radians(deg))
 
 
@@ -154,7 +176,8 @@ def fillet(points, index, r, steps=None):
     a1 = math.atan2(*(T1 - C)[::-1]); a2 = math.atan2(*(T2 - C)[::-1])
     da = (a2 - a1 + math.pi) % (2 * math.pi) - math.pi              # the short way round
     steps = steps or max(4, int(math.ceil(abs(da) / math.radians(7.5))))
-    _pending.append({'type': 'fillet', 'detail': 'R%s' % _fmt(r)})
+    _pending.append({'type': 'fillet', 'detail': 'R%s' % _fmt(r),
+                     'params': {'radius': _num(r), 'where': 'profile corner %d at (%s, %s)' % (index, _fmt(P[0]), _fmt(P[1]))}})
     arc = [tuple(C + r * np.array([math.cos(a1 + da * k / steps), math.sin(a1 + da * k / steps)])) for k in range(steps + 1)]
     return pts[:index] + arc + pts[index + 1:]
 
@@ -175,13 +198,17 @@ def chamfer(points, index, d):
     la, lb = np.linalg.norm(A - P), np.linalg.norm(B - P)
     if d > la or d > lb:
         raise ValueError('chamfer d=%g does not fit at corner %d' % (d, index))
-    _pending.append({'type': 'chamfer', 'detail': '%s mm' % _fmt(d)})
+    _pending.append({'type': 'chamfer', 'detail': '%s mm' % _fmt(d),
+                     'params': {'distance': _num(d), 'where': 'profile corner %d at (%s, %s)' % (index, _fmt(P[0]), _fmt(P[1]))}})
     return pts[:index] + [tuple(P + (A - P) / la * d), tuple(P + (B - P) / lb * d)] + pts[index + 1:]
 
 
 # ---------------------------------------------------------------- booleans and moves
 def union(*parts):
-    return Manifold.batch_boolean(list(parts), m3.OpType.Add) if len(parts) > 1 else parts[0]
+    if len(parts) < 2:
+        return parts[0]
+    _feats.append({'type': 'boolean', 'detail': 'union of %d bodies' % len(parts), 'params': {'op': 'union', 'bodies': len(parts)}})
+    return Manifold.batch_boolean(list(parts), m3.OpType.Add)
 
 
 def difference(base, *cutters):
@@ -192,15 +219,19 @@ def difference(base, *cutters):
     for c in cutters:
         for p, i in _owner:
             if p is c and _feats[i]['type'] in ('extrude', 'revolve'):
-                _feats[i] = {'type': 'cut', 'detail': _feats[i]['detail']}
+                _feats[i] = {'type': 'cut', 'detail': _feats[i]['detail'], 'params': dict(_feats[i].get('params') or {}, op='subtract')}
                 marked = True
     if not marked:
-        _feats.append({'type': 'cut', 'detail': '%d bod%s' % (len(cutters), 'ies' if len(cutters) > 1 else 'y')})
+        _feats.append({'type': 'cut', 'detail': '%d bod%s' % (len(cutters), 'ies' if len(cutters) > 1 else 'y'),
+                       'params': {'op': 'subtract', 'bodies': len(cutters)}})
     return base - (Manifold.batch_boolean(list(cutters), m3.OpType.Add) if len(cutters) > 1 else cutters[0])
 
 
 def intersection(*parts):
-    return Manifold.batch_boolean(list(parts), m3.OpType.Intersect) if len(parts) > 1 else parts[0]
+    if len(parts) < 2:
+        return parts[0]
+    _feats.append({'type': 'boolean', 'detail': 'intersection of %d bodies' % len(parts), 'params': {'op': 'intersect', 'bodies': len(parts)}})
+    return Manifold.batch_boolean(list(parts), m3.OpType.Intersect)
 
 
 def _carry(old, new):
