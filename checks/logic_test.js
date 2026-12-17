@@ -500,6 +500,35 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   const h_ext = N.holeExtent(h_grp, 18);
   check(h_ext.length >= 10 && Math.max(...h_ext.map(p => p[0])) > 120, 'the 1:1 picture frame takes in the holes and the callouts');
 
+  console.log('8h2. shapes (N-66), units (in | mm), hole depth in mm');
+  const SR = N.shapeOk({ k: 'r', p: '100,100,280,180' }), SC = N.shapeOk({ k: 'c', p: [[400, 300], [440, 300]], c: 'r' }), SL = N.shapeOk({ k: 'l', p: [[0, 0], [30, 40]] });
+  check(SR && SR.c === 'k' && SC.c === 'r' && near(N.shapeRadius(SC), 40) && N.shapeOk({ k: 'r', p: [[0, 0], [50, 0.5]] }) === null && N.shapeOk(null) === null, 'shapes read back; a flat rectangle is refused');
+  check(JSON.stringify(N.shapePts(SR)) === '[[100,100],[280,100],[280,180],[100,180],[100,100]]' && N.shapePts(SC).length === 65, 'outline points: a closed rectangle, a 64-step circle');
+  const ssp = N.shapeSnapPoints(SR).map(t => t.p.join(','));
+  check(['100,100', '280,180', '190,100', '190,140'].every(x => ssp.includes(x)) && N.shapeSnapPoints(SC).some(t => t.k === 'center' && t.p[0] === 400) && N.shapeSnapPoints(SL).some(t => t.p.join() === '15,20'),
+    'snap points: rectangle corners, edge middles and center; circle center; line middle');
+  check(N.shapeHit(SR, [190, 103], 1) && !N.shapeHit(SR, [190, 140], 1) && N.shapeHit(SC, [400, 341], 1) && !N.shapeHit(SC, [400, 300], 1), 'a shape is touched on its outline, not inside');
+  check(N.shapeText(SR, 'mm') === 'Rectangle 45 x 20 mm' && N.shapeText(SC, 'mm') === 'Circle \u00D820 mm' && N.shapeText(SL, 'mm') === 'Line 12.5 mm' && N.shapeText(SR, 'in') === 'Rectangle 1.772 x 0.787 in',
+    'sizes for the status line, in mm or inches');
+  check(JSON.stringify(N.gridSnap([101, 109], 20)) === '[100,100]' && N.shapeGridStep(1) === 20 && N.shapeGridStep(4) === 4, 'grid snap: 5 mm, 1 mm when zoomed past 3x');
+  const SP = N.shapesPayload([Object.assign({}, SC, { id: 'a', t: 2 }), Object.assign(N.shapeOk({ k: 'r', p: [[280, 180], [100, 100]] }), { id: 'b', t: 1 }), Object.assign({}, SL, { id: 'c', t: 3 })], 'in');
+  check(SP[0].type === 'rect' && SP[0].x_mm === 25 && SP[0].y_mm === 25 && SP[0].w_mm === 45 && SP[0].h_mm === 20 && JSON.stringify(SP[0].p1) === '[100,100]' && SP[0].shown_unit === 'in',
+    'payload: a rectangle drawn either way round is x, y (top left), w, h in mm');
+  check(SP[1].type === 'circle' && SP[1].cx_mm === 100 && SP[1].d_mm === 20 && SP[1].color === 'red' && SP[2].type === 'line' && SP[2].length_mm === 12.5 && SP[2].x2_mm === 7.5, 'payload: circle center and diameter, line ends and length (mm)');
+  check(N.parseLength('2', 'in').mm === 50.8 && N.parseLength('25.4mm', 'in').mm === 25.4 && N.parseLength('1"', 'mm').unit === 'in' && N.parseLength('3 in', 'mm').mm === 76.2 && isNaN(N.parseLength('abc', 'mm').mm),
+    'typed lengths: no unit = the toggle\'s unit; a typed mm or " wins');
+  check(N.toUnit(25.4, 'in') === 1 && N.fromUnit(0.25, 'in') === 6.35 && N.fmtLen(45, 'in') === '1.772' && N.fmtLen(45, 'mm') === '45' && N.cleanUnit('x') === 'mm', 'conversions and short text');
+  const dmm = { k: 'h', p: [[0, 0], [180, 0]], q: [90, -40], v: '' }, din = Object.assign({}, dmm, { v: '2', u: 'in' });
+  check(N.dimText(dmm).text === '45' && N.dimText(dmm, 'in').text === '1.772"' && N.dimText(din, 'in').text === '2"' && N.dimText(din, 'mm').text === '50.8'
+    && N.dimText({ k: 'd', p: [[0, 0], [40, 0]], q: [80, 0], v: '0.5', u: 'in' }, 'mm').text === '\u00D812.7' && N.dimText({ k: 'g', p: [[0, 0], [40, 0], [0, 40]], q: [20, 20], v: '' }, 'in').text === '90\u00b0',
+    'dims show in the toggle\'s unit (typed ones converted); angles stay degrees');
+  const dpl = N.dimsPayload([Object.assign({ id: 'x', t: 1 }, din), Object.assign({ id: 'y', t: 2 }, dmm, { v: '45' })]);
+  check(dpl[0].value === 2 && dpl[0].unit === 'in' && dpl[0].value_mm === 50.8 && dpl[1].unit === 'mm' && dpl[1].value_mm === 45, 'dims payload: value + unit + value_mm');
+  check(N.holeDepthMM('12') === 12 && N.holeDepthMM('12mm') === 12 && N.holeDepthMM('0.5"') === 12.7 && N.holeDepthMM('deep') === null, 'hole depth: a bare number is mm; 0.5" is 12.7 mm');
+  check(N.holeDepthClean('12 mm') === '12' && N.holeDepthClean('THRU') === '' && N.holeDepthClean('0.5"') === '0.5"', 'hole depth kept: "12 mm" -> "12" (same callout as 12), THRU -> empty');
+  const hdp = N.holesPayload([Object.assign(N.holeOk({ k: 'w', s: '6', d: '0.5"', x: 0, y: 0, g: 'a' }), { id: 'h' })]);
+  check(hdp[0].depth === 12.7 && hdp[0].depth_mm === 12.7 && hdp[0].depth_typed === '0.5"' && hdp[0].dia_mm === 6, 'hole payload: depth in mm (from inches too), sizes metric');
+
   console.log('8i. remember my view (N-63): small prefs the database accepts');
   const vwp = N.viewPrefs({ room: 'ABCD', cam: { p: [12.345, -60.06, 80], t: [1, 2, 3.04] }, split: 42.26, pip: { on: true, big: 'right', box: { x: 10.4, y: 20, w: 300, h: 200 } },
     kb: { float: true, x: 5, y: 6, w: 420, h: 360 }, chat: false, ftree: true });
@@ -515,6 +544,9 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   const p_junk = N.readPrefs({ room: 'abc', cam: '1,2,x,4,5,6', split: 99, pip: '2,Q', kb: '1,2', chat: 'yes' });
   check(Object.keys(p_junk).every(k => p_junk[k] === null), 'odd saved values are ignored');
   check(Object.keys(N.readPrefs(null)).every(k => N.readPrefs(null)[k] === null), 'no prefs at all: nothing restored');
+  const pu = N.viewPrefs({ unit: 'in', snap: false });
+  check(pu.unit === 'in' && pu.snap === false && N.prefsOk(pu) && N.readPrefs(pu).unit === 'in' && N.readPrefs(pu).snap === false && N.readPrefs({ unit: 'cm', snap: 'x' }).unit === null,
+    'the in | mm toggle and Snap / Freeform are saved as prefs (unit "in" | "mm", snap true/false); odd values ignored');
 
   console.log('8e. dimensions in the shared room');
   const f = new N.FakeStore();
@@ -598,6 +630,46 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   check(herr === 'nopen' && fb.labels[lid].text === 'BOLT M6', 'without the pen a label cannot be changed');
   fa.setLabelText(lid, '   ', 's');
   check(!fb.labels[lid], 'emptied: the label is removed');
+
+  console.log('8k. basic shapes (N-66) in the shared room');
+  const shr = fa.addShape({ k: 'r', p: [[100.4, 100], [280, 180]], c: 'k' });
+  const shc = fa.addShape({ k: 'c', p: [[400, 300], [440, 300]], c: 'r' });
+  const shl = fa.addShape({ k: 'l', p: [[280, 180], [400, 260]] });
+  check(shr && shc && shl && fb.shapeList().length === 3 && fb.shapes[shr].k === 'r' && fb.shapes[shr].p[0][0] === 100, 'shapes reach the other device (whole px)');
+  const shraw = f.get('napkin/rooms/' + fa.code + '/sh/' + shc);
+  check(shraw.k === 'c' && shraw.p === '400,300,440,300' && shraw.c === 'r' && !('c' in f.get('napkin/rooms/' + fa.code + '/sh/' + shr)), 'stored small: kind, 2 points as text, red only when red');
+  herr = null; try { fb.addShape({ k: 'l', p: [[0, 0], [40, 0]] }); } catch (x) { herr = x.message; }
+  check(herr === 'nopen', 'without the pen no shapes can be added');
+  check(fa.addShape({ k: 'r', p: [[0, 0], [40, 0]] }) === null && fa.addShape({ k: 'x', p: [[0, 0], [40, 40]] }) === null && fa.addShape({ k: 'l', p: [[5, 5], [5, 5]] }) === null,
+    'a flat rectangle, an unknown kind or a zero-length line is refused');
+  fa.moveShape(shr, N.shapeMove(fb.shapes[shr], 20, 0));
+  check(JSON.stringify(fb.shapes[shr].p) === '[[120,100],[300,180]]', 'a moved shape moves for everyone');
+  const nsq = await fa.makeIt3D({ png: 'data:image/png;base64,xx', px_per_mm: 4, depth: 5, strokes: [], labels: [], raw_spec: {}, shapes: N.shapesPayload(fa.shapeList(), 'in'), unit: 'in' });
+  const js = JSON.parse(f.get('napkin/rooms/' + fa.code + '/req/' + nsq).j);
+  check(js.shapes.length === 3 && js.shapes[0].type === 'rect' && js.shapes[0].w_mm === 45 && js.unit === 'in', 'Make it 3D request carries the shapes and the sender\'s unit');
+  const nsq2 = await fa.makeIt3D({ type: 'markup', over: 'drawing', png: 'data:image/png;base64,xx', image_w: 10, image_h: 10, strokes: [], labels: [], shapes: N.shapesPayload(fa.shapeList()) });
+  const nsq3 = await fa.makeIt3D({ type: 'markup', png: 'data:image/png;base64,xx', image_w: 10, image_h: 10, strokes: [], labels: [], shapes: N.shapesPayload(fa.shapeList()) });
+  check(JSON.parse(f.get('napkin/rooms/' + fa.code + '/req/' + nsq2).j).shapes.length === 3 && !('shapes' in JSON.parse(f.get('napkin/rooms/' + fa.code + '/req/' + nsq3).j)), 'marks over a drawing carry shapes; marks on a frozen still do not');
+  fa.erase([], [], 's', [], [], [shl]);
+  check(fb.shapeList().length === 2, 'the eraser removes a shape');
+  fa.undo('s');
+  check(fb.shapeList().length === 1 && fb.shapeList()[0].k === 'r', 'Undo takes the newest shape back');
+  fa.clear('s');
+  check(fb.shapeList().length === 0, 'Clear removes the shapes too');
+  fa.addShape({ k: 'c', p: [[0, 0], [40, 0]] });
+  await fa.startOver();
+  check(fb.shapeList().length === 0, 'Start over removes the shapes too');
+  // dims typed in inches keep their unit
+  const duid = fa.addDim({ k: 'h', p: [[0, 0], [200, 0]], q: [100, -40], z: 20 });
+  fa.setDimValue(duid, '2', 'in');
+  check(fb.dims[duid].v === '2' && fb.dims[duid].u === 'in' && f.get('napkin/rooms/' + fa.code + '/dm/' + duid).u === 'in', 'a dim typed in inches is kept with u = in');
+  fa.setDimValue(duid, '50', 'mm');
+  check(fb.dims[duid].u === 'mm' && !('u' in f.get('napkin/rooms/' + fa.code + '/dm/' + duid)), 'typed again in mm: u goes (mm is the default)');
+  const nfr = await fa.featureRequest('edit', { feature: { id: 'f4', name: 'Fillet1', type: 'fillet', params: { radius: 2 } }, changes: { radius: { old: 2, new: 2.54, entered: { value: 0.1, unit: 'in' } } }, text: '', unit: 'in' });
+  const jf = JSON.parse(f.get('napkin/rooms/' + fa.code + '/req/' + nfr).j);
+  check(jf.unit === 'in' && jf.changes.radius.new === 2.54 && jf.changes.radius.entered.unit === 'in', 'a feature edit carries mm values plus what was entered (value + unit)');
+  fa.setDepth(6.35);
+  check(fb.depth === 6.35, 'thickness keeps 0.01 mm (0.25 in = 6.35 mm)');
   await fa.leave(); await fb.leave();
 
   { console.log('10. sign-in and history (N-56)');

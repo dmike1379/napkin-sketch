@@ -1591,14 +1591,17 @@ try:
         check(pf['room'] == c1 and pf['pip'].startswith('1,L,') and len(pf['cam'].split(',')) == 6 and isinstance(pf['split'], (int, float)) and pf['kb'] and isinstance(pf['chat'], bool),
               'prefs: last room, camera, divider, picture in picture, keyboard, chat fold (%s)' % pf)
         check(up.evaluate('NAPKIN.prefsOk(window.__napkinFakeStore.get("napkin/users/pat_lee/prefs"))'), 'every pref fits the live database rule (key letters/digits/_, number, true/false or text <= 200)')
+        up.click('#unit'); up.evaluate('NAPKIN_DEBUG.flushPrefs()')
+        check(wait_until(up, '(window.__napkinFakeStore.get("napkin/users/pat_lee/prefs") || {}).unit === "in"', 5), 'the in | mm toggle is saved to my account (unit "in")')
         lay0 = up.evaluate('NAPKIN_DEBUG.layout()')
         mclick(up, '#leave')
         check(wait_until(up, '!document.getElementById("reopen").hidden', 5) and 'hinge bracket' in up.text_content('#reopen') and c1 in up.text_content('#reopen'),
               'Start offers "Back to" the last room: %s' % up.text_content('#reopen'))
-        up.evaluate('for (const k of ["napkin_layout", "napkin_keys", "napkin_chat", "napkin_ftree"]) localStorage.removeItem(k)')   # as on another device
+        up.evaluate('for (const k of ["napkin_layout", "napkin_keys", "napkin_chat", "napkin_ftree", "napkin_unit"]) localStorage.removeItem(k)')   # as on another device
         up.reload(wait_until='load')
         check(wait_until(up, '!document.getElementById("reopen").hidden', 10) and up.evaluate('JSON.parse(localStorage.getItem("napkin_layout") || "{}").pipBox') == lay0['pipBox'],
               'signed in on a fresh device: the layout comes back from the account (floating PiP at %s)' % lay0['pipBox'])
+        check(wait_until(up, 'NAPKIN_DEBUG.unit() === "in"', 5) and up.evaluate('localStorage.getItem("napkin_unit")') == 'in', 'signed in on a fresh device: inches come back from the account (sticky)')
         up.click('#reopen')
         check(wait_until(up, R + ' && %s.code === "%s" && typeof NAPKIN_DEBUG !== "undefined" && NAPKIN_DEBUG.modelParts() === 1' % (R, c1), 15)
               and wait_until(up, 'NAPKIN_DEBUG.camView().dir[2] > 0.99', 5) and up.evaluate('NAPKIN_DEBUG.layout().pip'),
@@ -1612,6 +1615,13 @@ try:
         up.click('#soBtn')
         check(VIS(up, '#signin') and not VIS(up, '#code') and not up.evaluate('localStorage.getItem("napkin_user")'), 'Sign out: back to Sign in only (no way into a room)')
         check(up.is_hidden('#reopen'), 'signed out: no "Back to" button')
+        up.goto(BASE + 'index.html?fake=1&fakekeep=1&room=' + c1.lower(), wait_until='load')
+        check(up.text_content('#siMsg') == 'Sign in to join room %s.' % c1 and up.is_hidden('#app'), 'a ?room= link while signed out: sign in first (%s)' % up.text_content('#siMsg'))
+        up.fill('#siName', 'Pat Lee'); up.fill('#siPin', '4321'); up.click('#siBtn')
+        check(wait_until(up, R + ' && %s.code === "%s" && !document.getElementById("app").hidden' % (R, c1), 15), 'then straight into that room')
+        up.click('#unit'); mclick(up, '#leave')
+        check('room=' not in up.url and up.is_visible('#newBtn'), 'Leave: back to the start page, the link is used up')
+        up.click('#soBtn')
         up.fill('#siName', 'Pat Lee'); up.fill('#siPin', '9999'); up.click('#siBtn')
         check(wait_until(up, 'document.getElementById("siMsg").textContent === "Wrong PIN for Pat Lee. Try again."', 5) and up.is_hidden('#home') and up.input_value('#siPin') == '',
               'wrong PIN: a clear message, PIN box emptied, not signed in')

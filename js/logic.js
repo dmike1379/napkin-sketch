@@ -659,7 +659,7 @@
     var t = String(txt || '').trim().toLowerCase().replace(/,/g, '.'), m = t.match(/-?\d*\.?\d+/), def = N.cleanUnit(unit);
     if (!m) return { num: NaN, unit: def, mm: NaN };
     var u = /"|\bin\b|inch|\d\s*in$/.test(t) ? 'in' : /mm/.test(t) ? 'mm' : def, n = parseFloat(m[0]);
-    return { num: n, unit: u, mm: u === 'in' ? n * N.MM_PER_IN : n };
+    return { num: n, unit: u, mm: u === 'in' ? Math.round(n * N.MM_PER_IN * 10000) / 10000 : n };
   };
   // mm -> a number in the unit (in: 4 decimals; mm: 4 decimals too, so nothing is lost on the way back)
   N.toUnit = function (mm, unit) { var x = unit === 'in' ? +mm / N.MM_PER_IN : +mm; return Math.round(x * 10000) / 10000; };

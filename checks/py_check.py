@@ -440,7 +440,7 @@ const N = require(process.argv[1] + '/js/logic.js'); require(process.argv[1] + '
         check('ASK TESTPR 1 ' in out, 'a chat-box reply prints ASK <CODE> <n> <json path>')
         check(jr.get('text') == 'Bigger fillet' and jr.get('answers') == 'c1765000000000abcdef' and 'feature' not in jr and jr.get('by') == 'Ann', 'its .json: text, answers, no feature, who')
 
-    log('8. watch_rooms.py: dimensions in a page-written request reach the inbox .json')
+    log('8. watch_rooms.py: dimensions, holes and shapes in a page-written request reach the inbox .json')
     node_js = r'''
 const N = require(process.argv[1] + '/js/logic.js'); require(process.argv[1] + '/js/room.js'); require(process.argv[1] + '/js/fakedb.js');
 (async () => {
@@ -451,9 +451,10 @@ const N = require(process.argv[1] + '/js/logic.js'); require(process.argv[1] + '
   a.addDim({ k: 'd', p: [[200, 200], [260, 200]], q: [300, 200], z: 22 });
   a.addDim({ k: 'g', p: [[100, 0], [0, 0], [100, 100]], q: [70, 30], z: 22, v: '90' });
   a.addHole({ k: 't', s: 'M5', x: 40, y: 40, g: 'G1' }); a.addHole({ k: 't', s: 'M5', x: 80, y: 40, g: 'G1' });
+  a.addShape({ k: 'r', p: [[0, 0], [180, 80]] }); a.addShape({ k: 'c', p: [[400, 300], [440, 300]], c: 'r' });
   const png = 'data:image/png;base64,' + process.argv[2];
-  await a.makeIt3D({ png, px_per_mm: 4, depth: 6, strokes: [[[0, 0], [100, 0], [100, 100]]], labels: [], raw_spec: { parts: [] }, dims: N.dimsPayload(a.dimList()), holes: N.holesPayload(a.holeList()) });
-  await a.makeIt3D({ type: 'markup', over: 'drawing', png, image_w: 1, image_h: 1, px_per_mm: 4, png_px_per_mm: 4, origin_px: [0, 0], depth: 6, strokes: [], labels: [], dims: N.dimsPayload(a.dimList()), background: { x: 0, y: 0, s: 1, w: 1, h: 1, scale_set: false } });
+  await a.makeIt3D({ png, px_per_mm: 4, depth: 6, strokes: [[[0, 0], [100, 0], [100, 100]]], labels: [], raw_spec: { parts: [] }, dims: N.dimsPayload(a.dimList()), holes: N.holesPayload(a.holeList()), shapes: N.shapesPayload(a.shapeList(), 'in'), unit: 'in' });
+  await a.makeIt3D({ type: 'markup', over: 'drawing', png, image_w: 1, image_h: 1, px_per_mm: 4, png_px_per_mm: 4, origin_px: [0, 0], depth: 6, strokes: [], labels: [], dims: N.dimsPayload(a.dimList()), shapes: N.shapesPayload(a.shapeList()), background: { x: 0, y: 0, s: 1, w: 1, h: 1, scale_set: false } });
   console.log(JSON.stringify({ req: st.get('napkin/rooms/TESTDM/req') }));
   await a.leave(); process.exit(0);
 })();'''
@@ -490,6 +491,10 @@ const N = require(process.argv[1] + '/js/logic.js'); require(process.argv[1] + '
         ga = d1[2] if len(d1) > 2 else {}
         check(ga.get('measured_deg') == 90 and ga.get('vertex') == [100, 0] and ga.get('value') == 90, 'angle: vertex, measured 90 degrees, typed 90')
         check(len(j2.get('dims') or []) == 3 and j2.get('over') == 'drawing', 'marks over a drawing: dims in the .json too')
+        s1 = j1.get('shapes') or []
+        check(len(s1) == 2 and s1[0].get('type') == 'rect' and s1[0].get('w_mm') == 45 and s1[0].get('h_mm') == 20 and s1[1].get('type') == 'circle' and s1[1].get('d_mm') == 20
+              and s1[1].get('color') == 'red' and j1.get('unit') == 'in', 'inbox .json has the shapes list (rect 45 x 20 mm, circle d 20 mm, red) and the sender\'s unit')
+        check(len(j2.get('shapes') or []) == 2, 'marks over a drawing: shapes in the .json too')
 
     log('9. instant "Got it" replies and auto edits (rebuild.py, parts.json)')
     sys.path.insert(0, ROOT)
