@@ -168,6 +168,39 @@
     }
     return out;
   };
+  // answer buttons on a Claude chat message: a list of short texts (the database may hand back an array as an
+  // object with keys 0, 1, ...). At most 8, each at most 200 characters; empty ones dropped.
+  N.MAX_OPTIONS = 8;
+  N.cleanOptions = function (v) {
+    if (!v || typeof v !== 'object') return [];
+    var list = Array.isArray(v) ? v : Object.keys(v).filter(function (k) { return /^\d+$/.test(k); })
+      .sort(function (a, b) { return a - b; }).map(function (k) { return v[k]; });
+    return list.filter(function (o) { return typeof o === 'string' && o.trim(); })
+      .map(function (o) { return o.trim().slice(0, 200); }).slice(0, N.MAX_OPTIONS);
+  };
+  // the view cube: where the camera sits, as a direction from the target (Z up, mm, like cad_kit).
+  // Front looks from -Y, Right from +X, Top from +Z (X to the right, Y up on screen); ISO = the default model view.
+  N.VIEW_DIRS = {
+    front: [0, -1, 0], back: [0, 1, 0], right: [1, 0, 0], left: [-1, 0, 0],
+    top: [0, -0.001, 1], bottom: [0, -0.001, -1], iso: [0.6, -0.9, 0.9]
+  };
+  // a direction as angles about Z: polar (from +Z) and azimuth (from +X toward +Y), and back
+  N.dirToAngles = function (d) {
+    var r = Math.hypot(d[0], d[1], d[2]) || 1;
+    return { polar: Math.acos(Math.max(-1, Math.min(1, d[2] / r))), azim: Math.atan2(d[1], d[0]) };
+  };
+  N.anglesToDir = function (a) {
+    var s = Math.sin(a.polar);
+    return [s * Math.cos(a.azim), s * Math.sin(a.azim), Math.cos(a.polar)];
+  };
+  // in-between angles for a smooth snap (t 0..1, eased): the azimuth takes the short way round
+  N.viewTween = function (from, to, t) {
+    var e = t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
+    var da = to.azim - from.azim;
+    while (da > Math.PI) da -= 2 * Math.PI;
+    while (da < -Math.PI) da += 2 * Math.PI;
+    return { polar: from.polar + (to.polar - from.polar) * e, azim: from.azim + da * e };
+  };
   N.modelFeatures = function (m) {
     if (!m) return [];
     if (Array.isArray(m.features) && m.features.length) {

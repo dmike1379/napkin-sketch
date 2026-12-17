@@ -15,6 +15,8 @@ center (radius/diameter), vertex (angle), text_at, shown}], points in sketch px 
 From the feature property panel (no picture; only inbox/<CODE>_<n>.json is saved):
     EDIT <CODE> <n> <path to .json>   "Ask Claude to apply": feature {id, name, type, params}, changes {key: {old, new}}, text
     ASK <CODE> <n> <path to .json>    a question about a feature: feature, text, surface (face point/normal) if picked
+                                      or a plain reply from the chat box: no feature; "answers" = the chat key of the
+                                      Claude message it answers (an option button or "Type your own")
   Both .json files also carry by, at and model {name, note}. Answer with post_model.py (--reply "text" for a chat message).
 Errors print "ERROR ..." and it keeps going. Ctrl+C stops it (prints DONE).
 

@@ -342,6 +342,24 @@ try:
     before = stub.hits
     rc, out = run(['post_model.py', 'TESTAB', '--reply', '  ', '--db', stub.url], inbox)
     check(rc == 2 and 'ERROR' in out and stub.hits == before, 'an empty --reply is refused before sending')
+    # --options: answer buttons on Claude's question
+    room['chat'] = {}
+    rc, out = run(['post_model.py', 'TESTAB', '--reply', 'Which way should the wall grow?', '--options', 'Thicker wall| |Bigger fillet |' + 'x' * 300, '--db', stub.url], inbox)
+    msgs = list((room.get('chat') or {}).values())
+    check(rc == 0 and 'DONE' in out and len(msgs) == 1 and msgs[0]['options'] == ['Thicker wall', 'Bigger fillet', 'x' * 200] and msgs[0]['text'] == 'Which way should the wall grow?',
+          '--options "A|B": stored as a list on the chat message (blanks dropped, 200 characters max): %s' % (msgs and [o[:15] for o in msgs[0].get('options', [])]))
+    check('answer buttons' in out, 'it says how many answer buttons it sent')
+    rc, out = run(['post_model.py', 'TESTAB', '--reply', 'Pick', '--options', '|'.join('o%d' % i for i in range(12)), '--db', stub.url], inbox)
+    check(rc == 0 and max(len(v.get('options', [])) for v in room['chat'].values()) == 8, 'at most 8 options')
+    rc, out = run(['post_model.py', 'TESTAB', '--mesh', os.path.join(tmp, 'demo.glb'), '--reply', 'Built. Next?', '--options', 'Done|Add a hole', '--db', stub.url], inbox)
+    check(rc == 0 and any(v.get('options') == ['Done', 'Add a hole'] for v in room['chat'].values()) and room['model'].get('mesh'), 'a model post can carry --reply with --options')
+    before = stub.hits
+    rc, out = run(['post_model.py', 'TESTAB', '--options', 'A|B', '--db', stub.url], inbox)
+    check(rc == 2 and 'ERROR' in out and '--reply' in out and stub.hits == before, '--options without --reply is refused before sending')
+    rc, out = run(['post_model.py', 'TESTAB', '--reply', 'Pick', '--options', ' | ', '--db', stub.url], inbox)
+    check(rc == 2 and 'ERROR' in out and stub.hits == before, '--options with only blanks is refused before sending')
+    rc, out = run(['post_model.py'], inbox)
+    check('--options' in out, 'the help text explains --options')
 
     log('7. watch_rooms.py: EDIT and ASK requests (no picture)')
     def add_text_req(code, n, kind, body):
@@ -394,6 +412,30 @@ const N = require(process.argv[1] + '/js/logic.js'); require(process.argv[1] + '
         check(j1.get('changes') == {'depth': {'old': 4, 'new': 6}} and j1.get('feature', {}).get('name') == 'Extrude1' and j1.get('by') == 'Ann' and j1.get('model', {}).get('name') == 'post',
               'page edit .json: changes, feature, who, model name')
         check(j2.get('text') == 'Thicker?' and j2.get('surface', {}).get('point') == [1, 2, 4], 'page ask .json: question text and surface point')
+
+    # the chat reply box and the answer buttons: an ask with no feature, answering one of Claude's messages
+    node_js2 = r'''
+const N = require(process.argv[1] + '/js/logic.js'); require(process.argv[1] + '/js/room.js'); require(process.argv[1] + '/js/fakedb.js');
+(async () => {
+  const st = new N.FakeStore(), a = await N.openRoom(st.client(), { mode: 'start', code: 'TESTPR', me: { id: 'dA', name: 'Ann' }, TS: N.FAKE_TS });
+  await a.featureRequest('ask', { feature: null, text: 'Bigger fillet', answers: 'c1765000000000abcdef' });
+  console.log(JSON.stringify({ req: st.get('napkin/rooms/TESTPR/req'), chat: st.get('napkin/rooms/TESTPR/chat') }));
+  await a.leave(); process.exit(0);
+})();'''
+    p = subprocess.run(['node', '-e', node_js2, ROOT], capture_output=True, text=True, timeout=60)
+    try:
+        pr = json.loads(p.stdout.strip().splitlines()[-1])
+    except Exception:
+        pr = None
+        log('    node said: ' + (p.stdout + p.stderr)[-400:])
+    line = pr and list(pr['chat'].values())[0]
+    check(line and line.get('answers') == 'c1765000000000abcdef' and 'feature' not in line and line.get('k') == 'ask', 'page reply line: answers the chat key, no feature')
+    if pr:
+        stub.tree['napkin']['rooms'].setdefault('TESTPR', {})['req'] = pr['req']
+        rc, out = run(['watch_rooms.py', '--once', '--db', stub.url, 'TESTPR', '--recent', '5'], inbox)
+        jr = json.load(open(os.path.join(inbox, 'TESTPR_1.json'), encoding='utf-8')) if os.path.exists(os.path.join(inbox, 'TESTPR_1.json')) else {}
+        check('ASK TESTPR 1 ' in out, 'a chat-box reply prints ASK <CODE> <n> <json path>')
+        check(jr.get('text') == 'Bigger fillet' and jr.get('answers') == 'c1765000000000abcdef' and 'feature' not in jr and jr.get('by') == 'Ann', 'its .json: text, answers, no feature, who')
 
     log('8. watch_rooms.py: dimensions in a page-written request reach the inbox .json')
     node_js = r'''

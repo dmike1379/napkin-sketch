@@ -2,8 +2,9 @@
 
     python post_model.py <CODE> <spec.json> [--db URL]
     python post_model.py <CODE> --mesh part.glb|part.stl [--name NAME] [--note TEXT] [--features F.json] [--db URL]
-    python post_model.py <CODE> --reply "text" [--feature f2] [--keep-wait] [--db URL]      (a chat message, no model)
-    Any model post can also carry --reply "text" [--feature f2].
+    python post_model.py <CODE> --reply "text" [--feature f2] [--options "A text|B text"] [--keep-wait] [--db URL]
+                                                                                      (a chat message, no model)
+    Any model post can also carry --reply "text" [--feature f2] [--options "..."].
 
 Writes the model to napkin/rooms/<CODE>/model (and clears the room's "Claude is building..." marker). Everyone in the room sees it, with its "note".
 Spec mode: the parts spec below, shown in blue. Mesh mode: {name, note, units: "mm", mesh: {format, data (base64)}};
@@ -11,7 +12,11 @@ a GLB keeps its own colors, an STL shows blue.
 Features (the feature tree + property panel in the page): --features F.json, a list of {id, type, name, detail, params}
 (type: revolve|extrude|cut|hole|fillet|chamfer|draft|pattern|boolean|other; params: flat {key: number|text|true/false}).
 --reply posts a message from Claude to the room's chat (napkin/rooms/<CODE>/chat/<key> = {who: "Claude", text, at, feature?})
-and clears "Claude is building/thinking..." (unless --keep-wait). Without it, --mesh uses <mesh>.features.json
+and clears "Claude is building/thinking..." (unless --keep-wait).
+--options "A text|B text" (with --reply) turns the question into answer buttons: the chat message gets options = ["A text",
+"B text"] (split on |, blanks dropped, at most 8, each at most 200 characters). The pen holder taps one (or "Type your own");
+the answer comes back as an ASK request whose .json has "answers": <the chat key of this message> and no feature.
+Without --features, --mesh uses <mesh>.features.json
 when cad_kit wrote one beside the mesh. Works in spec mode too (otherwise the page lists Extrude1..n from the parts). The file must be under 3 MB (about 4 MB as base64).
 Spec format (same as v1 model.json): {"name", "units": "mm", "note", "parts": [{"type": "extrude",
   "outline": [[x,y],...] or "circle": {"cx","cy","r"}, "holes": [...], "depth", "color", "z"}]}
@@ -94,10 +99,20 @@ def chat_key():
     return 'c%013d%s' % (int(time.time() * 1000), os.urandom(3).hex())
 
 
-def chat_message(text, feature=None):
+MAX_OPTIONS = 8
+
+
+def parse_options(text):
+    """--options "A|B|C" -> ['A', 'B', 'C'] (blanks dropped, at most 8, each at most 200 characters)."""
+    return [o.strip()[:200] for o in str(text or '').split('|') if o.strip()][:MAX_OPTIONS]
+
+
+def chat_message(text, feature=None, options=None):
     m = {'who': 'Claude', 'text': str(text)[:2000], 'at': int(time.time() * 1000)}
     if feature:
         m['feature'] = re.sub(r'[^A-Za-z0-9_-]', '', str(feature))[:12]
+    if options:
+        m['options'] = list(options)
     return m
 
 
@@ -121,11 +136,13 @@ def mesh_model(path, name=None, note=None):
 
 def main(argv):
     db = os.environ.get('NAPKIN_DB', DEFAULT_DB)
-    args, mesh, name, note, feats, reply, feature, keep_wait = [], None, None, None, None, None, None, False
+    args, mesh, name, note, feats, reply, feature, keep_wait, options = [], None, None, None, None, None, None, False, None
     i = 0
     while i < len(argv):
         if argv[i] == '--reply':
             reply = argv[i + 1]; i += 1
+        elif argv[i] == '--options':
+            options = argv[i + 1]; i += 1
         elif argv[i] == '--feature':
             feature = argv[i + 1]; i += 1
         elif argv[i] == '--keep-wait':
@@ -146,15 +163,21 @@ def main(argv):
     reply_only = reply is not None and not mesh and len(args) == 1
     if reply is not None and not str(reply).strip():
         log('ERROR --reply needs some text'); log('DONE (nothing sent)'); return 2
+    if options is not None:
+        if reply is None:
+            log('ERROR --options goes with --reply "question" (the buttons answer that message)'); log('DONE (nothing sent)'); return 2
+        options = parse_options(options)
+        if not options:
+            log('ERROR --options needs at least one answer, like "Thicker wall|Bigger fillet"'); log('DONE (nothing sent)'); return 2
     if not reply_only and len(args) != (1 if mesh else 2):
         log(__doc__); log('DONE (nothing sent)'); return 2
     code = re.sub(r'[^A-Z0-9]', '', args[0].upper())
     if not CODE_RE.match(code):
         log('ERROR not a room code: %s' % args[0]); log('DONE (nothing sent)'); return 2
     if reply_only:
-        log('1/3 a chat reply from Claude%s' % (' about %s' % feature if feature else ''))
-        return send(db, code, {'chat/' + chat_key(): chat_message(reply, feature)} if keep_wait else
-                    {'chat/' + chat_key(): chat_message(reply, feature), 'wait': None}, 'a chat reply (%d characters)' % len(reply))
+        log('1/3 a chat reply from Claude%s%s' % (' about %s' % feature if feature else '', ' with %d answer buttons' % len(options) if options else ''))
+        return send(db, code, {'chat/' + chat_key(): chat_message(reply, feature, options)} if keep_wait else
+                    {'chat/' + chat_key(): chat_message(reply, feature, options), 'wait': None}, 'a chat reply (%d characters)' % len(reply))
     src = mesh or args[1]
     log('1/3 reading %s' % src)
     if mesh:
@@ -189,7 +212,7 @@ def main(argv):
     # one PATCH on the room: the model, and the "Claude is building..." marker (wait) cleared in the same write
     patch = {'model': spec, 'wait': None}
     if reply is not None:
-        patch['chat/' + chat_key()] = chat_message(reply, feature)
+        patch['chat/' + chat_key()] = chat_message(reply, feature, options)
     what = ('%s mesh, %d KB' % (spec['mesh']['format'].upper(), len(spec['mesh']['data']) // 1024)) if mesh else '%d parts' % len(spec['parts'])
     return send(db, code, patch, '"%s" (%s)%s' % (spec.get('name', 'model'), what, ' with a chat reply' if reply is not None else ''))
 

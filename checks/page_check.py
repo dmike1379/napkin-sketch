@@ -1,7 +1,7 @@
 """Napkin Sketch - browser check of the page, served locally, with the in-memory test database (?fake=1).
 A second device is simulated inside the same page (a second client on the same fake database).
-Also: start screen on a phone, layout (divider, picture in picture), offline service worker, and one INFO-only try
-against the real database (expected to be refused until the napkin rules are added; nothing is written).
+Also: start screen on a phone, layout (divider, picture in picture), offline service worker. Every request to the real
+database is stopped and counted (must be 0): the checks never touch the live rooms.
 Prints PASS/FAIL lines and DONE.   Run from v2:  python checks/page_check.py"""
 import json, os, subprocess, sys, time
 from playwright.sync_api import sync_playwright
@@ -29,6 +29,18 @@ def wait_until(page, js, t=10):
             pass
         page.wait_for_timeout(150)
     return False
+
+
+LIVE_HITS = []
+def no_live_db(ctx):
+    # the checks never talk to the real database: any request to it is stopped and counted
+    import re as _re
+    ctx.route(_re.compile(r'firebaseio\.com|firebasedatabase\.app'), lambda route: (LIVE_HITS.append(route.request.url[:80]), route.abort()))
+    return ctx
+
+
+def overlap(a, b):
+    return a and b and a['x'] < b['x'] + b['width'] - 1 and b['x'] < a['x'] + a['width'] - 1 and a['y'] < b['y'] + b['height'] - 1 and b['y'] < a['y'] + a['height'] - 1
 
 
 def watch(pg, tag):
@@ -176,7 +188,7 @@ try:
         br = p.chromium.launch(headless=True, args=['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'])
 
         log('1. start screen: a name is required')
-        ctx = br.new_context(viewport={'width': 1280, 'height': 800})
+        ctx = no_live_db(br.new_context(viewport={'width': 1280, 'height': 800}))
         pg = ctx.new_page(); watch(pg, 'desk')
         dialogs = []
         pg.on('dialog', lambda d: (dialogs.append(d.message), d.accept()))
@@ -456,6 +468,94 @@ try:
         hit = pg.evaluate('NAPKIN_DEBUG.pickAt(%f, %f)' % (rb2['x'] + rb2['width'] / 2, rb2['y'] + rb2['height'] / 2))
         check(hit is None or hit['feature'] in ('f1', None), 'a parts model: a face of part 1 belongs to Extrude1 (%s)' % (hit and hit['feature']))
         pg.click('#fpclose')
+
+        log('4a3. view cube (bottom left of the 3D pane)')
+        def cam(): return pg.evaluate('NAPKIN_DEBUG.camView()')
+        def near3(a, b, tol=0.02):
+            import math
+            n = math.sqrt(sum(x * x for x in b)); return all(abs(x - y / n) < tol for x, y in zip(a, b))
+        vb, rpb3 = pg.locator('#vbtn').bounding_box(), pg.locator('#right').bounding_box()
+        check(vb and vb['x'] - rpb3['x'] < 20 and rpb3['y'] + rpb3['height'] - (vb['y'] + vb['height']) < 20 and vb['width'] <= 64, 'view cube sits small in the bottom-left corner (%dx%d)' % (vb['width'], vb['height']))
+        check(not overlap(vb, pg.locator('#note').bounding_box()) and (pg.is_hidden('#chat') or not overlap(vb, pg.locator('#chat').bounding_box())), 'it does not cover the note or the chat')
+        tr = {a['n']: a for a in pg.evaluate('NAPKIN_DEBUG.triad()')}
+        check(len(tr) == 3 and tr['Z']['y'] > 0.5, 'X/Y/Z triad drawn; Z points up on screen in the default view')
+        c0 = cam()
+        check(pg.is_hidden('#vmenu'), 'the view buttons stay folded until the cube is tapped')
+        pg.click('#vbtn')
+        names = pg.locator('#vmenu button').all_text_contents()
+        check(sorted(names) == sorted(['Front', 'Top', 'Right', 'Left', 'Bottom', 'Back', 'ISO']), 'tap: Front, Top, Right, Left, Bottom, Back, ISO (%s)' % names)
+        pg.click('#vmenu button[data-view="front"]')
+        check(pg.evaluate('NAPKIN_DEBUG.camView().moving'), 'the camera swings smoothly (not a jump)')
+        check(wait_until(pg, '!NAPKIN_DEBUG.camView().moving', 3) and near3(cam()['dir'], [0, -1, 0]) and pg.is_hidden('#vmenu'), 'Front: looking from -Y; the menu folds (%s)' % [round(x, 3) for x in cam()['dir']])
+        c1 = cam()
+        check(all(abs(a - b) < 0.01 for a, b in zip(c0['target'], c1['target'])) and abs(c1['dist'] - c0['dist']) < c0['dist'] * 0.005, 'the target and the distance stay the same')
+        for v, d in (('top', [0, 0, 1]), ('right', [1, 0, 0]), ('back', [0, 1, 0]), ('bottom', [0, 0, -1]), ('iso', [0.6, -0.9, 0.9])):
+            pg.click('#vbtn'); pg.click('#vmenu button[data-view="%s"]' % v)
+            ok = wait_until(pg, '!NAPKIN_DEBUG.camView().moving', 3) and near3(cam()['dir'], d)
+            if v == 'top':
+                tr = {a['n']: a for a in pg.evaluate('NAPKIN_DEBUG.triad()')}
+                ok = ok and tr['X']['x'] > 0.95 and tr['Y']['y'] > 0.95
+            check(ok, '%s view%s (%s)' % (v.capitalize() if v != 'iso' else 'ISO', ': X right, Y up' if v == 'top' else '', [round(x, 3) for x in cam()['dir']]))
+        pg.emulate_media(reduced_motion='reduce')
+        pg.click('#vbtn'); pg.click('#vmenu button[data-view="left"]')
+        check(not pg.evaluate('NAPKIN_DEBUG.camView().moving') and near3(cam()['dir'], [-1, 0, 0]), 'with "reduce motion": Left snaps at once')
+        pg.emulate_media(reduced_motion='no-preference')
+        pg.click('#vbtn'); pg.click('#vmenu button[data-view="iso"]'); wait_until(pg, '!NAPKIN_DEBUG.camView().moving', 3)
+        shot(pg, 'desk_2g_viewcube')
+
+        log('4a4. chat reply box and answer buttons')
+        pg.evaluate('''(code) => window.__napkinFakeStore.client().ref('napkin/rooms/' + code).update({chat: null, wait: null})''', code)
+        check(wait_until(pg, 'NAPKIN_DEBUG.chat() === null', 5) and pg.is_visible('#note'), 'no chat lines: the chat is hidden, the blue note shows')
+        pg.click('#note')
+        rp = pg.evaluate('NAPKIN_DEBUG.reply()')
+        check(pg.is_visible('#chat') and rp['box'] and rp['focused'] and not rp['hint'], 'tapping Claude\'s blue note opens the chat with the reply box focused')
+        n1 = reqn()
+        pg.keyboard.type('Make the ring 2 mm taller'); pg.keyboard.press('Enter')
+        check(wait_until(pg, 'window.__napkinFakeStore.get("napkin/rooms/%s/reqn") === %d' % (code, n1 + 1), 5), 'Enter sends the reply')
+        r = req(n1 + 1)
+        check(r and r['type'] == 'ask' and r['j']['text'] == 'Make the ring 2 mm taller' and 'feature' not in r['j'] and 'answers' not in r['j'], 'reply request: an ask with the text and no feature')
+        check(wait_until(pg, 'NAPKIN_DEBUG.building() && NAPKIN_DEBUG.building().text === "Claude is thinking..."', 5) and pg.input_value('#cin') == '', '"Claude is thinking..."; the box is cleared')
+        check(pg.evaluate('NAPKIN_DEBUG.chat().items.slice(-1)[0]') == 'Tester One: Make the ring 2 mm taller', 'the reply shows in the chat (no feature tag)')
+        QKEY = 'c%dqa' % int(time.time() * 1000)
+        pg.evaluate('''([code, k]) => window.__napkinFakeStore.client().ref('napkin/rooms/' + code).update({['chat/' + k]: {who: 'Claude', text: 'Taller from the top or the bottom?', at: Date.now() + 2000, options: ['From the top', 'From the bottom']}, wait: null})''', [code, QKEY])
+        check(wait_until(pg, 'NAPKIN_DEBUG.options().length === 1', 5), 'Claude\'s question shows answer buttons')
+        ob = pg.evaluate('NAPKIN_DEBUG.options()[0]')
+        check([b['text'] for b in ob['buttons']] == ['From the top', 'From the bottom', 'Type your own'] and not any(b['disabled'] for b in ob['buttons']), 'one button per option plus "Type your own": %s' % [b['text'] for b in ob['buttons']])
+        check(pg.evaluate('NAPKIN_DEBUG.chat().items.slice(-1)[0]') == 'Claude: Taller from the top or the bottom?', 'the message text stays readable above its buttons')
+        n2 = reqn()
+        pg.click('#clist .copts button:has-text("From the bottom")')
+        check(wait_until(pg, 'window.__napkinFakeStore.get("napkin/rooms/%s/reqn") === %d' % (code, n2 + 1), 5), 'tapping an option sends it')
+        r = req(n2 + 1)
+        check(r and r['type'] == 'ask' and r['j']['text'] == 'From the bottom' and r['j']['answers'] == QKEY and 'feature' not in r['j'], 'option request: ask, text = the option, answers = %s' % QKEY)
+        check(wait_until(pg, 'NAPKIN_DEBUG.options()[0].buttons.every(b => b.disabled)', 5) and [b['text'] for b in pg.evaluate('NAPKIN_DEBUG.options()[0].buttons') if b['chosen']] == ['From the bottom'],
+              'once answered: the buttons grey out, the chosen one stays lit')
+        Q2 = 'c%dqb' % (int(time.time() * 1000) + 1)
+        pg.evaluate('''([code, k]) => window.__napkinFakeStore.client().ref('napkin/rooms/' + code).update({['chat/' + k]: {who: 'Claude', text: 'Wall thickness?', at: Date.now() + 3000, options: ['2 mm', '3 mm']}, wait: null})''', [code, Q2])
+        wait_until(pg, 'NAPKIN_DEBUG.options().length === 2', 5)
+        pg.click('#clist .copts[data-key="%s"] .cown' % Q2)
+        rp = pg.evaluate('NAPKIN_DEBUG.reply()')
+        check(rp['focused'] and rp['placeholder'] == 'Your own answer...', '"Type your own" focuses the reply box')
+        n3 = reqn()
+        pg.keyboard.type('2.5 mm'); pg.click('#csend')
+        check(wait_until(pg, 'window.__napkinFakeStore.get("napkin/rooms/%s/reqn") === %d' % (code, n3 + 1), 5) and req(n3 + 1)['j'].get('answers') == Q2 and req(n3 + 1)['j']['text'] == '2.5 mm', 'the typed answer goes with answers = that message')
+        check(wait_until(pg, 'NAPKIN_DEBUG.options()[1].buttons.every(b => b.disabled && !b.chosen)', 5) and pg.evaluate('NAPKIN_DEBUG.reply().placeholder') == 'Reply to Claude...', 'a typed answer greys that question\'s buttons; the box is ready for a plain reply again')
+        shot(pg, 'desk_2h_chat_reply')
+        pg.evaluate(R + '.passPen("dRemote")')
+        Q3 = 'c%dqc' % (int(time.time() * 1000) + 2)
+        pg.evaluate('''([code, k]) => window.__napkinFakeStore.client().ref('napkin/rooms/' + code).update({['chat/' + k]: {who: 'Claude', text: 'Keep the chamfer?', at: Date.now() + 4000, options: ['Yes', 'No']}, wait: null})''', [code, Q3])
+        check(wait_until(pg, 'NAPKIN_DEBUG.options().length === 3 && !NAPKIN_DEBUG.reply().box && NAPKIN_DEBUG.reply().hint', 5) and pg.text_content('#chint') == 'Request the pen to reply',
+              'viewer: no reply box, a hint "Request the pen to reply"')
+        check(all(b['disabled'] for b in pg.evaluate('NAPKIN_DEBUG.options()[2].buttons')), 'viewer: answer buttons are off')
+        pg.click('#note')
+        check(pg.evaluate('NAPKIN_DEBUG.status()') == 'Request the pen to reply.', 'viewer tapping the note is told to request the pen')
+        pg.evaluate('window.__remote.passPen(%s.me.id)' % R)
+        check(wait_until(pg, 'NAPKIN_DEBUG.reply().box && !NAPKIN_DEBUG.reply().hint && !NAPKIN_DEBUG.options()[2].buttons[0].disabled', 5), 'pen back: reply box and buttons on again')
+        pg.focus('#cin'); pg.click('#type'); pg.focus('#cin'); pg.keyboard.type('zz')
+        check(pg.input_value('#cin') == 'zz' and pg.text_content('#kshow').strip() == '', 'typing in the reply box does not type on the sketch')
+        pg.fill('#cin', ''); pg.click('#keys button[data-k="close"]'); pg.click('#draw')
+        vb2 = pg.locator('#vbtn').bounding_box()
+        check(not overlap(vb2, pg.locator('#chat').bounding_box()) and not overlap(vb2, pg.locator('#note').bounding_box()), 'the view cube still clears the chat (with the reply box) and the note')
+        pg.evaluate('''(code) => window.__napkinFakeStore.client().ref('napkin/rooms/' + code).update({chat: null, wait: null})''', code)
 
         log('4b. red pen, Freeze and draw')
         pg.click('#red')
@@ -922,7 +1022,15 @@ try:
         log('7. leaving')
         pg.click('#leave')
         check(pg.is_visible('#start') and pg.input_value('#code') == code, 'Leave goes back to the start screen with the code filled in')
-        check(pg.evaluate('!window.__remote.people["%s"] && window.__remote.canTakePen()' % pg.evaluate('window.__napkinRoom.me.id')), 'the other device sees them go and may take the pen')
+        old_id = pg.evaluate('sessionStorage.getItem("napkin_device")')
+        check(pg.evaluate('!window.__remote.people["%s"] && window.__remote.canTakePen()' % old_id), 'the other device sees them go and may take the pen')
+        # N-53: back under the same name in a new session (a new id): the pen comes back by itself
+        pg.evaluate('sessionStorage.removeItem("napkin_device")')
+        pg.click('#joinBtn')
+        check(wait_until(pg, '%s && %s.me.id !== "%s" && %s.canDraw()' % (R, R, old_id, R), 5), 'rejoin under the same name in a new session: the pen comes back')
+        check(wait_until(pg, 'NAPKIN_DEBUG.status() === "Welcome back: the pen is yours again."', 3) and pg.is_visible('#draw') and pg.evaluate('window.__remote.penName()') == 'Tester One',
+              'a "Welcome back" line, the full toolbar, and the other device sees Tester One with the pen')
+        pg.click('#leave')
         pg.reload(wait_until='load')
         check(pg.input_value('#name') == 'Tester One' and pg.input_value('#code') == code, 'after reload: name and code prefilled')
         # a second tab in the same browser is a second person
@@ -945,7 +1053,7 @@ try:
         ctx.close()
 
         log('8. phone, portrait')
-        ph = br.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True, device_scale_factor=2)
+        ph = no_live_db(br.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True, device_scale_factor=2))
         pp = ph.new_page(); watch(pp, 'phone')
         pp.goto(BASE + 'index.html?fake=1&room=abcd', wait_until='load')
         check(pp.input_value('#code') == 'ABCD', 'a shared link fills in the code')
@@ -1050,10 +1158,15 @@ try:
         shot(pp, 'phone_3_viewer')
         pp.evaluate('window.__remote.passPen(window.__napkinRoom.me.id)')
         check(pp.is_visible('#draw') and pp.is_hidden('#reqPen'), '390 px: full toolbar back with the pen')
+        pp.tap('#vbtn'); pp.tap('#vmenu button[data-view="top"]')
+        check(wait_until(pp, '!NAPKIN_DEBUG.camView().moving && NAPKIN_DEBUG.camView().dir[2] > 0.99', 3), 'phone: tap the cube, tap Top: the view turns (touch)')
+        vbp, rbp = pp.locator('#vbtn').bounding_box(), pp.locator('#right').bounding_box()
+        check(vbp['x'] - rbp['x'] < 20 and not overlap(vbp, pp.locator('#chat').bounding_box()), 'phone: the cube sits bottom-left, clear of the chat')
+        shot(pp, 'phone_4_viewcube')
         ph.close()
 
         log('8b. toolbar at 800 px wide')
-        c8 = br.new_context(viewport={'width': 800, 'height': 700})
+        c8 = no_live_db(br.new_context(viewport={'width': 800, 'height': 700}))
         p8 = c8.new_page(); watch(p8, '800')
         p8.goto(BASE + 'index.html?fake=1', wait_until='load')
         p8.fill('#name', 'Tester One'); p8.click('#startBtn')
@@ -1071,21 +1184,20 @@ try:
         c8.close()
 
         log('9. offline copy (service worker) on localhost')
-        c2 = br.new_context(viewport={'width': 1000, 'height': 700})
+        c2 = no_live_db(br.new_context(viewport={'width': 1000, 'height': 700}))
         sp = c2.new_page(); watch(sp, 'sw')
         sp.goto('http://localhost:%d/index.html' % PORT, wait_until='load')
-        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v8")', 20)
-        check(ok, 'service worker cached the app as napkin-v8')
+        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v9")', 20)
+        check(ok, 'service worker cached the app as napkin-v9')
         check(sp.evaluate('fetch("manifest.webmanifest").then(r => r.json()).then(m => m.display)') == 'fullscreen', 'manifest asks for full screen')
 
-        log('10. INFO: the real database before the rules are added')
-        before = len(problems)
+        log('10. test mode only: the checks never write to the real database')
+        sp.goto('http://localhost:%d/index.html?fake=1' % PORT, wait_until='load')
         sp.fill('#name', 'Check'); sp.click('#startBtn')
-        wait_until(sp, 'document.getElementById("startMsg").textContent.length > 15 && !/Making/.test(document.getElementById("startMsg").textContent)', 30)
-        msg = sp.text_content('#startMsg')
-        log('  INFO start-a-room on the live database says: "%s"' % msg)
-        # the database refusing is expected here; Firebase prints it as a warning
-        problems[before:] = [x for x in problems[before:] if 'permission_denied' not in x.lower() and 'firebase' not in x.lower()]
+        check(wait_until(sp, 'window.__napkinRoom && window.__napkinFakeStore && !!window.__napkinFakeStore.get("napkin/rooms/" + window.__napkinRoom.code + "/h")', 15),
+              'Start a room with ?fake=1 makes it in the in-memory database')
+        check(not sp.evaluate('!!(window.firebase && window.firebase.database)'), 'the Firebase library was never loaded')
+        check(not LIVE_HITS, 'no request reached the real database in the whole run (%d stopped: %s)' % (len(LIVE_HITS), LIVE_HITS[:3]))
         c2.close()
         br.close()
 finally:

@@ -4,8 +4,11 @@
 
    Room layout (all small):
      h        {at, v}          last sign of life (any member writes it every 30 s)
-     p/<id>   {n, at}          who is here (each removes their own entry on disconnect)
+     p/<id>   {n, at}          who is here (each removes their own entry on disconnect); at = last sign of life
+                               (rewritten every 30 s), so an entry older than PRESENCE_STALE is a dead session
      pen      <id>             who holds the pen (only they draw, erase, type, move)
+     pn       name             the pen holder's name (so a rejoin with the same name gets the pen back when the
+                               old session is gone or stale; a second live tab with that name never takes it)
      rq/<id>  {n, at, no}      "Request pen": name + time; no = 1 when the holder said "Not now".
                                Cleared when the pen changes hands; each requester's entry goes when they leave.
      d        number           thickness in mm
@@ -19,12 +22,14 @@
      raw      {j, by, at}      old rooms only: a raw 3D spec (JSON text). No longer written or shown (the raw spec is in each request)
      wait     {n, at, by, k}   "Claude is building...": set by every "Make it 3D" / Send / feature edit; k = 'ask' shows
                                "Claude is thinking..." instead. Cleared when the model or a chat reply is posted
-     chat/<key> {who, text, at, feature?, k?}  the room's chat with Claude: questions and edits from the property panel
-                               (who = the sender's name, k = 'ask' | 'edit') and Claude's replies (who = 'Claude', from post_model.py)
+     chat/<key> {who, text, at, feature?, k?, options?, answers?}  the room's chat with Claude: questions and edits from the
+                               property panel or the chat reply box (who = the sender's name, k = 'ask' | 'edit'; no feature
+                               for a plain reply; answers = the chat key of the Claude message it answers) and Claude's
+                               replies (who = 'Claude', from post_model.py; options = answer buttons, a list of short texts)
      reqn     number           how many "Make it 3D" requests so far
      req/<n>  {n,png,j,by,at}  each request: 1:1 sketch picture + strokes/labels (JSON text)
-              {n,type,j,by,at} type 'edit' or 'ask' (from the feature property panel): no picture; j = feature, changes,
-                               text, surface, model name
+              {n,type,j,by,at} type 'edit' or 'ask' (from the feature property panel, or 'ask' from the chat reply box
+                               with no feature): no picture; j = feature, changes, text, surface, answers, model name
      model    {...}            the model, written by post_model.py: a parts spec (shown blue) or
                                {name, note, units, mesh: {format: 'glb'|'stl', data: base64}}
      fz       {src,w,h,by,at}  "Freeze and draw": a still of the 3D view (data URL), shown in the sketch pane
@@ -38,6 +43,10 @@
   var INDEX = 'napkin/req/';
   var CLAIM_STALE = 12 * 3600 * 1000;   // a code nobody has used for 12 hours can be reused
   var BEAT_MS = 30000;
+  // a presence entry not rewritten for this long is a dead session (hidden tabs beat at most once a minute)
+  var PRESENCE_STALE = 150000;
+  N.PRESENCE_STALE = PRESENCE_STALE;
+  var sameName = function (a, b) { a = N.cleanName(a); b = N.cleanName(b); return !!a && !!b && a.toLowerCase() === b.toLowerCase(); };
 
   N.deviceId = function (store) {
     var id = null;
@@ -69,7 +78,7 @@
         // a fresh room (an old unused one with this code is replaced). Request numbers keep counting up,
         // so the home PC never mixes up an old room's sketch with a new one.
         return db.ref(ROOT + c + '/reqn').once('value').then(function (rn) {
-          return db.ref(ROOT + c).set({ h: { at: TS, v: 1 }, pen: me.id, d: 10, reqn: +rn.val() || 0 });
+          return db.ref(ROOT + c).set({ h: { at: TS, v: 1 }, pen: me.id, pn: me.name, d: 10, reqn: +rn.val() || 0 });
         }).then(function () { return c; });
       });
     }
@@ -88,9 +97,10 @@
   };
 
   function attach(db, code, me, TS, onChange, serverNow) {
-    var ref = db.ref(ROOT + code), listeners = [], beat = null;
+    var ref = db.ref(ROOT + code), listeners = [], beat = null, check = null;
+    var loaded = { p: false, pen: false, pn: false }, joined = false, reclaiming = false;
     var R = {
-      code: code, me: me, strokes: {}, labels: {}, people: {}, pen: null, depth: 10,
+      code: code, me: me, strokes: {}, labels: {}, people: {}, pen: null, penHolderName: null, depth: 10,
       dims: {}, raw: null, model: null, wait: null, bg: null, chat: {}, requests: {}, fStrokes: {}, fLabels: {}, frozen: null, modelSeen: false, rawSeen: false, closed: false, online: true
     };
     function on(path, type, fn) {
@@ -134,7 +144,7 @@
     on('p', 'value', function (sn) {
       var v = sn.val() || {}, out = {};
       for (var k in v) if (v[k] && typeof v[k] === 'object') out[k] = { n: N.cleanName(v[k].n) || '?', at: +v[k].at || 0 };
-      R.people = out; onChange('people');
+      R.people = out; loaded.p = true; onChange('people'); checkReclaim();
     });
     on('bg', 'value', function (sn) {
       var v = sn.val();
@@ -147,7 +157,8 @@
       for (var k in v) if (v[k] && typeof v[k] === 'object') out[k] = { n: N.cleanName(v[k].n) || '?', at: +v[k].at || 0, no: !!v[k].no };
       R.requests = out; onChange('requests');
     });
-    on('pen', 'value', function (sn) { R.pen = sn.val() || null; onChange('pen'); });
+    on('pen', 'value', function (sn) { R.pen = sn.val() || null; loaded.pen = true; onChange('pen'); checkReclaim(); });
+    on('pn', 'value', function (sn) { R.penHolderName = N.cleanName(sn.val()) || null; loaded.pn = true; checkReclaim(); });
     on('d', 'value', function (sn) { var d = +sn.val(); if (d > 0) { R.depth = d; onChange('depth'); } });
     on('raw', 'value', function (sn) {
       var v = sn.val(); R.raw = v && v.j ? { spec: N.normalizeSpec(v.j), by: v.by || '', at: v.at || 0 } : null;
@@ -160,8 +171,12 @@
     });
     keyed('chat', R.chat, function (v) {
       if (!v || typeof v.text !== 'string' || !v.text) return null;
-      return { who: String(v.who || '?').slice(0, 30), text: v.text.slice(0, 2000), at: +v.at || 0,
-        feature: typeof v.feature === 'string' ? v.feature.slice(0, 12) : null, k: v.k === 'ask' || v.k === 'edit' ? v.k : null };
+      var c = { who: String(v.who || '?').slice(0, 30), text: v.text.slice(0, 2000), at: +v.at || 0,
+        feature: typeof v.feature === 'string' && v.feature ? v.feature.slice(0, 12) : null, k: v.k === 'ask' || v.k === 'edit' ? v.k : null };
+      var opts = N.cleanOptions(v.options);
+      if (opts.length) c.options = opts;
+      if (typeof v.answers === 'string' && v.answers) c.answers = v.answers.slice(0, 40);
+      return c;
     }, 'chat');
     on('model', 'value', function (sn) {
       R.model = N.normalizeModel(sn.val());
@@ -182,8 +197,40 @@
     };
     conn.on('value', onConn);
     listeners.push(function () { conn.off('value', onConn); });
-    beat = setInterval(function () { if (!R.closed) ref.child('h/at').set(TS); }, BEAT_MS);
+    // a sign of life for the room (h) and for me (my whole presence entry, so a removed entry comes back whole)
+    beat = setInterval(function () { if (!R.closed) { ref.child('h/at').set(TS); pRef.set({ n: me.name, at: TS }); } }, BEAT_MS);
     if (beat && beat.unref) beat.unref();
+    // a dead pen holder's entry turns stale without any database event: look again now and then
+    check = setInterval(checkReclaim, 15000);
+    if (check && check.unref) check.unref();
+
+    // ---------- "Rejoin pen": the pen comes back to someone who rejoins under the pen holder's name ----------
+    // Only when the old session's presence is gone, or not rewritten for PRESENCE_STALE (a dead phone or closed tab
+    // whose entry the server has not removed yet). A second live tab with the same name never takes it.
+    R.reclaimable = function () {
+      if (R.closed || !joined || !loaded.p || !loaded.pen || !loaded.pn) return false;
+      if (!R.pen || R.pen === me.id) return false;
+      var old = R.people[R.pen];
+      var name = R.penHolderName || (old && old.n);
+      if (!sameName(name, me.name)) return false;
+      return !old || serverNow() - old.at > PRESENCE_STALE;
+    };
+    R.reclaimPen = function () {
+      if (reclaiming || !R.reclaimable()) return Promise.resolve(false);
+      reclaiming = true;
+      var dead = R.pen;
+      return ref.child('pen').transaction(function (cur) {
+        if (cur !== dead) return;            // the pen moved meanwhile: leave it
+        return me.id;
+      }).then(function (r) {
+        if (!(r && r.committed)) return false;
+        var u = { pn: me.name, rq: null };
+        if (R.people[dead]) u['p/' + dead] = null;   // the stale entry of the old session goes from the list
+        R.reclaimed = true;
+        return Promise.resolve(ref.update(u)).then(function () { onChange('reclaimed'); return true; });
+      }).then(function (ok) { reclaiming = false; return ok; }, function () { reclaiming = false; return false; });
+    };
+    function checkReclaim() { if (R.reclaimable && R.reclaimable()) R.reclaimPen(); }
 
     // ---------- what the page asks for ----------
     R.serverNow = serverNow;
@@ -290,7 +337,7 @@
     R.clearBg = function () { guard(); return ref.child('bg').remove(); };
     R.setDepth = function (d) { guard(); d = Math.round(+d * 10) / 10; if (d > 0) return ref.child('d').set(d); };
     // passing the pen clears every pen request (they were asks of the old holder)
-    R.passPen = function (id) { guard(); if (!R.people[id] || id === me.id) throw new Error('nobody'); return ref.update({ pen: id, rq: null }); };
+    R.passPen = function (id) { guard(); if (!R.people[id] || id === me.id) throw new Error('nobody'); return ref.update({ pen: id, pn: R.people[id].n, rq: null }); };
     // "Request pen": anyone without the pen asks the holder; the entry goes away by itself if they drop out
     var rqRef = ref.child('rq/' + me.id);
     R.requestPen = function () {
@@ -320,7 +367,7 @@
         return me.id;
       }).then(function (r) {
         if (!(r && r.committed)) return false;
-        return Promise.resolve(ref.child('rq').remove()).then(function () { return true; });
+        return Promise.resolve(ref.update({ rq: null, pn: me.name })).then(function () { return true; });
       });
     };
     // "Make it 3D": a request the home PC can pick up, and "Claude is building..." for everyone (wait)
@@ -355,23 +402,37 @@
       return Object.keys(R.chat).map(function (k) { var o = R.chat[k], c = { id: k }; for (var x in o) c[x] = o[x]; return c; })
         .sort(function (a, b) { return (a.at - b.at) || (a.id < b.id ? -1 : 1); });
     };
+    // the answer someone sent to Claude's chat message <key> (its options turn off once answered), or null
+    R.answerTo = function (key) {
+      var best = null;
+      for (var k in R.chat) { var c = R.chat[k]; if (c.answers === key && (!best || c.at < best.at)) best = c; }
+      return best;
+    };
     // the feature property panel: 'edit' ("Ask Claude to apply", pen holder only) or 'ask' (a question; anyone in the room).
-    // req: {feature: {id, name, type, params}, changes: {key: {old, new}} (edit), text, surface (optional: {feature, point, normal})}
+    // req: {feature: {id, name, type, params}, changes: {key: {old, new}} (edit), text, surface (optional: {feature, point, normal}),
+    //      answers (optional: the chat key of the Claude message this answers)}
+    // feature null = a plain reply from the chat box ('ask' only); the page offers that box to the pen holder only.
     // Writes req/<n> (no picture), the sender's line in the chat, wait (k = kind) and the index napkin/req/<CODE> = {n, at}.
     R.featureRequest = function (kind, req) {
       if (kind === 'edit') guard();
       else if (kind !== 'ask' || R.closed) throw new Error('badkind');
-      var f = req.feature || {};
-      var feature = { id: String(f.id || ''), name: String(f.name || ''), type: String(f.type || ''), params: N.cleanParams(f.params) };
+      if (kind === 'edit' && !req.feature) throw new Error('nofeature');
+      var f = req.feature;
+      var feature = f ? { id: String(f.id || ''), name: String(f.name || ''), type: String(f.type || ''), params: N.cleanParams(f.params) } : null;
+      var answers = typeof req.answers === 'string' ? req.answers.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) : '';
       var text = String(req.text || '').slice(0, 1000);
       if (kind === 'ask' && !text.trim()) throw new Error('notext');
       if (kind === 'edit' && !req.changes) throw new Error('nochange');
       return ref.child('reqn').transaction(function (n) { return (+n || 0) + 1; }).then(function (r) {
         var n = +r.snapshot.val();
-        var body = { type: kind, feature: feature, text: text, model: R.model ? { name: R.model.name || '', note: R.model.note || '' } : null };
+        var body = { type: kind, text: text, model: R.model ? { name: R.model.name || '', note: R.model.note || '' } : null };
+        if (feature) body.feature = feature;
         if (kind === 'edit') body.changes = req.changes;
         if (req.surface) body.surface = req.surface;
-        var line = { who: me.name, text: (kind === 'edit' ? req.summary || text : text).slice(0, 1000) || '(edit)', at: TS, feature: feature.id, k: kind };
+        if (answers) body.answers = answers;
+        var line = { who: me.name, text: (kind === 'edit' ? req.summary || text : text).slice(0, 1000) || '(edit)', at: TS, k: kind };
+        if (feature) line.feature = feature.id;
+        if (answers) line.answers = answers;
         var u = {};
         u['req/' + n] = { n: n, type: kind, j: JSON.stringify(body), by: me.name, at: TS };
         u['chat/' + ref.child('chat').push().key] = line;
@@ -384,14 +445,14 @@
     R.leave = function () {
       if (R.closed) return Promise.resolve();
       R.closed = true;
-      clearInterval(beat);
+      clearInterval(beat); clearInterval(check);
       listeners.forEach(function (f) { f(); });
       pRef.onDisconnect().cancel(); rqRef.onDisconnect().cancel();
       var u = {}; u['p/' + me.id] = null; u['rq/' + me.id] = null;
       return ref.update(u);
     };
 
-    return hello().then(function () { onChange('joined'); return R; });
+    return hello().then(function () { onChange('joined'); joined = true; checkReclaim(); return R; });
   }
 
   if (typeof module !== 'undefined' && module.exports) module.exports = N;

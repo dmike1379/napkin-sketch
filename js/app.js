@@ -85,6 +85,7 @@ async function enter(mode) {
     sizePad(); sizeView(); refreshAll();
     status(room.canDraw() ? `Room ${room.code} is ready. Share the code. You have the pen: draw a shape (grid = 10 mm).`
       : `Joined room ${room.code}. ${room.penName() || 'Someone'} has the pen. Pinch or wheel to zoom; drag to look around.`);
+    if (room.reclaimed) status('Welcome back: the pen is yours again.');   // the pen came back while joining
   } catch (e) {
     const m = String(e && e.message || e);
     $('startMsg').textContent =
@@ -104,7 +105,7 @@ $('leave').onclick = async () => {
   const r = room; room = null;
   try { await r.leave(); } catch (e) { /* ignore */ }
   setMode('draw');
-  shownInitial = false; lastPen = null; declinedSeen = false; clearTimeout(declineTimer); $('asks').hidden = true; wasFrozen = false; sketchView = null; stillSrc = null; bgSrc = null; bgImg = null; pdfDoc = null; $('pages').hidden = true; v.s = 1; v.x = 0; v.y = 0; show({ parts: [] }, '#9aa3ad', '3D', null); waitDone = 0; showBuilding(null); selId = null; showProp(); showChat();
+  shownInitial = false; lastPen = null; declinedSeen = false; clearTimeout(declineTimer); $('asks').hidden = true; wasFrozen = false; sketchView = null; stillSrc = null; bgSrc = null; bgImg = null; pdfDoc = null; $('pages').hidden = true; v.s = 1; v.x = 0; v.y = 0; show({ parts: [] }, '#9aa3ad', '3D', null); waitDone = 0; showBuilding(null); selId = null; showProp(); chatForce = false; $('cin').value = ''; replyAnswers = null; $('vmenu').hidden = true; showChat();
   $('app').hidden = true; $('start').hidden = false; $('startMsg').textContent = 'You left the room. Its sketch stays.';
   codeIn.value = r.code; refreshStart();
 };
@@ -122,7 +123,8 @@ function onChange(kind, extra) {
   if (kind === 'strokes' || kind === 'labels' || kind === 'dims') redraw();
   else if (kind === 'frozen') frozenChanged();
   else if (kind === 'bg') { refreshPen(); redraw(); }
-  else if (kind === 'people' || kind === 'pen' || kind === 'requests') { refreshPen(); if (kind === 'pen') propAccess(); }
+  else if (kind === 'people' || kind === 'pen' || kind === 'requests') { refreshPen(); if (kind === 'pen') { propAccess(); showChat(); } }
+  else if (kind === 'reclaimed') status('Welcome back: the pen is yours again.');
   else if (kind === 'chat') showChat();
   else if (kind === 'depth') { if (document.activeElement !== $('depth')) $('depth').value = r.depth; }
   else if (kind === 'raw') { /* old rooms only: the instant gray shape is no longer shown (see showRawFallback) */ }
@@ -919,6 +921,7 @@ scene.add(new THREE.HemisphereLight('#ffffff', '#445', 1.2));
 const sun = new THREE.DirectionalLight('#fff', 1.6); sun.position.set(1, 2, 3); scene.add(sun);
 const grid = new THREE.GridHelper(400, 40, '#556', '#333a44'); grid.rotation.x = Math.PI / 2; scene.add(grid);
 let model = new THREE.Group(); scene.add(model);
+let viewAnim = null;                               // the view cube's camera swing in progress (see snapView)
 
 function sizeView() {
   const r = right.getBoundingClientRect();
@@ -952,6 +955,7 @@ function show(spec, color, label, note) {
 }
 function setModel(g, label, note, m) {
   scene.remove(model); model = g; scene.add(model);
+  viewAnim = null;
   showFeatures(N.hasModel(m) ? m : null);
   $('viewtag').textContent = label;
   $('note').hidden = !note; $('note').textContent = note || '';
@@ -1154,9 +1158,11 @@ $('fpask').addEventListener('keydown', e => { if (e.key === 'Enter') { e.prevent
 // chat with Claude: bottom of the 3D pane, above the note; everyone sees it; the header folds it (remembered)
 const CHAT_KEY = 'napkin_chat';
 let chatOpen = (() => { let v = null; try { v = store && store.getItem(CHAT_KEY); } catch (e) { /* ignore */ } return v ? v === 'open' : true; })();
+let chatForce = false, replyAnswers = null;    // chatForce: the note was tapped (show the chat even with no lines yet)
 function showChat() {
-  const r = room, list = r ? r.chatList() : [], ol = $('clist');
-  $('chat').hidden = !list.length;
+  const r = room, list = r ? r.chatList() : [], ol = $('clist'), mine = !!(r && r.canDraw());
+  $('chat').hidden = !list.length && !(chatForce && r);
+  $('creply').hidden = !mine; $('chint').hidden = mine || !r;
   $('chat').classList.toggle('shut', !chatOpen);
   $('chead').setAttribute('aria-expanded', chatOpen ? 'true' : 'false');
   $('carrow').textContent = chatOpen ? '\u25BE' : '\u25B8';
@@ -1170,11 +1176,54 @@ function showChat() {
     li.append(w, document.createTextNode(c.text));
     const f = c.feature && featById(c.feature);
     if (c.feature) { const t = document.createElement('span'); t.className = 'cf'; t.textContent = ' \u00b7 ' + (f ? f.name : c.feature); li.appendChild(t); }
+    if (c.who === 'Claude' && c.options && c.options.length) li.appendChild(answerButtons(c, mine));
     ol.appendChild(li);
   }
   if (atEnd || !ol.dataset.seen) ol.scrollTop = ol.scrollHeight;   // stay at the newest line unless someone scrolled up
   ol.dataset.seen = list.length ? '1' : '';
 }
+// answer buttons under a Claude message: each option sends itself as the reply; "Type your own" goes to the box.
+// Pen holder only; once someone answered, they stay greyed with the chosen one lit.
+function answerButtons(c, mine) {
+  const box = document.createElement('div'), done = room && room.answerTo(c.id);
+  box.className = 'copts'; box.dataset.key = c.id;
+  for (const o of c.options) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'copt'; b.textContent = o;
+    b.disabled = !mine || !!done;
+    if (done && done.text === o) b.classList.add('chosen');
+    if (!mine) b.title = 'Request the pen to reply';
+    b.onclick = () => sendReply(o, c.id);
+    box.appendChild(b);
+  }
+  const own = document.createElement('button'); own.type = 'button'; own.className = 'cown'; own.textContent = 'Type your own';
+  own.disabled = !mine || !!done;
+  if (!mine) own.title = 'Request the pen to reply';
+  own.onclick = () => { replyAnswers = c.id; $('cin').placeholder = 'Your own answer...'; $('cin').focus(); };
+  box.appendChild(own);
+  return box;
+}
+// the chat reply box: a plain question or answer for Claude (an "ask" request with no feature), pen holder only
+async function sendReply(text, answers, fromBox) {
+  if (!room) return;
+  if (!room.canDraw()) { status('Request the pen to reply.'); return; }
+  text = String(text || '').trim();
+  if (!text) { status('Type a reply for Claude first.'); $('cin').focus(); return; }
+  try {
+    const n = await room.featureRequest('ask', { feature: null, text, answers: answers || undefined });
+    if (fromBox) { $('cin').value = ''; replyAnswers = null; $('cin').placeholder = 'Reply to Claude...'; }
+    status('Sent to Claude (request ' + n + ').');
+  } catch (e) { status('Could not send the reply. Check the internet and try again.'); }
+}
+$('csend').onclick = () => sendReply($('cin').value, replyAnswers, true);
+$('cin').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sendReply($('cin').value, replyAnswers, true); } });
+// tapping Claude's blue note opens the chat and its reply box
+$('note').onclick = () => {
+  if (!room) return;
+  chatForce = true;
+  if (!chatOpen) { chatOpen = true; try { if (store) store.setItem(CHAT_KEY, 'open'); } catch (e) { /* ignore */ } }
+  showChat();
+  if (room.canDraw()) $('cin').focus(); else status('Request the pen to reply.');
+};
 // =====================================================================
 // pick a surface on the 3D model (click; long-press on touch): the triangle's feature (cad_kit tags every GLB
 // triangle: mesh extras napkin_faces = uint16 per triangle, 1 = f1) opens in the property panel, with the face
@@ -1258,12 +1307,61 @@ function pickSurface(cx, cy) {
   cv.addEventListener('pointercancel', stop);
 }
 // the tree and the panel stop above the chat and the note, so the chat never covers Apply or the chat box
-new ResizeObserver(() => { $('fdock').style.bottom = ($('bdock').offsetHeight + 18) + 'px'; }).observe($('bdock'));
+const dockBottom = () => { $('fdock').style.bottom = (Math.max($('bdock').offsetHeight, $('vbtn').offsetHeight) + 18) + 'px'; };
+new ResizeObserver(dockBottom).observe($('bdock'));
+dockBottom();
 $('chead').onclick = () => { chatOpen = !chatOpen; try { if (store) store.setItem(CHAT_KEY, chatOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } showChat(); };
 $('fthead').onclick = () => { ftOpen = !ftOpen; try { if (store) store.setItem(FT_KEY, ftOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } ftApply(); };
 ftApply();
 
-renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, cam); });
+// =====================================================================
+// view cube: bottom-left of the 3D pane. The X/Y/Z triad turns with the view; tap it for Front, Top, Right, Left,
+// Bottom, Back, ISO. The camera swings there smoothly around the same target, at the same distance (Z up).
+// =====================================================================
+const reduceMotion = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } };
+function snapView(name) {
+  const d = N.VIEW_DIRS[name];
+  if (!d) return;
+  const off = cam.position.clone().sub(controls.target);
+  viewAnim = { from: N.dirToAngles([off.x, off.y, off.z]), to: N.dirToAngles(d), dist: off.length() || 100, t0: performance.now(), ms: reduceMotion() ? 0 : 420 };
+  stepView(performance.now());
+}
+function stepView(now) {
+  const a = viewAnim;
+  if (!a) return;
+  const k = a.ms ? (now - a.t0) / a.ms : 1, dir = N.anglesToDir(N.viewTween(a.from, a.to, k)), t = controls.target;
+  cam.up.set(0, 0, 1);
+  cam.position.set(t.x + dir[0] * a.dist, t.y + dir[1] * a.dist, t.z + dir[2] * a.dist);
+  cam.lookAt(t);
+  if (k >= 1) viewAnim = null;
+}
+controls.addEventListener('start', () => { viewAnim = null; });   // a hand on the view stops the swing
+const triad = $('vtriad'), tctx = triad.getContext('2d');
+const AXES = [['X', new THREE.Vector3(1, 0, 0), '#ff6b6b'], ['Y', new THREE.Vector3(0, 1, 0), '#5fd37a'], ['Z', new THREE.Vector3(0, 0, 1), '#6aa8ff']];
+let triadKey = '', triadNow = [];
+function drawTriad() {
+  const dpr = devicePixelRatio || 1, W = 54;
+  const key = cam.quaternion.toArray().map(x => x.toFixed(4)).join() + dpr;
+  if (key === triadKey) return;
+  triadKey = key;
+  if (triad.width !== Math.round(W * dpr)) { triad.width = triad.height = Math.round(W * dpr); }
+  const qi = cam.quaternion.clone().invert(), c = W / 2, L = 17;
+  triadNow = AXES.map(([n, v, col]) => { const p = v.clone().applyQuaternion(qi); return { n, col, x: p.x, y: p.y, z: p.z }; });
+  tctx.setTransform(dpr, 0, 0, dpr, 0, 0); tctx.clearRect(0, 0, W, W);
+  tctx.lineCap = 'round'; tctx.font = 'bold 10px system-ui, sans-serif'; tctx.textAlign = 'center'; tctx.textBaseline = 'middle';
+  for (const a of triadNow.slice().sort((p, q) => p.z - q.z)) {     // farthest first
+    const x = c + a.x * L, y = c - a.y * L;
+    tctx.globalAlpha = a.z < -0.2 ? 0.55 : 1;
+    tctx.strokeStyle = a.col; tctx.lineWidth = 2.5;
+    tctx.beginPath(); tctx.moveTo(c, c); tctx.lineTo(x, y); tctx.stroke();
+    tctx.fillStyle = a.col; tctx.fillText(a.n, c + a.x * (L + 7), c - a.y * (L + 7));
+  }
+  tctx.globalAlpha = 1;
+}
+$('vbtn').onclick = () => { const m = $('vmenu'); m.hidden = !m.hidden; $('vbtn').setAttribute('aria-expanded', m.hidden ? 'false' : 'true'); };
+for (const b of $('vmenu').querySelectorAll('button[data-view]')) b.onclick = () => { snapView(b.dataset.view); $('vmenu').hidden = true; $('vbtn').setAttribute('aria-expanded', 'false'); };
+
+renderer.setAnimationLoop(() => { stepView(performance.now()); controls.update(); drawTriad(); renderer.render(scene, cam); });
 
 // =====================================================================
 // buttons
@@ -1418,7 +1516,15 @@ window.NAPKIN_DEBUG = {
     }
     return null;
   },
-  chat: () => $('chat').hidden ? null : { open: !$('chat').classList.contains('shut'), items: [...$('clist').children].map(li => li.textContent) },
+  chat: () => $('chat').hidden ? null : { open: !$('chat').classList.contains('shut'),
+    items: [...$('clist').children].map(li => { const x = li.cloneNode(true), o = x.querySelector('.copts'); if (o) o.remove(); return x.textContent; }) },
+  reply: () => ({ box: !$('chat').hidden && !$('creply').hidden && !$('chat').classList.contains('shut'), hint: !$('chat').hidden && !$('chint').hidden,
+    focused: document.activeElement === $('cin'), placeholder: $('cin').placeholder }),
+  options: () => [...$('clist').querySelectorAll('.copts')].map(b => ({ key: b.dataset.key,
+    buttons: [...b.children].map(x => ({ text: x.textContent, disabled: x.disabled, chosen: x.classList.contains('chosen'), own: x.classList.contains('cown') })) })),
+  camView: () => { const off = cam.position.clone().sub(controls.target); const d = off.length();
+    return { dir: off.clone().normalize().toArray(), dist: d, target: controls.target.toArray(), moving: !!viewAnim }; },
+  triad: () => triadNow.map(a => ({ n: a.n, x: a.x, y: a.y, z: a.z })),
   meshInfo: () => { model.updateMatrixWorld(true); let tris = 0, meshes = 0, colors = [];
     model.traverse(o => { if (o.isMesh) { meshes++; const g = o.geometry; tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
       const mat = Array.isArray(o.material) ? o.material[0] : o.material; colors.push(mat && mat.color ? '#' + mat.color.getHexString() : null); } });

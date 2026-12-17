@@ -65,9 +65,21 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 #right canvas { display: block; touch-action: none; }
 .tag { position: absolute; top: 8px; left: 10px; font-size: 15px; padding: 4px 8px; border-radius: 6px; background: rgba(0,0,0,.55); pointer-events: none; }
 #left .tag { color: #333; background: rgba(255,255,255,.8); }
-#note { font-size: 15px; padding: 6px 10px; border-radius: 6px; background: rgba(47,125,225,.85); color: #fff; pointer-events: none; }
-/* bottom of the 3D pane: the chat with Claude, then the model's note */
-#bdock { position: absolute; bottom: 10px; left: 10px; right: 10px; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+#note { font-size: 15px; padding: 6px 10px; border-radius: 6px; background: rgba(47,125,225,.85); color: #fff;
+  pointer-events: auto; cursor: pointer; align-self: flex-start; max-width: 100%; }
+/* bottom of the 3D pane: the chat with Claude, then the model's note (right of the view cube) */
+#bdock { position: absolute; bottom: 10px; left: 74px; right: 10px; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+/* view cube: bottom-left of the 3D pane; the X/Y/Z triad turns with the view; tap it for Front, Top, Right... */
+#vcube { position: absolute; left: 10px; bottom: 10px; z-index: 2; pointer-events: none; }
+#vbtn { pointer-events: auto; display: block; width: 56px; height: 56px; padding: 0; min-height: 0; border-radius: 10px;
+  background: rgba(10,14,20,.45); border: 1px solid rgba(255,255,255,.18); cursor: pointer; touch-action: manipulation; }
+#vbtn[aria-expanded="true"] { border-color: #8fc1ff; }
+#vtriad { display: block; width: 54px; height: 54px; pointer-events: none; }
+#vmenu { pointer-events: auto; position: absolute; left: 0; bottom: 62px; display: grid; grid-template-columns: repeat(3, 52px); gap: 4px;
+  padding: 6px; background: rgba(10,14,20,.7); border: 1px solid rgba(255,255,255,.18); border-radius: 8px; backdrop-filter: blur(2px); }
+#vmenu[hidden] { display: none; }
+#vmenu button { min-height: 0; height: 34px; padding: 0 2px; font-size: 12px; border-radius: 6px; touch-action: manipulation; }
+#main.pip .small #vcube, #right.narrow.picking #vcube { display: none; }
 
 /* typing keypad (over the 3D view, as in v1) */
 #keys { position: fixed; inset: auto 0 0 0; max-width: 640px; margin: 0 auto; background: #2a2f36ee; padding: 8px; border-top: 2px solid #2f7de1; z-index: 4; }
@@ -166,6 +178,19 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 #clist .cw { font-weight: 600; color: #b9c4d0; }
 #clist li.claude .cw { color: #8fc1ff; }
 #clist .cf { color: #9aa3ad; font-size: 12px; }
+/* reply to Claude (pen holder); answer buttons on Claude's messages */
+#creply { display: flex; gap: 4px; padding: 0 10px 8px; }
+#creply[hidden], #chint[hidden] { display: none; }
+#cin { flex: 1; min-width: 0; font-size: 13px; padding: 3px 5px; border-radius: 4px; border: 1px solid rgba(255,255,255,.3); background: rgba(255,255,255,.92); color: #111; }
+#csend { font-size: 13px; min-height: 0; padding: 3px 8px; }
+#chint { padding: 0 10px 8px; font-size: 12px; color: #b9c4d0; font-style: italic; }
+#chat.shut #creply, #chat.shut #chint { display: none; }
+#clist .copts { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 2px; white-space: normal; }
+#clist .copts button { min-height: 0; font-size: 12px; padding: 4px 8px; border-radius: 12px; background: rgba(47,125,225,.35); color: #fff;
+  border: 1px solid rgba(143,193,255,.5); cursor: pointer; }
+#clist .copts button.cown { background: transparent; }
+#clist .copts button:disabled { opacity: .45; cursor: default; }
+#clist .copts button.chosen { opacity: 1; background: rgba(47,125,225,.85); }
 #ftlist .fi { display: inline-block; width: 1.4em; text-align: center; color: #8fc1ff; }
 #ftlist .fd { color: #b9c4d0; }
 #main.pip .small #fdock, #main.pip .small #chat { display: none; }
@@ -174,7 +199,7 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 #right.narrow #fprop { width: 100%; max-width: 320px; }
 #right.narrow #clist { max-height: 64px; }
 /* phone with a feature picked: the panel needs the room; the chat folds to its header and the note steps aside */
-#right.narrow.picking #clist, #right.narrow.picking #note { display: none; }
+#right.narrow.picking #clist, #right.narrow.picking #note, #right.narrow.picking #creply, #right.narrow.picking #chint { display: none; }
 /* "Claude is building...": centered in the 3D pane, over the old model (which stays) */
 #building { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; color: #fff;
   background: rgba(10,14,20,.75); padding: 16px 22px; border-radius: 12px; font-size: 17px; pointer-events: none; max-width: 85%; }

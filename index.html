@@ -102,9 +102,19 @@
           <div id="fpaskrow"><input id="fpask" maxlength="1000" autocomplete="off" placeholder="Talk to Claude about this feature..."><button id="fpsend" type="button">Send</button></div>
         </div>
       </div>
+      <div id="vcube">
+        <div id="vmenu" hidden>
+          <span></span><button type="button" data-view="top">Top</button><button type="button" data-view="iso">ISO</button>
+          <button type="button" data-view="left">Left</button><button type="button" data-view="front">Front</button><button type="button" data-view="right">Right</button>
+          <span></span><button type="button" data-view="bottom">Bottom</button><button type="button" data-view="back">Back</button>
+        </div>
+        <button id="vbtn" type="button" title="Views: Front, Top, Right, ISO..." aria-label="Views" aria-expanded="false"><canvas id="vtriad"></canvas></button>
+      </div>
       <div id="building" hidden><div id="bspin"></div><div id="btext">Claude is building...</div><div id="btime"></div></div>
       <div id="bdock">
-        <div id="chat" hidden><button id="chead" type="button" aria-expanded="true">Chat with Claude <span id="ccount"></span> <span id="carrow">&#9662;</span></button><ol id="clist"></ol></div>
+        <div id="chat" hidden><button id="chead" type="button" aria-expanded="true">Chat with Claude <span id="ccount"></span> <span id="carrow">&#9662;</span></button><ol id="clist"></ol>
+          <div id="creply" hidden><input id="cin" maxlength="1000" autocomplete="off" placeholder="Reply to Claude..."><button id="csend" type="button">Send</button></div>
+          <div id="chint" hidden>Request the pen to reply</div></div>
         <div id="note" hidden></div>
       </div>
     </div>
