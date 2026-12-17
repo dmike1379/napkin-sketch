@@ -118,6 +118,7 @@ function onChange(kind, extra) {
   if (!room && kind !== 'joined') return;
   const r = room || window.__napkinRoom;
   if (!r) return;
+  if (kind === 'strokes') snapCache = null;      // lines moved, added or erased: snap to where they are now
   if (kind === 'strokes' || kind === 'labels' || kind === 'dims') redraw();
   else if (kind === 'frozen') frozenChanged();
   else if (kind === 'bg') { refreshPen(); redraw(); }
@@ -152,9 +153,10 @@ function refreshBuilding() {
   showBuilding(st);
 }
 // the Make it 3D button shows progress (scrolling stripes, "Building...") and the 3D pane shimmers while Claude builds
-function showWorking(on) {
+// (a question for Claude, k = 'ask', shimmers the pane but does not turn the button to "Building...")
+function showWorking(on, build) {
   const g = $('go');
-  if (g.classList.contains('building') !== on) { g.classList.toggle('building', on); g.textContent = on ? 'Building...' : 'Make it 3D'; }
+  if (g.classList.contains('building') !== build) { g.classList.toggle('building', build); g.textContent = build ? 'Building...' : 'Make it 3D'; }
   right.classList.toggle('waiting', on);
 }
 // an instant press response (a quick pulse), even before the request is written
@@ -162,7 +164,7 @@ function pressFlash(el) { el.classList.remove('pressed'); void el.offsetWidth; e
 function showBuilding(st) {
   const el = $('building');
   el.hidden = !st;
-  showWorking(!!st && st.state === 'building');
+  showWorking(!!st && st.state === 'building', !!st && st.state === 'building' && st.k !== 'ask');
   if (!st) { clearInterval(buildTimer); buildTimer = null; return; }
   el.classList.toggle('late', st.state === 'late');
   $('btext').textContent = st.state === 'late' ? "Claude didn't answer. Is the home PC running?" : st.k === 'ask' ? 'Claude is thinking...' : 'Claude is building...';
@@ -286,7 +288,7 @@ let scaling = null;                                 // "Set scale": {pts: [[x, y
 let penColor = 'k';                                // 'k' black, 'r' red (redline: "change this")
 // "Dim": dimension mode. dimKind: 's' Smart, 'h', 'v', 'a', 'r', 'd', 'g' (see logic.js). dimDraft: the drag being made;
 // dimPick: angle picks so far; dimEdit: the id of the dim whose value the keypad is typing
-let dimming = false, dimKind = 's', dimDraft = null, dimPick = null, dimEdit = null;
+let dimming = false, dimKind = 's', dimDraft = null, dimPick = null, dimEdit = null, snapCache = null;
 const DIM_INK = '#0a6cff', DIM_GREY = '#8a96a3';
 const v = { s: 1, x: 0, y: 0 };                    // screen = world * s + (x, y). World px: 4 px = 1 mm
 // which layer the left pane shows: 's' the hand sketch, or 'f' marks on a frozen still of the 3D view
@@ -523,11 +525,9 @@ $('dimbar').addEventListener('click', e => {
   if (b.dataset.dk) { dimKind = b.dataset.dk; dimPick = null; refreshDimBar(); status(DIM_HINT[dimKind]); redraw(); }
   else if (b.id === 'dimclose') setMode('draw');
 });
-let snapCache = null;
 function snapAt(p) {
-  const S = strokes();
-  if (!snapCache || snapCache.S !== S.length || snapCache.key !== S.map(s => s.id + s.pts.length).join()) snapCache = { S: S.length, key: S.map(s => s.id + s.pts.length).join(), t: N.snapPoints(S.map(s => s.pts)) };
-  return N.snapTo(p, snapCache.t, N.DIM_SNAP_PX / v.s);
+  if (!snapCache) snapCache = N.snapPoints(strokes().map(s => s.pts));
+  return N.snapTo(p, snapCache, N.DIM_SNAP_PX / v.s);
 }
 function draftKind(a, b) { return dimKind === 's' ? N.dimSmartKind(a, b) : dimKind; }
 function dimMove(e) {
@@ -602,6 +602,7 @@ function paintDimDraft() {
 // the keypad types the size of one dimension (OK saves it; Close leaves it as it is)
 function openDimEdit(id) {
   if (!room || !room.canDraw() || !room.dims[id]) return;
+  if (dimEdit && dimEdit !== id && typed.trim() && room.dims[dimEdit]) { try { room.setDimValue(dimEdit, typed); } catch (err) { /* lost the pen */ } }   // keep a value typed but not yet OK'd
   dimEdit = id; typed = room.dims[id].v || ''; showTyped(); keyset = NUM; buildKeys();
   $('keys').hidden = false; $('kok').hidden = false;
   $('khint').textContent = 'Type the size (e.g. 3), then OK. Close keeps it as it is.';

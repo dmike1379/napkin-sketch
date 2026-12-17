@@ -628,6 +628,18 @@ try:
         check(nb > 100, 'the dims are drawn in the request picture (%d blue pixels)' % nb)
         pg.click('#startOver'); pg.click('#cyes')
         check(wait_until(pg, '!window.__remote.dimList().length && !NAPKIN_DEBUG.dims().length', 5), 'Start over removes the dims for everyone')
+        # snapping follows a moved line; a typed value is kept when another dim is started before OK
+        pg.click('#draw'); wpoly(pg, [(100, 300), (300, 300)])
+        pg.click('#move'); wdrag(pg, (200, 300), (200, 360))
+        pg.click('#dim'); wdrag(pg, (106, 364), (294, 356))
+        D = pg.evaluate('NAPKIN_DEBUG.dims()')
+        check(len(D) == 1 and D[0]['p'] == [[100, 360], [300, 360]], 'after Move, a new dim snaps to where the line is now: %s' % (D and D[0]['p']))
+        pg.click('#kpad button[data-k="7"]')
+        pg.click('#dimbar button[data-dk="v"]'); wdrag(pg, (106, 364), (110, 300))
+        check(pg.evaluate('NAPKIN_DEBUG.dims()[0].v') == '7', 'a value typed but not OK\'d is kept when the next dim starts')
+        pg.click('#keys button[data-k="close"]'); pg.click('#dim')
+        pg.click('#startOver'); pg.click('#cyes')
+        wait_until(pg, '!window.__remote.strokeList().length && !window.__remote.dimList().length', 5)
 
         log('4c3. keyboard: switch key always lower right; undock, move, resize, dock')
         pg.click('#type')
