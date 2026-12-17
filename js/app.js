@@ -798,6 +798,7 @@ function showProp() {
   for (const li of $('ftlist').children) li.classList.toggle('sel', !!f && li.dataset.id === selId);
   $('fprop').hidden = !f;
   $('fdock').classList.toggle('picked', !!f);
+  right.classList.toggle('picking', !!f);
   if (!f) return;
   $('fpicon').textContent = FT_ICON[f.type] || FT_ICON.other;
   $('fpname').textContent = f.name;
@@ -1014,6 +1015,8 @@ function pickSurface(cx, cy) {
   });
   cv.addEventListener('pointercancel', stop);
 }
+// the tree and the panel stop above the chat and the note, so the chat never covers Apply or the chat box
+new ResizeObserver(() => { $('fdock').style.bottom = ($('bdock').offsetHeight + 18) + 'px'; }).observe($('bdock'));
 $('chead').onclick = () => { chatOpen = !chatOpen; try { if (store) store.setItem(CHAT_KEY, chatOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } showChat(); };
 $('fthead').onclick = () => { ftOpen = !ftOpen; try { if (store) store.setItem(FT_KEY, ftOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } ftApply(); };
 ftApply();
@@ -1069,8 +1072,10 @@ $('send').onclick = async () => {
 $('unfreeze').onclick = () => { if (room && room.canDraw()) room.unfreeze(); };
 $('stl').onclick = () => {
   if (!model.children.length) { status('Make it 3D first.'); return; }
+  clearHighlight();                 // the orange pick overlay is not part of the model
   model.updateMatrixWorld(true);
   const data = new STLExporter().parse(model, { binary: true });   // whatever is shown: parts spec or mesh
+  highlightFeature(selId);
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data])); a.download = 'sketch_part.stl'; a.click();
 };
 // full screen (Android, desktop, iPad). iPhone Safari has none: Add to Home Screen opens full screen instead.

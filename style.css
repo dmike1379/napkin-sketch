@@ -158,6 +158,9 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 /* a narrow 3D pane (phone): like a CAD PropertyManager tab, the panel shows in place of the tree; closing it brings the tree back */
 #right.narrow #fdock.picked #ftree { display: none; }
 #right.narrow #fprop { width: 100%; max-width: 320px; }
+#right.narrow #clist { max-height: 64px; }
+/* phone with a feature picked: the panel needs the room; the chat folds to its header and the note steps aside */
+#right.narrow.picking #clist, #right.narrow.picking #note { display: none; }
 /* "Claude is building...": centered in the 3D pane, over the old model (which stays) */
 #building { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; color: #fff;
   background: rgba(10,14,20,.75); padding: 16px 22px; border-radius: 12px; font-size: 17px; pointer-events: none; max-width: 85%; }

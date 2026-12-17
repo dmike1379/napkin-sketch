@@ -381,6 +381,10 @@ try:
         if xy1:
             pg.mouse.click(xy1['x'], xy1['y'])
         check(xy1 and pg.evaluate('NAPKIN_DEBUG.prop() && NAPKIN_DEBUG.prop().name') == 'Revolve1', 'click the body: Revolve1 opens')
+        with pg.expect_download() as dl:
+            pg.click('#stl')
+        ntri = int.from_bytes(open(dl.value.path(), 'rb').read()[80:84], 'little')
+        check(ntri == MESH['glb_tris'] and pg.evaluate('NAPKIN_DEBUG.highlight()') > 0, 'Save STL with a face picked: only the model (%d triangles), the glow comes back' % ntri)
         pg.click('#ftlist li[data-id="f3"]')
         check(pg.evaluate('NAPKIN_DEBUG.highlight()') == pg.evaluate('NAPKIN_DEBUG.faceCount("f3")') > 0 and pg.evaluate('NAPKIN_DEBUG.prop().surface') is None,
               'picking Chamfer1 in the tree highlights its faces too (no surface point)')
@@ -770,6 +774,14 @@ try:
               'phone: tapping a feature opens its panel inside the 3D pane')
         check(pp.is_hidden('#ftree') and fpb['y'] + fpb['height'] <= rpb['y'] + rpb['height'] + 1, 'phone: the panel takes the tree\'s place and fits the pane')
         shot(pp, 'phone_1d_panel')
+        pp.evaluate('''() => { const c = window.__napkinRoom.code, u = {}; for (let i = 0; i < 4; i++) u['chat/c' + (Date.now() + i) + 'q'] = {who: i % 2 ? 'Claude' : 'Phone User', text: 'Line ' + i + ' about the fillet radius and the flange', at: Date.now() + i, feature: 'f4'};
+            return window.__napkinFakeStore.client().ref('napkin/rooms/' + c).update(u); }''')
+        wait_until(pp, 'NAPKIN_DEBUG.chat() && NAPKIN_DEBUG.chat().items.length === 4', 5)
+        pp.wait_for_timeout(300)
+        free = pp.evaluate('''() => ['fpapply', 'fpsend', 'fpask', 'chead'].map(id => { const r = document.getElementById(id).getBoundingClientRect();
+            const el = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return id + ':' + !!(el && (el.id === id || el.closest('#' + id))); })''')
+        check(all(x.endswith(':true') for x in free), 'phone with the chat open: Apply, the chat box, Send and the chat header are all reachable (%s)' % free)
+        shot(pp, 'phone_1f_panel_and_chat')
         pp.click('#fpclose')
         check(pp.is_visible('#ftree'), 'phone: closing the panel brings the tree back')
         pp.click('#fthead')
