@@ -258,6 +258,26 @@ def hole(part, x, y, d, depth=None, z_top=None, segments=64):
     return out
 
 
+def holes(part, pts, d, depth=None, z_top=None, thread=None, segments=64):
+    """Several identical holes as ONE feature (like a Hole Wizard pattern): 'NX M6x1 tapped THRU'.
+    pts = [(x, y), ...]; d = drill (tap drill when thread is given)."""
+    lo = part.bounding_box()
+    top = lo[5] if z_top is None else float(z_top)
+    h = (top - lo[2] + 2) if depth is None else float(depth)
+    idx = len(_feats)
+    out = part
+    for x, y in pts:
+        out = out - _tag(Manifold.cylinder(h + 1, d / 2.0, d / 2.0, int(segments)), idx).translate((float(x), float(y), top - h))
+    n = len(pts)
+    dep = 'THRU' if depth is None else 'x %s mm deep' % _fmt(depth)
+    what = ('%s tapped %s (tap drill Ø%s)' % (thread, dep, _fmt(d))) if thread else ('Ø%s %s' % (_fmt(d), dep))
+    _feats.append({'type': 'hole', 'detail': ('%dX ' % n if n > 1 else '') + what,
+                   'params': {'dia': _num(d), 'depth': 'THRU' if depth is None else _num(depth), 'count': n,
+                              **({'thread': thread} if thread else {})}})
+    _last[0] = _feats[-1]
+    return out
+
+
 # ---------------------------------------------------------------- profile helpers
 def draft(h, deg):
     """How far a wall moves in over height h at a draft angle of deg degrees (records Draft)."""
