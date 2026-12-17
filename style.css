@@ -75,7 +75,7 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 #kpad button.wide { grid-column: span 2; }
 
 /* people / pass the pen */
-#people, #confirm { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 4; padding: 16px; }
+#people, #confirm, #pages { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 4; padding: 16px; }
 #cmsg { font-size: 19px; margin: 0 0 6px; }
 #confirm .row button { flex: 1; }
 #plist { display: flex; flex-direction: column; gap: 8px; }
@@ -93,3 +93,7 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 #asks .ask span { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 16px; }
 #asks button { font-size: 15px; padding: 6px 10px; }
 #asks .more { font-size: 13px; color: #aab4c0; }
+
+/* PDF page picker */
+#pmsg { font-size: 19px; margin: 0 0 6px; }
+#pages .row input { letter-spacing: 0; text-transform: none; font-size: 22px; }

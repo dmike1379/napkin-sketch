@@ -146,5 +146,41 @@
     return { x0: x0, y0: y0, w: Math.ceil(Math.max.apply(null, xs) + m - x0), h: Math.ceil(Math.max.apply(null, ys) + m - y0) };
   };
 
+  // ---------- background drawing (a picture or PDF page under the marks) ----------
+  N.BG_MAX_PX = 1600;            // long side of the stored background picture
+  N.BG_MAX_CHARS = 4500000;      // stored background (JPEG data URL) stays under this
+  N.REQ_MAX_CHARS = 4800000;     // "Make it 3D" picture: the database rule refuses 5,000,000 or more
+  // shrink w x h so the long side is at most max (never enlarges)
+  N.fitSize = function (w, h, max) {
+    var k = Math.min(1, max / Math.max(w, h, 1));
+    return { w: Math.max(1, Math.round(w * k)), h: Math.max(1, Math.round(h * k)), k: k };
+  };
+  // place a w x h picture so it fills the visible part of the sketch (view = {s, x, y}; pane in screen px)
+  N.bgFit = function (w, h, view, paneW, paneH, margin) {
+    margin = margin || 0.95;
+    var x0 = -view.x / view.s, y0 = -view.y / view.s, W = paneW / view.s, H = paneH / view.s;
+    var s = Math.min(W / w, H / h) * margin;
+    return { x: x0 + (W - w * s) / 2, y: y0 + (H - h * s) / 2, s: s };
+  };
+  // "Set scale": two points tapped on the background (sketch px) are mm apart in real life.
+  // Returns the new placement {x, y, s} (the first point stays put), or null if the input is no good.
+  N.bgRescale = function (bg, p1, p2, mm) {
+    var d = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+    if (!bg || !(+mm > 0) || d < 2) return null;
+    var f = (+mm * N.PX_PER_MM) / d;
+    return { x: p1[0] - (p1[0] - bg.x) * f, y: p1[1] - (p1[1] - bg.y) * f, s: bg.s * f };
+  };
+  // the number in what was typed on the keypad ("25.4mm", "Ø12" -> 25.4, 12); NaN if none
+  N.parseMM = function (txt) {
+    var m = String(txt || '').replace(/,/g, '.').match(/\d*\.?\d+/);
+    return m ? parseFloat(m[0]) : NaN;
+  };
+  // the frame for a marked-up drawing: the background and every mark, snapped to the 10 mm grid
+  N.compositeBox = function (bg, strokes, labels) {
+    var S = strokes.slice();
+    if (bg && bg.w && bg.h) S.push([[bg.x, bg.y], [bg.x + bg.w * bg.s, bg.y + bg.h * bg.s]]);
+    return N.snapBox(S, labels);
+  };
+
   if (typeof module !== 'undefined' && module.exports) module.exports = N;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

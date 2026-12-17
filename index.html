@@ -56,6 +56,11 @@
     <button id="undo" class="tool">Undo</button>
     <button id="clear" class="tool">Clear</button>
     <button id="startOver" class="tool">Start over</button>
+    <button id="photo" class="tool bgtool" title="Take a photo of a drawing (camera on phones)">Photo</button>
+    <button id="open" class="tool bgtool" title="Open a picture (PNG, JPG) or a PDF drawing">Open</button>
+    <button id="paste" class="tool bgtool" title="Paste a picture from the clipboard (Ctrl+V also works)">Paste</button>
+    <button id="setScale" class="tool" hidden title="Tap 2 points on the drawing, then type the real distance in mm"><span class="long">Set scale</span><span class="short">Scale</span></button>
+    <button id="removeBg" class="tool" hidden><span class="long">Remove background</span><span class="short">Remove bg</span></button>
     <button id="fit"><span class="long">Reset zoom</span><span class="short">Reset</span></button>
     <label class="thick"><span class="long">Thick (mm)</span><span class="short">mm</span> <input id="depth" class="tool" type="number" value="10" min="1" step="0.5"></label>
     <button id="go" class="go tool">Make it 3D</button>
@@ -77,7 +82,7 @@
     <div id="asks" hidden></div>
   </div>
   <div id="keys" hidden>
-    <div id="ktop"><div id="kshow">&nbsp;</div><button data-k="close">Close</button></div>
+    <div id="ktop"><div id="kshow">&nbsp;</div><button data-k="ok" id="kok" class="go" hidden>OK</button><button data-k="close">Close</button></div>
     <div id="khint">Type, then tap the sketch where it goes.</div>
     <div id="kpad"></div>
   </div>
@@ -85,6 +90,16 @@
     <div class="card">
       <p id="cmsg">Start over for everyone? This clears the sketch and the model.</p>
       <div class="row"><button id="cyes" class="warn">Start over</button><button id="cno">Cancel</button></div>
+    </div>
+  </div>
+  <!-- background drawing: camera/photo picker and picture/PDF picker (outside the bar, never shown) -->
+  <input id="photoIn" type="file" accept="image/*" capture="environment" hidden>
+  <input id="openIn" type="file" accept="image/png,image/jpeg,image/*,application/pdf,.pdf" hidden>
+  <div id="pages" hidden>
+    <div class="card">
+      <p id="pmsg">This PDF has more than one page.</p>
+      <div class="row"><input id="pnum" type="number" min="1" value="1"><button id="pgo" class="go">Show page</button></div>
+      <button id="pkeep">Keep this page</button>
     </div>
   </div>
   <div id="people" hidden>

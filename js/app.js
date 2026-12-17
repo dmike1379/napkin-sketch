@@ -102,7 +102,7 @@ $('leave').onclick = async () => {
   const r = room; room = null;
   try { await r.leave(); } catch (e) { /* ignore */ }
   setMode('draw');
-  shownInitial = false; lastPen = null; declinedSeen = false; clearTimeout(declineTimer); $('asks').hidden = true; wasFrozen = false; sketchView = null; stillSrc = null; v.s = 1; v.x = 0; v.y = 0; show({ parts: [] }, '#9aa3ad', '3D', null);
+  shownInitial = false; lastPen = null; declinedSeen = false; clearTimeout(declineTimer); $('asks').hidden = true; wasFrozen = false; sketchView = null; stillSrc = null; bgSrc = null; bgImg = null; pdfDoc = null; $('pages').hidden = true; v.s = 1; v.x = 0; v.y = 0; show({ parts: [] }, '#9aa3ad', '3D', null);
   $('app').hidden = true; $('start').hidden = false; $('startMsg').textContent = 'You left the room. Its sketch stays.';
   codeIn.value = r.code; refreshStart();
 };
@@ -118,6 +118,7 @@ function onChange(kind, extra) {
   if (!r) return;
   if (kind === 'strokes' || kind === 'labels') redraw();
   else if (kind === 'frozen') frozenChanged();
+  else if (kind === 'bg') { refreshPen(); redraw(); }
   else if (kind === 'people' || kind === 'pen' || kind === 'requests') refreshPen();
   else if (kind === 'depth') { if (document.activeElement !== $('depth')) $('depth').value = r.depth; }
   else if (kind === 'raw') {
@@ -169,12 +170,16 @@ function refreshPen() {
   refreshRequests(mine);
   const fr = !!room.frozen;
   $('go').hidden = fr; $('freeze').hidden = fr; $('send').hidden = !fr; $('unfreeze').hidden = !fr;
+  // background drawing: add one any time on the sketch; Set scale and Remove only when there is one
+  for (const id of ['photo', 'open', 'paste']) $(id).hidden = fr;
+  $('setScale').hidden = $('removeBg').hidden = fr || !room.bg;
+  if (scaling && (!mine || !room.bg || fr)) setMode('draw', true);
   if (lastPen !== null && lastPen !== room.pen) {
     if (mine) status('You have the pen now. Draw, type, move or erase.');
     else status((who || 'Nobody') + ' has the pen.');
   }
   if (!mine && (erasing || typing || moving)) setMode('draw', true);
-  if (!mine) { cur = null; drag = null; $('confirm').hidden = true; }
+  if (!mine) { cur = null; drag = null; $('confirm').hidden = true; $('pages').hidden = true; }
   lastPen = room.pen;
   if (!$('people').hidden) fillPeople();
   pad.style.cursor = !mine ? 'grab' : erasing ? 'cell' : typing ? 'text' : moving ? 'move' : 'crosshair';
@@ -247,6 +252,7 @@ $('roomChip').onclick = async () => {
 // =====================================================================
 const pad = $('pad'), ctx = pad.getContext('2d');
 let drag = null, moving = false, cur = null, erasing = false, typing = false, typed = '';
+let scaling = null;                                 // "Set scale": {pts: [[x, y], ...]} while picking 2 points
 let penColor = 'k';                                // 'k' black, 'r' red (redline: "change this")
 const v = { s: 1, x: 0, y: 0 };                    // screen = world * s + (x, y). World px: 4 px = 1 mm
 // which layer the left pane shows: 's' the hand sketch, or 'f' marks on a frozen still of the 3D view
@@ -268,11 +274,20 @@ function still() {
   if (stillSrc !== f.src) { stillSrc = f.src; stillImg = new Image(); stillImg.onload = () => redraw(); stillImg.src = f.src; }
   return stillImg.complete && stillImg.naturalWidth ? { img: stillImg, w: f.w, h: f.h } : { img: null, w: f.w, h: f.h };
 }
+// the background drawing as a picture (loaded once per picture); only on the hand sketch, never on a still
+let bgImg = null, bgSrc = null;
+function bgPic() {
+  const b = room && room.bg;
+  if (!b) return null;
+  if (bgSrc !== b.src) { bgSrc = b.src; bgImg = new Image(); bgImg.onload = () => redraw(); bgImg.src = b.src; }
+  return bgImg.complete && bgImg.naturalWidth ? { img: bgImg, x: b.x, y: b.y, s: b.s, w: bgImg.naturalWidth, h: bgImg.naturalHeight } : null;
+}
 function sizePad() {
   const r = pad.getBoundingClientRect(), d = devicePixelRatio || 1;
   pad.width = Math.max(1, r.width * d); pad.height = Math.max(1, r.height * d); redraw();
 }
-function paint(c, view, w, h, dpr, S, L, pic) {
+// bgp: the background drawing (under the grid and the marks), or null
+function paint(c, view, w, h, dpr, S, L, pic, bgp) {
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   c.fillStyle = pic ? '#e9edf2' : '#fff'; c.fillRect(0, 0, w, h);
   c.setTransform(dpr * view.s, 0, 0, dpr * view.s, dpr * view.x, dpr * view.y);
@@ -280,6 +295,7 @@ function paint(c, view, w, h, dpr, S, L, pic) {
     if (pic.img) c.drawImage(pic.img, 0, 0, pic.w, pic.h); else { c.fillStyle = '#1d2126'; c.fillRect(0, 0, pic.w, pic.h); }
     paintMarks(c, view, S, L); return;
   }
+  if (bgp) { c.drawImage(bgp.img, bgp.x, bgp.y, bgp.w * bgp.s, bgp.h * bgp.s); c.globalAlpha = 0.6; }
   const step = 10 * PX_PER_MM, x0 = -view.x / view.s, y0 = -view.y / view.s, x1 = x0 + w / view.s, y1 = y0 + h / view.s;
   c.lineWidth = 1 / view.s;
   const minor = view.s > 3 ? 1 * PX_PER_MM : 0;   // 1 mm lines when zoomed way in
@@ -288,6 +304,7 @@ function paint(c, view, w, h, dpr, S, L, pic) {
     for (let y = Math.floor(y0 / minor) * minor; y < y1; y += minor) { c.beginPath(); c.moveTo(x0, y); c.lineTo(x1, y); c.stroke(); } }
   for (let x = Math.floor(x0 / step) * step; x < x1; x += step) { c.strokeStyle = Math.round(x / step) % 5 ? '#e8eef5' : '#c9d6e6'; c.beginPath(); c.moveTo(x, y0); c.lineTo(x, y1); c.stroke(); }
   for (let y = Math.floor(y0 / step) * step; y < y1; y += step) { c.strokeStyle = Math.round(y / step) % 5 ? '#e8eef5' : '#c9d6e6'; c.beginPath(); c.moveTo(x0, y); c.lineTo(x1, y); c.stroke(); }
+  c.globalAlpha = 1;
   paintMarks(c, view, S, L);
 }
 // S: [{pts, c}], L: labels with c. Black or red.
@@ -299,7 +316,14 @@ function paintMarks(c, view, S, L) {
 }
 function redraw() {
   const S = strokes().map(s => ({ pts: s.pts, c: s.c })); if (cur) S.push({ pts: cur, c: penColor });
-  paint(ctx, v, pad.clientWidth, pad.clientHeight, devicePixelRatio || 1, S, labels(), still());
+  paint(ctx, v, pad.clientWidth, pad.clientHeight, devicePixelRatio || 1, S, labels(), still(), layer() === 's' ? bgPic() : null);
+  if (scaling && scaling.pts.length) {   // the points picked for "Set scale"
+    const d = devicePixelRatio || 1, r = 10 / v.s, P = scaling.pts;
+    ctx.setTransform(d * v.s, 0, 0, d * v.s, d * v.x, d * v.y);
+    ctx.strokeStyle = '#e0119d'; ctx.lineWidth = 2 / v.s;
+    ctx.beginPath(); P.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke();
+    for (const p of P) { ctx.beginPath(); ctx.moveTo(p[0] - r, p[1]); ctx.lineTo(p[0] + r, p[1]); ctx.moveTo(p[0], p[1] - r); ctx.lineTo(p[0], p[1] + r); ctx.stroke(); }
+  }
 }
 // whole drawing at 1:1 scale, for the clean-up request (same scale whatever the zoom)
 function snapshot() {
@@ -332,6 +356,16 @@ pad.addEventListener('pointerdown', e => {
   if (ptrs.size === 2) { cur = null; drag = null; pan = null; pinch = pinchState(); redraw(); return; }
   if (ptrs.size > 2 || e.button === 2) return;
   if (!room.canDraw() || e.button === 1) { pan = { x: e.clientX, y: e.clientY }; return; }
+  if (scaling) {   // "Set scale": 2 taps on the drawing, then the keypad for the real distance
+    if (scaling.pts.length < 2) {
+      scaling.pts.push(toWorld(e));
+      if (scaling.pts.length === 1) status('Set scale: now tap the second point.');
+      else { typed = ''; showTyped(); keyset = NUM; buildKeys(); $('keys').hidden = false;
+        status('Type the real distance between the 2 points in mm, then OK.'); }
+      redraw();
+    }
+    return;
+  }
   { const p = toWorld(e), L = (typing || moving) && hitLabel(p), S = moving && !L && hitStroke(p);
     if (L) { drag = { kind: 'l', id: L.id, x: L.x, y: L.y, last: p, layer: layer() }; return; }
     if (S) { drag = { kind: 's', id: S.id, pts: S.pts.map(q => [q[0], q[1]]), last: p, layer: layer() }; return; } }
@@ -372,10 +406,16 @@ pad.addEventListener('contextmenu', e => e.preventDefault());
 
 function setMode(m, quiet) {
   erasing = m === 'erase'; typing = m === 'type'; moving = m === 'move';
+  const wasScaling = !!scaling;
+  scaling = m === 'scale' ? { pts: [] } : null;
   for (const k of ['draw', 'erase', 'type', 'move']) $(k).classList.toggle('go', k === m);
+  $('setScale').classList.toggle('go', m === 'scale');
   $('keys').hidden = !typing;
+  $('kok').hidden = !scaling;
+  $('khint').textContent = scaling ? 'Type the real distance between the 2 points in mm, then OK.' : 'Type, then tap the sketch where it goes.';
+  if (scaling || wasScaling) { typed = ''; showTyped(); redraw(); }
   pad.style.cursor = room && !room.canDraw() ? 'grab' : erasing ? 'cell' : typing ? 'text' : moving ? 'move' : 'crosshair';
-  if (!quiet) status(erasing ? 'Eraser: touch any line or text to remove it.' : typing ? 'Type: enter text, tap the sketch to place it. Drag any text to move it.' : moving ? 'Move: drag any line or text.' : 'Draw mode.');
+  if (!quiet) status(scaling ? 'Set scale: tap 2 points on the drawing whose real distance you know.' : erasing ? 'Eraser: touch any line or text to remove it.' : typing ? 'Type: enter text, tap the sketch to place it. Drag any text to move it.' : moving ? 'Move: drag any line or text.' : 'Draw mode.');
 }
 $('draw').onclick = () => setMode('draw');
 $('erase').onclick = () => setMode('erase');
@@ -393,14 +433,19 @@ function buildKeys() {
 function showTyped() { $('kshow').textContent = typed || ' '; }
 function key(k) {
   if (k === 'close') return setMode('draw');
+  if (k === 'ok') return applyScale();
   if (k === 'ABC') { keyset = ABC; return buildKeys(); }
   if (k === '123') { keyset = NUM; return buildKeys(); }
   if (k === '⌫') typed = typed.slice(0, -1); else if (typed.length < 40) typed += k === 'space' ? ' ' : k;
   showTyped();
 }
 $('keys').addEventListener('click', e => { const b = e.target.closest('button'); if (b) key(b.dataset.k); });
-addEventListener('keydown', e => { if (!typing || document.activeElement === $('depth')) return;
-  if (e.key === 'Backspace') { key('⌫'); e.preventDefault(); }
+addEventListener('keydown', e => {
+  const scaleKeys = scaling && scaling.pts.length === 2;
+  if (!(typing || scaleKeys) || document.activeElement === $('depth') || document.activeElement === $('pnum')) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;   // Ctrl+V and other shortcuts are not typing
+  if (e.key === 'Enter' && scaleKeys) { applyScale(); e.preventDefault(); }
+  else if (e.key === 'Backspace') { key('⌫'); e.preventDefault(); }
   else if (e.key === 'Escape') setMode('draw');
   else if (e.key.length === 1) key(e.key === ' ' ? 'space' : e.key.toUpperCase()); });
 buildKeys(); showTyped();
@@ -422,6 +467,179 @@ function setColor(c) { penColor = c; $('black').classList.toggle('go', c === 'k'
 $('black').onclick = () => setColor('k');
 $('red').onclick = () => setColor('r');
 $('depth').addEventListener('change', () => { if (room && room.canDraw()) room.setDepth(+$('depth').value || 10); });
+
+// =====================================================================
+// background drawing: a photo, picture, PDF page or pasted screen grab under the sketch, to mark up
+// (shared with everyone; not erasable; zooms and pans with the sketch; Start over and Remove take it away)
+// =====================================================================
+const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/';   // pinned
+let pdfLib = null, pdfDoc = null;
+function getPdfLib() {
+  if (!pdfLib) {
+    pdfLib = import(PDFJS + 'pdf.min.mjs').then(m => { m.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.mjs'; return m; });
+    pdfLib.catch(() => { pdfLib = null; });
+  }
+  return pdfLib;
+}
+// any picture -> a small JPEG (long side <= 1600 px, white behind see-through parts), under the size cap
+function toJpeg(src, w, h) {
+  let { w: W, h: H } = N.fitSize(w, h, N.BG_MAX_PX), q = 0.8;
+  for (let i = 0; i < 10; i++) {
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.drawImage(src, 0, 0, W, H);
+    const url = c.toDataURL('image/jpeg', q);
+    if (url.length < N.BG_MAX_CHARS) return { src: url, w: W, h: H };
+    if (q > 0.6) q = 0.6; else { W = Math.max(1, Math.round(W * 0.75)); H = Math.max(1, Math.round(H * 0.75)); }
+  }
+  throw new Error('toobig');
+}
+async function decodeImage(blob) {
+  if (window.createImageBitmap) {
+    try { const b = await createImageBitmap(blob, { imageOrientation: 'from-image' }); return { src: b, w: b.width, h: b.height, done: () => b.close && b.close() }; }
+    catch (e) { /* try the other way */ }
+  }
+  const url = URL.createObjectURL(blob), im = new Image();
+  im.src = url;
+  try { await im.decode(); } catch (e) { URL.revokeObjectURL(url); throw new Error('badpic'); }
+  return { src: im, w: im.naturalWidth, h: im.naturalHeight, done: () => URL.revokeObjectURL(url) };
+}
+// one PDF page drawn with its long side at 1600 px (not drawn small and blown up)
+async function renderPdfPage(doc, n) {
+  const page = await doc.getPage(n);
+  const v1 = page.getViewport({ scale: 1 });
+  const vp = page.getViewport({ scale: N.BG_MAX_PX / Math.max(v1.width, v1.height) });
+  const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+  await page.render({ canvasContext: x, viewport: vp }).promise;
+  return { src: c, w: c.width, h: c.height };
+}
+// put it under the sketch for everyone, fitted to what this screen shows (Set scale makes it true size)
+async function useBackground(pic, what) {
+  const j = toJpeg(pic.src, pic.w, pic.h);
+  const f = N.bgFit(j.w, j.h, v, pad.clientWidth || 1, pad.clientHeight || 1);
+  await room.setBg({ src: j.src, x: f.x, y: f.y, s: f.s, w: j.w, h: j.h });
+  status(what + ' is under the sketch. Draw, type or redline on it. Set scale makes the 10 mm grid true.');
+}
+async function loadFile(file, what) {
+  if (!file || !room || !room.canDraw()) return;
+  if (room.frozen) { status('Close the still first.'); return; }
+  const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
+  status(isPdf ? 'Opening the PDF...' : 'Loading the picture...');
+  try {
+    if (isPdf) {
+      let doc;
+      try { doc = await (await getPdfLib()).getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise; }
+      catch (e) { throw new Error('badpdf'); }
+      pdfDoc = doc;
+      await useBackground(await renderPdfPage(doc, 1), doc.numPages > 1 ? 'Page 1 of ' + doc.numPages : 'The PDF');
+      if (doc.numPages > 1) {
+        $('pmsg').textContent = 'This PDF has ' + doc.numPages + ' pages. Page 1 is showing. Which page?';
+        $('pnum').max = doc.numPages; $('pnum').value = 1; $('pages').hidden = false;
+      }
+    } else {
+      const pic = await decodeImage(file);
+      try { await useBackground(pic, what); } finally { pic.done(); }
+    }
+  } catch (e) {
+    const m = String(e && e.message || e);
+    status(m === 'toobig' ? 'That picture is too big to share. Try a smaller one.' :
+      m === 'badpdf' ? 'Could not open that PDF (the PDF reader needs the internet the first time).' :
+      m === 'nopen' ? 'You do not have the pen any more.' :
+      m === 'badpic' || /decode|source|image/i.test(m) ? 'Could not read that picture. Use a PNG or JPG (or a PDF with Open).' :
+      'Could not share the drawing. Check the internet and try again.');
+  }
+}
+function pickFile(input, what) {
+  input.onchange = () => { const f = input.files && input.files[0]; input.value = ''; loadFile(f, what); };   // same file can be picked again
+  input.click();
+}
+$('photo').onclick = () => { if (room && room.canDraw()) pickFile($('photoIn'), 'The photo'); };
+$('open').onclick = () => { if (room && room.canDraw()) pickFile($('openIn'), 'The picture'); };
+// PDF with more pages: pick one (page 1 shows meanwhile)
+$('pgo').onclick = async () => {
+  if (!pdfDoc || !room || !room.canDraw()) { $('pages').hidden = true; return; }
+  const n = Math.min(pdfDoc.numPages, Math.max(1, Math.round(+$('pnum').value || 1)));
+  $('pages').hidden = true;
+  status('Showing page ' + n + '...');
+  try { await useBackground(await renderPdfPage(pdfDoc, n), 'Page ' + n + ' of ' + pdfDoc.numPages); }
+  catch (e) { status('Could not show that page.'); }
+};
+$('pkeep').onclick = () => { $('pages').hidden = true; };
+$('pnum').addEventListener('keydown', e => { if (e.key === 'Enter') $('pgo').click(); });
+// paste: Ctrl+V of a picture (a screen grab) while the page has focus, or the Paste button where the browser allows it
+document.addEventListener('paste', e => {
+  if (!room || !room.canDraw() || $('app').hidden) return;
+  const a = document.activeElement;
+  if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA')) return;
+  const items = [...((e.clipboardData && e.clipboardData.items) || [])];
+  const it = items.find(i => i.kind === 'file' && /^image\//.test(i.type));
+  e.preventDefault();
+  if (!it) { status('Nothing to paste: copy a picture first (a screen grab works).'); return; }
+  loadFile(it.getAsFile(), 'The pasted picture');
+});
+$('paste').onclick = async () => {
+  if (!room || !room.canDraw()) return;
+  const blocked = 'This browser will not let the page read the clipboard. Press Ctrl+V on the sketch instead, or save the picture and use Open.';
+  if (!navigator.clipboard || !navigator.clipboard.read) { status(blocked); return; }
+  let items;
+  try { items = await navigator.clipboard.read(); } catch (e) { status(blocked); return; }
+  for (const it of items) {
+    const t = it.types.find(x => /^image\//.test(x));
+    if (t) { const b = await it.getType(t); return loadFile(new File([b], 'pasted', { type: t }), 'The pasted picture'); }
+  }
+  status('No picture on the clipboard. Copy a picture first (a screen grab works).');
+};
+// "Set scale": tap 2 points, type the real distance; the drawing grows or shrinks so the 10 mm grid is true
+$('setScale').onclick = () => {
+  if (!room || !room.canDraw()) return;
+  if (!room.bg) { status('Add a drawing first (Photo, Open or Paste).'); return; }
+  setMode(scaling ? 'draw' : 'scale');
+};
+function applyScale() {
+  if (!scaling || scaling.pts.length < 2 || !room || !room.canDraw() || !room.bg) return;
+  const mm = N.parseMM(typed);
+  if (!(mm > 0)) { status('Type the distance in mm (a number above 0), then OK.'); return; }
+  const r = N.bgRescale(room.bg, scaling.pts[0], scaling.pts[1], mm);
+  if (!r) { status('Those 2 points are too close. Tap 2 points farther apart.'); scaling.pts = []; $('keys').hidden = true; redraw(); return; }
+  try { room.placeBg(r.x, r.y, r.s, true); } catch (e) { return; }
+  setMode('draw', true);
+  status('Scale set: those 2 points are ' + mm + ' mm apart. The 10 mm grid is now true on the drawing.');
+}
+$('removeBg').onclick = () => {
+  if (!room || !room.canDraw() || !room.bg) return;
+  room.clearBg(); setMode('draw', true); status('Background removed. Your marks stay.');
+};
+// "Make it 3D" with a drawing under the marks: the whole sheet (drawing + marks) at 1:1 of the sketch,
+// smaller only if the picture would pass the database limit
+function drawingShot(b, S, L) {
+  const box = N.compositeBox({ x: b.x, y: b.y, s: b.s, w: b.w, h: b.h }, S.map(s => s.pts), L);
+  let k = Math.min(1, 4000 / Math.max(box.w, box.h));
+  for (let i = 0; i < 8; i++) {
+    const W = Math.max(1, Math.ceil(box.w * k)), H = Math.max(1, Math.ceil(box.h * k));
+    const off = document.createElement('canvas'); off.width = W; off.height = H;
+    paint(off.getContext('2d'), { s: k, x: -box.x0 * k, y: -box.y0 * k }, W, H, 1, S.map(s => ({ pts: s.pts, c: s.c })), L, null, b);
+    const png = off.toDataURL('image/png');
+    if (png.length < N.REQ_MAX_CHARS) return { png, w: W, h: H, k, box };
+    k *= Math.min(0.8, Math.sqrt(N.REQ_MAX_CHARS / png.length) * 0.9);
+  }
+  throw new Error('toobig');
+}
+async function sendDrawingMarkup() {
+  const b = bgPic();
+  if (!b) { status('The drawing is still loading. Try again in a moment.'); return; }
+  const S = strokes(), L = labels();
+  if (!S.length && !L.length) { status('Mark up the drawing first: draw, type or redline on it.'); return; }
+  try {
+    const shot = drawingShot(b, S, L);
+    const n = await room.makeIt3D({ type: 'markup', over: 'drawing', png: shot.png, image_w: shot.w, image_h: shot.h,
+      px_per_mm: PX_PER_MM, png_px_per_mm: PX_PER_MM * shot.k, origin_px: [shot.box.x0, shot.box.y0], depth: +$('depth').value || 10,
+      strokes: S.map(s => ({ c: s.c, pts: s.pts.map(p => [Math.round(p[0]), Math.round(p[1])]) })),
+      labels: L.map(lb => ({ text: lb.text, x: lb.x, y: lb.y, size: lb.size, c: lb.c })),
+      background: { x: b.x, y: b.y, s: b.s, w: b.w, h: b.h, scale_set: !!room.bg.sc },
+      model: room.model ? { name: room.model.name || '', note: room.model.note || '' } : null });
+    status('Marked-up drawing sent as request ' + n + '. Waiting for the model...');
+  } catch (e) { status(String(e && e.message) === 'toobig' ? 'The marked-up drawing is too big to send.' : 'Could not send. Check the internet and try again.'); }
+}
 
 // =====================================================================
 // 3D view (v1)
@@ -477,6 +695,7 @@ renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, cam)
 // =====================================================================
 $('go').onclick = async () => {
   if (!room || !room.canDraw()) return;
+  if (room.bg) return sendDrawingMarkup();   // marks over a drawing: no gray shape from redlines
   const S = strokes();
   if (!S.length) { status('Draw something first.'); return; }
   const depth = +$('depth').value || 10;
@@ -585,5 +804,6 @@ if ('serviceWorker' in navigator && !FAKE && (location.protocol === 'https:' || 
 window.NAPKIN_DEBUG = {
   room: () => room, view: () => ({ s: v.s, x: v.x, y: v.y }),
   modelParts: () => model.children.length, viewTag: () => $('viewtag').textContent, note: () => $('note').textContent,
-  status: () => $('status').textContent, layout: () => Object.assign({}, lay), mode: () => (erasing ? 'erase' : typing ? 'type' : moving ? 'move' : 'draw'), layer: () => layer(), color: () => penColor
+  status: () => $('status').textContent, layout: () => Object.assign({}, lay), mode: () => (erasing ? 'erase' : typing ? 'type' : moving ? 'move' : 'draw'), layer: () => layer(), color: () => penColor,
+  bg: () => { const b = bgPic(); return b ? { x: b.x, y: b.y, s: b.s, w: b.w, h: b.h } : null; }, scaling: () => scaling && scaling.pts.map(p => p.slice())
 };

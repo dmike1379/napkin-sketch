@@ -149,6 +149,7 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   console.log('7c. Start over (whole room back to blank)');
   rb.addStroke(sq(0, 0, 80)); rb.addLabel('10', 5, 5, 24);
   await rb.freeze('data:image/jpeg;base64,GGGG', 400, 300); rb.addStroke([[1, 1], [50, 1], [50, 40]], 'r', 'f');
+  rb.setBg({ src: 'data:image/jpeg;base64,HHHH', x: 0, y: 0, s: 1, w: 10, h: 10 });
   B.ref('napkin/rooms/' + ra.code + '/raw').set({ j: JSON.stringify({ parts: [{ circle: { cx: 0, cy: 0, r: 5 }, depth: 2 }] }), by: 'Ben', at: 1 });
   const reqnBefore = store.get('napkin/rooms/' + ra.code + '/reqn');
   err = null; try { ra.startOver(); } catch (e) { err = e.message; }
@@ -157,7 +158,51 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   const blank = store.get('napkin/rooms/' + ra.code);
   check(!Object.keys(ra.strokes).length && !Object.keys(ra.labels).length && !ra.frozen && !Object.keys(ra.fStrokes).length, 'Start over: sketch, labels, still and its marks gone for everyone');
   check(ra.raw === null && ra.model === null && !blank.model && !blank.raw, 'Start over: gray shape and model gone (3D pane empty)');
+  check(ra.bg === null && rb.bg === null && !blank.bg, 'Start over: the background drawing is gone too');
   check(Object.keys(ra.people).length === 2 && rb.canDraw() && blank.reqn === reqnBefore && blank.req, 'same people, pen stays put, request history kept');
+
+  console.log('7d. Background drawing: size, fit, Set scale, markup over drawing');
+  let fz = N.fitSize(4000, 3000, 1600);
+  check(fz.w === 1600 && fz.h === 1200, 'a 4000 x 3000 picture is stored at 1600 x 1200');
+  fz = N.fitSize(800, 600, 1600);
+  check(fz.w === 800 && fz.h === 600, 'a small picture is never enlarged');
+  fz = N.fitSize(1000, 5000, 1600);
+  check(fz.w === 320 && fz.h === 1600, 'tall picture: the long side is 1600');
+  // pane 600 x 400 screen px, view zoomed 2x and panned: visible world is x -50..250, y -20..180
+  const vw = { s: 2, x: 100, y: 40 }, fit = N.bgFit(1600, 1200, vw, 600, 400, 1);
+  check(near(fit.s, 1 / 6) && near(fit.x, -50 + (300 - 1600 / 6) / 2) && near(fit.y, -20), 'no scale yet: the picture fits the visible sketch area (s ' + fit.s.toFixed(4) + ')');
+  const fit95 = N.bgFit(1600, 1200, vw, 600, 400);
+  check(fit95.x > -50 && fit95.y > -20 && fit95.x + 1600 * fit95.s < 250 && fit95.y + 1200 * fit95.s < 180, 'default fit leaves a small margin inside the view');
+  // Set scale: 2 points 100 sketch px apart are really 50 mm (= 200 sketch px): the picture doubles about point 1
+  const bg0 = { x: 10, y: 20, s: 0.5 }, r1 = N.bgRescale(bg0, [60, 20], [160, 20], 50);
+  check(near(r1.s, 1) && near(r1.x, 10 - 50) && near(r1.y, 20), 'Set scale: 100 px marked as 50 mm -> scale x2 about the first point');
+  const P1 = [60, 20], u1 = [(P1[0] - bg0.x) / bg0.s, (P1[1] - bg0.y) / bg0.s];
+  check(near(r1.x + u1[0] * r1.s, P1[0]) && near(r1.y + u1[1] * r1.s, P1[1]), 'the first tapped point stays on the same spot of the drawing');
+  const r2 = N.bgRescale({ x: 0, y: 0, s: 2 }, [0, 0], [30, 40], 25);
+  check(near(r2.s, 2 * 100 / 50) && near(Math.hypot(30, 40) * r2.s / 2, 25 * N.PX_PER_MM), 'diagonal: 50 px marked as 25 mm -> those points end up 100 sketch px (25 mm) apart');
+  check(N.bgRescale(bg0, [1, 1], [1.5, 1], 10) === null && N.bgRescale(bg0, [0, 0], [100, 0], 0) === null && N.bgRescale(null, [0, 0], [100, 0], 5) === null, 'Set scale refuses: points too close, 0 mm, no background');
+  check(N.parseMM('25.4MM') === 25.4 && N.parseMM('Ø12') === 12 && N.parseMM('.5') === 0.5 && N.parseMM('3,5') === 3.5 && isNaN(N.parseMM('MM')), 'typed distance read from keypad text (25.4MM, Ø12, .5, 3,5)');
+  const cb = N.compositeBox({ x: -100, y: -60, s: 0.5, w: 800, h: 400 }, [[[0, 0], [500, 300]]], []);
+  check(cb.x0 <= -100 && cb.y0 <= -60 && cb.x0 + cb.w >= 540 && cb.y0 + cb.h >= 340 && cb.x0 % 40 === 0, 'composite frame covers the drawing and every mark, snapped to the grid');
+  rb.setBg({ src: 'data:image/jpeg;base64,IIII', x: -100, y: -60, s: 0.5, w: 800, h: 400 });
+  check(ra.bg && ra.bg.w === 800 && ra.bg.h === 400 && !ra.bg.sc, 'background with its picture size reaches the other device');
+  rb.placeBg(-140, -60, 1.0, true);
+  check(ra.bg.s === 1 && ra.bg.x === -140 && ra.bg.sc && ra.bg.src.endsWith('IIII'), 'Set scale moves and resizes it everywhere without re-sending the picture');
+  err = null; try { rb.setBg({ src: 'x'.repeat(N.BG_MAX_CHARS), x: 0, y: 0, s: 1 }); } catch (e) { err = e.message; }
+  check(err === 'toobig' && ra.bg.src.endsWith('IIII'), 'a background over the size cap is refused before it is sent');
+  err = null; try { ra.setBg({ src: 'data:,', s: 1 }); } catch (e) { err = e.message; }
+  check(err === 'nopen', 'without the pen nobody can change the background');
+  B.ref('napkin/rooms/' + ra.code + '/raw').set({ j: JSON.stringify({ parts: [{ circle: { cx: 0, cy: 0, r: 7 }, depth: 2 }] }), by: 'Ben', at: 2 });
+  const rawB = JSON.stringify(store.get('napkin/rooms/' + ra.code + '/raw'));
+  const nd = await rb.makeIt3D({ type: 'markup', over: 'drawing', png: 'data:image/png;base64,JJJJ', image_w: 1000, image_h: 600, px_per_mm: 4, png_px_per_mm: 4,
+    origin_px: [-160, -80], depth: 10, strokes: [{ c: 'r', pts: [[0, 0], [50, 50]] }], labels: [{ text: 'R5', x: 5, y: 5, size: 24, c: 'r' }],
+    background: { x: -140, y: -60, s: 1, w: 800, h: 400, scale_set: true }, model: null });
+  const dr = store.get('napkin/rooms/' + ra.code + '/req/' + nd), dj = JSON.parse(dr.j);
+  check(dr.type === 'markup' && dj.over === 'drawing' && dj.px_per_mm === 4 && dj.origin_px[0] === -160 && dj.background.scale_set === true, 'markup over drawing: type markup, flag over = drawing, scale and frame stored');
+  check(!/IIII/.test(dr.j) && dr.png.endsWith('JJJJ') && dj.strokes[0].c === 'r' && dj.labels[0].text === 'R5', 'the request carries the composite picture and the marks, not the background picture again');
+  check(rawB.includes('"r\\":7') && JSON.stringify(store.get('napkin/rooms/' + ra.code + '/raw')) === rawB, 'redlines on a drawing do not make a gray 3D shape');
+  await rb.startOver();
+  check(ra.bg === null, 'Start over clears the background (again, after Set scale)');
 
   console.log('8. leaving, dropping out, taking the pen');
   const rc = await N.openRoom(C, { mode: 'join', code: ra.code, me: { id: 'dC', name: 'Cy' }, TS: N.FAKE_TS });
@@ -177,11 +222,12 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   check(store.subs.length === 0, 'all listeners removed (' + store.subs.length + ')');
   // 13 hours later someone starts a room with the same code: request numbers keep counting
   store._put('napkin/rooms/' + ra.code + '/h/at', Date.now() - 13 * 3600 * 1000);
+  const reqnOld = +store.get('napkin/rooms/' + ra.code + '/reqn');
   const D1 = store.client();
   const rd = await N.openRoom(D1, { mode: 'start', code: ra.code, me: { id: 'dD', name: 'Dee' }, TS: N.FAKE_TS });
   check(rd.code === ra.code && Object.keys(rd.strokes).length === 0 && !rd.model, 'an unused code can be reused after 12 hours (fresh, empty room)');
   const n3 = await rd.makeIt3D({ png: 'data:image/png;base64,DDDD', px_per_mm: 4, depth: 3, strokes: [], labels: [], raw_spec: { parts: [] } });
-  check(n3 === 4, 'its first request is number 4, not 1 (no mix-up with old files): ' + n3);
+  check(n3 === reqnOld + 1 && n3 > 1, 'its first request is number ' + (reqnOld + 1) + ', not 1 (no mix-up with old files): ' + n3);
   await rd.leave();
 
   console.log('8b. Request pen: ask, queue, pass, not now, leaving');

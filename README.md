@@ -13,7 +13,15 @@ Sketch together on grid paper (4 px = 1 mm, 10 mm squares), then "Make it 3D". S
 6. Pen color: Black or Red (red = redline, "change this"). Colors sync and show in the pictures sent to the home PC.
 7. Freeze and draw: copies the current 3D view as a still into the left pane (the live 3D stays on the right). The pen holder draws, types, erases, moves and undoes on it; everyone sees it. Send makes a request of type "markup". Close still returns to the hand sketch exactly as it was.
 8. Start over (pen holder): an in-page confirm, then the whole room goes blank for everyone: sketch, labels, the frozen still and its marks, the background, the gray shape and the model. People, the pen, the thickness and the request history stay.
-9. Toolbar: wraps to more rows instead of running off the side; the panes shrink to fit. Under 900 px wide some buttons use short labels (PiP, Full, STL, Reset, Freeze, Erase, mm).
+8a. Mark up a drawing (pen holder): put a picture or PDF drawing under the sketch, then draw, type or redline right on it.
+   1. Photo: on a phone or tablet it opens the camera; on a computer it opens a picture file picker.
+   2. Open: a PNG or JPG picture, or a PDF. A PDF shows page 1 (drawn by pdf.js 4.10.38 from jsdelivr, so the first PDF needs the internet); if it has more pages, a small box asks which page.
+   3. Paste: Ctrl+V of a picture (a screen grab) while the page has focus. The Paste button reads the clipboard where the browser allows it; if the browser blocks it, the status line says to use Ctrl+V or Open.
+   4. Set scale: tap 2 points on the drawing, type their real distance in mm on the keypad, OK (or Enter). The drawing grows or shrinks about the first point so the 10 mm grid is true on it. Without Set scale the drawing is fitted to what the screen shows.
+   5. Remove background: takes the drawing away; the marks stay. Start over also removes it.
+   6. The drawing is shared with everyone in the room, sits under the grid and the marks, zooms and pans with the sketch, and the eraser never touches it. It is stored as `bg` in the room: a JPEG (quality 0.8, long side at most 1600 px, under 4,500,000 characters).
+   7. Make it 3D while a drawing is up sends the whole sheet (drawing + marks) as one PNG at 1:1 of the sketch (4 px = 1 mm; made smaller only if it would pass the 5,000,000-character rule, and then `png_px_per_mm` says so). The request has type `markup` and `"over": "drawing"`, plus the marks, the frame (`origin_px`), the drawing's placement and `scale_set`. No gray 3D shape is made from redlines.
+9. Toolbar: wraps to more rows instead of running off the side; the panes shrink to fit. Under 900 px wide some buttons use short labels (PiP, Full, STL, Reset, Freeze, Erase, mm, Scale, Remove bg). Set scale and Remove background show only while there is a drawing.
 10. Layout: drag the divider to resize, or use picture in picture (one pane big, the other small and look-only) with Swap. Full screen button. On a phone, Add to Home Screen opens it full screen.
 
 ## Files
@@ -22,7 +30,7 @@ Sketch together on grid paper (4 px = 1 mm, 10 mm squares), then "Make it 3D". S
 3. `js/room.js`: the shared room on the Firebase Realtime Database (`napkin/rooms/<CODE>`).
 4. `js/firebase_config.js`: the same public web config as the other family-games apps.
 5. `js/fakedb.js`: an in-memory database for tests only (the page uses it only with `?fake=1`).
-6. `sw.js` (VERSION `v2`; bump it on every change), `manifest.webmanifest`, icons (`checks/make_icons.py`).
+6. `sw.js` (VERSION `v3`; bump it on every change; it also keeps the pinned pdf.js once used), `manifest.webmanifest`, icons (`checks/make_icons.py`).
 7. `watch_rooms.py`, `post_model.py`: home PC helpers (Python standard library only).
 8. `_next/drawing.js`: parked groundwork for the 2D engineering drawing (not loaded by the page; in `.gitignore`, so it is not pushed).
 9. Ideas and later versions: see `..\IDEA_LOG.md`.
@@ -65,6 +73,7 @@ Two choices:
 ## Home PC: watch for sketches
 1. `python watch_rooms.py` checks every 2 s. For each new "Make it 3D" it saves `inbox\<CODE>_<n>.png` and `.json` and prints `SKETCH <CODE> <n> <path>`. Errors print `ERROR ...` and it keeps going (a broken request is skipped after 3 tries). Ctrl+C prints `DONE`.
 2. A Freeze-and-draw request prints `MARKUP <CODE> <n> <path>` instead, and its .json has `"type": "markup"` (marks, image size, which model it marks up).
+   A marked-up drawing (Make it 3D with a background) also prints `MARKUP <CODE> <n> <path>`; its .json adds `"over": "drawing"`, `png_px_per_mm`, `origin_px` (sketch px of the picture's top-left corner) and `background` (`x`, `y`, `s`, `w`, `h`, `scale_set`). Only when `scale_set` is true do mm read off the picture match the real part.
 3. `python watch_rooms.py ABCD` watches only that room.
 4. At start it skips requests older than 10 minutes (`--recent M` changes that). Files already in `inbox\` are never fetched again.
 5. Send the cleaned-up model back: `python post_model.py ABCD spec.json`. Same spec format as v1 `model.json` (parts with `outline` or `circle`, `holes`, `depth`, `color`, `z`, plus `note`).
@@ -72,7 +81,7 @@ Two choices:
 ## Checks (run from this folder)
 1. `node checks/logic_test.js` - logic and a shared room with 3 simulated devices (in memory). `--next` also tests `_next/drawing.js`.
 2. `python checks/py_check.py` - both helper scripts against a local stand-in for the database (no internet).
-3. `python checks/page_check.py` - the page in a headless browser (Playwright) with the test database: start screen, sync with a second device, pen passing, Request pen (ask, queue, Not now, Pass pen), viewer-only bar, Start over, toolbar fit at 1280, 800 and 390 px, Make it 3D, model display, layout, phone portrait, service worker.
+3. `python checks/page_check.py` - the page in a headless browser (Playwright) with the test database: start screen, sync with a second device, pen passing, Request pen (ask, queue, Not now, Pass pen), viewer-only bar, Start over, background drawing (Photo and Open through the file picker with test files made at run time: a noisy 2400 x 1800 PNG, a small PNG, a 1-page and a 2-page PDF; Ctrl+V; the Paste button blocked and allowed; Set scale; Make it 3D over a drawing; the size cap; Remove; Start over), toolbar fit at 1280, 800 and 390 px, Make it 3D, model display, layout, phone portrait, service worker. Needs the internet (three.js and pdf.js come from jsdelivr).
 
 ## Can only be tested after the rules are added and the site is hosted
 1. Real Start and Join, and live sync between two real devices (phone + PC).
@@ -80,6 +89,7 @@ Two choices:
 3. "Make it 3D" picture upload from a phone (size and speed).
 4. `watch_rooms.py` and `post_model.py` against the real database.
 5. Add to Home Screen and full screen on Android and iPhone; the service worker on GitHub Pages.
+6. Photo with a real phone camera (Android and iPhone), the Paste button on phones and Safari, and how big a real photo or drawing is once stored and sent.
 There is no live-database check script yet, and the page cannot start a TEST room (only 4-letter codes).
 
 ## Known limits

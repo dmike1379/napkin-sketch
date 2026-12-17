@@ -55,11 +55,12 @@ class Stub:
         self.url = 'http://127.0.0.1:%d' % self.srv.server_address[1]
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
 
-    def add_request(self, code, n, png=None, at=None, kind=None):
+    def add_request(self, code, n, png=None, at=None, kind=None, body=None):
         at = at or int(time.time() * 1000)
         png = png if png is not None else 'data:image/png;base64,' + base64.b64encode(tiny_png()).decode()
         room = self.tree.setdefault('napkin', {}).setdefault('rooms', {}).setdefault(code, {})
-        room.setdefault('req', {})[str(n)] = {'n': n, 'png': png, 'j': json.dumps({'px_per_mm': 4, 'depth': 10, 'strokes': [[[0, 0], [40, 0], [40, 40]]], 'labels': [], 'raw_spec': {'parts': []}}), 'by': 'Tester', 'at': at}
+        body = body or {'px_per_mm': 4, 'depth': 10, 'strokes': [[[0, 0], [40, 0], [40, 40]]], 'labels': [], 'raw_spec': {'parts': []}}
+        room.setdefault('req', {})[str(n)] = {'n': n, 'png': png, 'j': json.dumps(body), 'by': 'Tester', 'at': at}
         if kind: room['req'][str(n)]['type'] = kind
         self.tree['napkin'].setdefault('req', {})[code] = {'n': n, 'at': at}
 
@@ -118,6 +119,13 @@ try:
     j2 = json.load(open(os.path.join(inbox, 'TESTAB_2.json')))
     check(rc == 0 and any(l.startswith('MARKUP TESTAB 2 ') for l in out.splitlines()) and j2['type'] == 'markup', 'a "Freeze and draw" request prints MARKUP and is saved as type markup')
     check(json.load(open(os.path.join(inbox, 'TESTAB_1.json')))['type'] == 'sketch', 'a normal request is saved as type sketch')
+    stub.add_request('TESTAB', 3, kind='markup', body={'type': 'markup', 'over': 'drawing', 'px_per_mm': 4, 'png_px_per_mm': 4, 'origin_px': [-40, -40],
+                     'image_w': 400, 'image_h': 300, 'strokes': [{'c': 'r', 'pts': [[0, 0], [40, 40]]}], 'labels': [],
+                     'background': {'x': 0, 'y': 0, 's': 0.5, 'w': 800, 'h': 600, 'scale_set': True}})
+    rc, out = run(['watch_rooms.py', '--once', '--db', stub.url, '--recent', '1'], inbox)
+    j3 = json.load(open(os.path.join(inbox, 'TESTAB_3.json')))
+    check(rc == 0 and any(l.startswith('MARKUP TESTAB 3 ') and l.endswith('TESTAB_3.png') for l in out.splitlines()), 'a marked-up drawing prints MARKUP with the picture path')
+    check(j3['type'] == 'markup' and j3['over'] == 'drawing' and j3['background']['scale_set'] is True, 'its .json keeps the "markup over drawing" flag and the scale')
 
     log('3. watch_rooms.py: keeps going through errors')
     stub.add_request('BADP', 1, png='data:image/png;base64,' + base64.b64encode(b'not a png').decode())

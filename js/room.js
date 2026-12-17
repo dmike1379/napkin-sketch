@@ -11,7 +11,8 @@
      d        number           thickness in mm
      s/<id>   {p:"x,y,...",t,c} strokes, whole sketch px (4 px = 1 mm); c = 'r' for a red (redline) stroke
      l/<id>   {x,y,z,w,t,c}    typed labels: position, size, text, color
-     bg       {src,x,y,s,at}   background picture (data URL) placed at x,y in sketch px, s = sketch px per picture px
+     bg       {src,x,y,s,w,h,sc,at}  background drawing (JPEG data URL, long side <= 1600 px, w x h picture px) placed at
+                               x,y in sketch px; s = sketch px per picture px; sc = 1 once "Set scale" made it true to the grid
      raw      {j, by, at}      the last raw 3D spec (JSON text), shown gray for everyone
      reqn     number           how many "Make it 3D" requests so far
      req/<n>  {n,png,j,by,at}  each request: 1:1 sketch picture + strokes/labels (JSON text)
@@ -120,7 +121,8 @@
     });
     on('bg', 'value', function (sn) {
       var v = sn.val();
-      R.bg = v && typeof v.src === 'string' && +v.s > 0 ? { src: v.src, x: +v.x || 0, y: +v.y || 0, s: +v.s, at: v.at || 0 } : null;
+      R.bg = v && typeof v.src === 'string' && +v.s > 0
+        ? { src: v.src, x: +v.x || 0, y: +v.y || 0, s: +v.s, w: +v.w || 0, h: +v.h || 0, sc: !!v.sc, at: v.at || 0 } : null;
       onChange('bg');
     });
     on('rq', 'value', function (sn) {
@@ -220,8 +222,20 @@
     // People, the pen, thickness and the request history for the home PC stay.
     R.startOver = function () { guard(); return ref.update({ s: null, l: null, fz: null, fs: null, fl: null, bg: null, raw: null, model: null }); };
     // background layer (not erasable): set, rescale/move, remove
-    R.setBg = function (bg) { guard(); return ref.child('bg').set({ src: bg.src, x: Math.round(bg.x || 0), y: Math.round(bg.y || 0), s: +bg.s || 1, at: TS }); };
-    R.placeBg = function (x, y, s) { guard(); if (R.bg) return ref.child('bg').update({ x: Math.round(x), y: Math.round(y), s: +s }); };
+    // w, h = picture size in its own px; sc = 1 once "Set scale" made it true to the grid
+    R.setBg = function (bg) {
+      guard();
+      if (typeof bg.src !== 'string' || bg.src.length >= N.BG_MAX_CHARS) throw new Error('toobig');
+      return ref.child('bg').set({ src: bg.src, x: Math.round(bg.x || 0), y: Math.round(bg.y || 0), s: +bg.s || 1,
+        w: Math.round(+bg.w || 0), h: Math.round(+bg.h || 0), at: TS });
+    };
+    R.placeBg = function (x, y, s, scaled) {
+      guard();
+      if (!R.bg) return;
+      var u = { x: Math.round(x), y: Math.round(y), s: +s };
+      if (scaled) u.sc = 1;
+      return ref.child('bg').update(u);
+    };
     R.clearBg = function () { guard(); return ref.child('bg').remove(); };
     R.setDepth = function (d) { guard(); d = Math.round(+d * 10) / 10; if (d > 0) return ref.child('d').set(d); };
     // passing the pen clears every pen request (they were asks of the old holder)
@@ -259,7 +273,8 @@
       });
     };
     // "Make it 3D": the raw spec for everyone, plus a request the home PC can pick up
-    // req.type: 'sketch' (default) or 'markup' (marks on a frozen 3D still; the raw gray shape is left alone)
+    // req.type: 'sketch' (default) or 'markup' (marks on a frozen 3D still, or with over = 'drawing' marks on a
+    // background drawing; either way the raw gray shape is left alone)
     R.makeIt3D = function (req) {
       guard();
       var type = req.type === 'markup' ? 'markup' : 'sketch';
@@ -270,6 +285,12 @@
           ? { type: type, image_w: req.image_w, image_h: req.image_h, strokes: req.strokes, labels: req.labels, model: req.model || null }
           : { type: type, px_per_mm: req.px_per_mm, png_px_per_mm: req.png_px_per_mm || req.px_per_mm, depth: req.depth,
             strokes: req.strokes, stroke_colors: req.stroke_colors || null, labels: req.labels, raw_spec: req.raw_spec };
+        // "markup over drawing": marks on a background drawing (picture or PDF) in the sketch frame, not on a 3D still
+        if (type === 'markup' && req.over === 'drawing') {
+          body.over = 'drawing';
+          body.px_per_mm = req.px_per_mm; body.png_px_per_mm = req.png_px_per_mm; body.origin_px = req.origin_px; body.depth = req.depth;
+          body.background = req.background || null;   // placement only; the picture itself is in png
+        }
         return ref.child('req/' + n).set({ n: n, type: type, png: req.png, j: JSON.stringify(body), by: me.name, at: TS })
           // the index is a help for the home PC; if the rules do not allow it, the request still counts
           .then(function () { return Promise.resolve(db.ref(INDEX + code).set({ n: n, at: TS })).catch(function () { /* fine */ }); })

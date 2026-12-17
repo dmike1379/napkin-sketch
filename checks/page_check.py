@@ -69,7 +69,7 @@ BAR_JS = '''() => { const b = document.getElementById('bar');
            iw: innerWidth, ih: innerHeight, rows, h: Math.round(b.getBoundingClientRect().height), mainH: Math.round(m.height), mainB: m.bottom,
            ids: vis.map(e => e.id || e.className) }; }'''
 VIEWER = ['roomChip', 'penChip', 'reqPen', 'fit', 'stl', 'layout', 'fs', 'leave']
-HOLDER_ONLY = ['startOver', 'draw', 'erase', 'type', 'move', 'black', 'red', 'undo', 'clear', 'thick', 'go', 'freeze']
+HOLDER_ONLY = ['startOver', 'photo', 'open', 'paste', 'draw', 'erase', 'type', 'move', 'black', 'red', 'undo', 'clear', 'thick', 'go', 'freeze']
 
 
 def bar_fits(pg, tag):
@@ -85,6 +85,41 @@ def bar_ids(b):
     return ['thick' if i == 'thick' else i for i in b['ids']]
 
 
+def make_fixtures():
+    """Test files made at run time: a small PNG, a big noisy (photo-like) PNG, a 1-page and a 2-page PDF."""
+    import struct, tempfile, zlib
+    d = tempfile.mkdtemp(prefix='napkin_bg_')
+    def png(w, h, rows):
+        def chunk(t, b): return struct.pack('>I', len(b)) + t + b + struct.pack('>I', zlib.crc32(t + b) & 0xffffffff)
+        raw = b''.join(b'\x00' + rows(y) for y in range(h))
+        return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw, 6)) + chunk(b'IEND', b'')
+    def pdf(squares):   # one page per square x (400 x 300 pt pages, a black 100 pt square at x, y 50)
+        objs = ['<< /Type /Catalog /Pages 2 0 R >>', None]
+        kids = []
+        for sx in squares:
+            content = ('0 0 0 rg %d 50 100 100 re f' % sx).encode()
+            kids.append(len(objs) + 1)
+            objs.append('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 300] /Contents %d 0 R >>' % (len(objs) + 2))
+            objs.append(b'<< /Length %d >>\nstream\n' % len(content) + content + b'\nendstream')
+        objs[1] = '<< /Type /Pages /Kids [%s] /Count %d >>' % (' '.join('%d 0 R' % k for k in kids), len(kids))
+        out, offs = bytearray(b'%PDF-1.4\n'), []
+        for i, o in enumerate(objs, 1):
+            offs.append(len(out))
+            out += b'%d 0 obj\n' % i + (o if isinstance(o, bytes) else o.encode()) + b'\nendobj\n'
+        x = len(out)
+        out += b'xref\n0 %d\n0000000000 65535 f \n' % (len(objs) + 1) + b''.join(b'%010d 00000 n \n' % o for o in offs)
+        out += b'trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n' % (len(objs) + 1, x)
+        return bytes(out)
+    f = {'png': os.path.join(d, 'drawing.png'), 'noise': os.path.join(d, 'photo.png'),
+         'pdf1': os.path.join(d, 'one_page.pdf'), 'pdf2': os.path.join(d, 'two_pages.pdf')}
+    open(f['png'], 'wb').write(png(300, 200, lambda y: (b'\x20\x40\xe0' if y < 40 else b'\xff\xff\xff') * 300))
+    open(f['noise'], 'wb').write(png(2400, 1800, lambda y: os.urandom(2400 * 3)))
+    open(f['pdf1'], 'wb').write(pdf([50]))
+    open(f['pdf2'], 'wb').write(pdf([60, 250]))
+    return f
+
+
+FIX = make_fixtures()
 srv = subprocess.Popen([sys.executable, '-m', 'http.server', str(PORT), '--bind', '127.0.0.1'], cwd=ROOT,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(1.2)
@@ -240,6 +275,142 @@ try:
         check(pg.evaluate('Object.keys(window.__remote.people).length') == 2 and pg.evaluate(R + '.canDraw()') and room_now.get('reqn', 0) >= 2, 'same people, pen stays put, request count kept')
         check(len(dialogs) == nd, 'no browser alert or confirm used')
 
+        log('4d. background drawing: Photo, Open (picture, PDF), Paste, Set scale, Make it 3D, Remove, Start over')
+        BGPX = '''async (pts) => { const im = new Image(); im.src = window.__remote.bg.src; await im.decode();
+            const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
+            const x = c.getContext('2d', {willReadFrequently: true}); x.drawImage(im, 0, 0);
+            return pts.map(p => Array.from(x.getImageData(p[0], p[1], 1, 1).data.slice(0, 3))); }'''
+        dark = lambda px: max(px) < 80
+        light = lambda px: min(px) > 200
+        def bgsrc(): return pg.evaluate('(window.__oldBg = window.__remote.bg ? window.__remote.bg.src : null, 1)')   # remember the whole picture text
+        def wait_bg_change(old, t=20): return wait_until(pg, 'window.__remote.bg && window.__remote.bg.src !== window.__oldBg', t)
+        def pick(btn, path):
+            with pg.expect_file_chooser() as fc:
+                pg.click(btn)
+            fc.value.set_files(path)
+        check(all(pg.is_visible('#' + i) for i in ('photo', 'open', 'paste')) and pg.is_hidden('#setScale') and pg.is_hidden('#removeBg'),
+              'pen holder: Photo, Open, Paste on the bar; Set scale and Remove only once there is a drawing')
+        check(pg.get_attribute('#photoIn', 'accept') == 'image/*' and pg.get_attribute('#photoIn', 'capture') == 'environment',
+              'Photo opens the camera on phones (accept image/*, capture environment); a file picker on desktop')
+        # Photo: a big, noisy (photo-like) picture
+        pick('#photo', FIX['noise'])
+        check(wait_until(pg, 'window.__remote.bg && window.__remote.bg.w > 0', 20), 'Photo: the picture reaches the other device')
+        bg = pg.evaluate('(() => { const b = window.__remote.bg; return {w: b.w, h: b.h, x: b.x, y: b.y, s: b.s, len: b.src.length, jpg: b.src.startsWith("data:image/jpeg")}; })()')
+        check(bg['jpg'] and bg['w'] == 1600 and bg['h'] == 1200, 'stored as JPEG, 2400 x 1800 shrunk to %d x %d' % (bg['w'], bg['h']))
+        check(bg['len'] < 4500000, 'noisy photo stays under the size cap (%d characters)' % bg['len'])
+        vw = pg.evaluate('NAPKIN_DEBUG.view()'); pw, ph_ = pg.evaluate('[pad.clientWidth, pad.clientHeight]')
+        X0, Y0 = -vw['x'] / vw['s'], -vw['y'] / vw['s']; X1, Y1 = X0 + pw / vw['s'], Y0 + ph_ / vw['s']
+        bx1, by1 = bg['x'] + bg['w'] * bg['s'], bg['y'] + bg['h'] * bg['s']
+        check(bg['x'] >= X0 - 1 and bg['y'] >= Y0 - 1 and bx1 <= X1 + 1 and by1 <= Y1 + 1 and (bx1 - bg['x'] > 0.9 * (X1 - X0) or by1 - bg['y'] > 0.9 * (Y1 - Y0)),
+              'no scale yet: it fills the visible sketch area')
+        check(pg.is_visible('#setScale') and pg.is_visible('#removeBg'), 'Set scale and Remove background appear')
+        check(wait_until(pg, 'NAPKIN_DEBUG.bg() && NAPKIN_DEBUG.bg().w === 1600', 10), 'the pen holder sees it under the sketch')
+        pg.click('#erase'); ex, ey = pad_xy(pg, 0.5, 0.5); pg.mouse.click(ex, ey); pg.mouse.click(ex + 30, ey + 10); pg.click('#draw')
+        check(pg.evaluate('!!window.__remote.bg'), 'the eraser does not touch the background')
+        shot(pg, 'desk_5a_photo')
+        # Open: a small PNG (never enlarged)
+        old = bgsrc(); pick('#open', FIX['png'])
+        check(wait_bg_change(old) and pg.evaluate('window.__remote.bg.w') == 300 and pg.evaluate('window.__remote.bg.h') == 200, 'Open PNG: 300 x 200 kept at its size')
+        px = pg.evaluate(BGPX, [[150, 20], [150, 100]])
+        check(px[0][2] > 150 and px[0][0] < 100 and light(px[1]), 'the picture is right (blue band on top, white below): %s' % px)
+        # Open: a 1-page PDF
+        old = bgsrc(); pick('#open', FIX['pdf1'])
+        check(wait_bg_change(old, 40), 'Open PDF: page 1 reaches the other device (pdf.js %s)' % pg.text_content('#status')[:60])
+        check(pg.evaluate('window.__remote.bg.w') == 1600 and pg.evaluate('window.__remote.bg.h') == 1200, 'PDF page drawn with its long side at 1600 px')
+        px = pg.evaluate(BGPX, [[400, 800], [1200, 800]])
+        check(dark(px[0]) and light(px[1]), 'PDF page 1 drawn (square on the left): %s' % px)
+        check(pg.is_hidden('#pages'), 'a 1-page PDF asks no page number')
+        # Open: a 2-page PDF -> pick page 2
+        old = bgsrc(); pick('#open', FIX['pdf2'])
+        check(wait_bg_change(old, 40) and wait_until(pg, '!document.getElementById("pages").hidden', 10) and '2 pages' in pg.text_content('#pmsg'),
+              '2-page PDF: page 1 shows, and it asks which page (%s)' % pg.text_content('#pmsg'))
+        shot(pg, 'desk_5b_pdf_pages')
+        old = bgsrc(); pg.fill('#pnum', '2'); pg.click('#pgo')
+        check(wait_bg_change(old, 20) and pg.is_hidden('#pages'), 'page 2 picked')
+        px = pg.evaluate(BGPX, [[400, 800], [1200, 800]])
+        check(light(px[0]) and dark(px[1]), 'PDF page 2 drawn (square on the right): %s' % px)
+        # Paste: Ctrl+V of a picture (a clipboard event carrying an image file)
+        old = bgsrc()
+        pg.evaluate('''async () => { const c = document.createElement('canvas'); c.width = 120; c.height = 80; const x = c.getContext('2d');
+            x.fillStyle = '#e00000'; x.fillRect(0, 0, 120, 80); const b = await new Promise(r => c.toBlob(r, 'image/png'));
+            const dt = new DataTransfer(); dt.items.add(new File([b], 'grab.png', {type: 'image/png'}));
+            document.dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true})); }''')
+        check(wait_bg_change(old) and pg.evaluate('window.__remote.bg.w') == 120, 'Ctrl+V of a screen grab becomes the background')
+        px = pg.evaluate(BGPX, [[60, 40]])
+        check(px[0][0] > 180 and px[0][1] < 80, 'pasted picture is right (red): %s' % px)
+        pg.click('#type'); pg.keyboard.press('Control+v'); pg.wait_for_timeout(300)
+        check('V' not in pg.text_content('#kshow'), 'Ctrl+V in Type mode does not type a "V"')
+        pg.click('#draw')
+        # Paste button: blocked by the browser, then allowed
+        ctx.clear_permissions()
+        pg.evaluate('document.getElementById("status").textContent = ""')
+        pg.click('#paste')
+        check(wait_until(pg, '/will not let the page read the clipboard/.test(document.getElementById("status").textContent)', 10),
+              'Paste button, clipboard blocked: clear message (%s)' % pg.text_content('#status')[:80])
+        ctx.grant_permissions(['clipboard-read', 'clipboard-write'], origin=BASE.rstrip('/'))
+        wrote = pg.evaluate('''async () => { try { const c = document.createElement('canvas'); c.width = 90; c.height = 60; const x = c.getContext('2d');
+            x.fillStyle = '#00b000'; x.fillRect(0, 0, 90, 60); const b = await new Promise(r => c.toBlob(r, 'image/png'));
+            await navigator.clipboard.write([new ClipboardItem({'image/png': b})]); return 'ok'; } catch (e) { return String(e); } }''')
+        old = bgsrc(); pg.click('#paste')
+        check(wrote == 'ok' and wait_bg_change(old, 10) and pg.evaluate('window.__remote.bg.w') == 90, 'Paste button with clipboard allowed: the picture becomes the background (%s)' % wrote)
+        ctx.clear_permissions()
+        # Set scale: tap 2 points, type 50 mm
+        pg.evaluate('window.__napkinRoom.setBg({src: window.__remote.bg.src, x: 0, y: 0, s: 3, w: 90, h: 60})')
+        wait_until(pg, 'window.__remote.bg.s === 3', 5)
+        pg.click('#setScale')
+        check(pg.evaluate('NAPKIN_DEBUG.scaling()') == [] and 'tap 2 points' in pg.text_content('#status') and 'go' in pg.get_attribute('#setScale', 'class'), 'Set scale: lit up, asks for 2 taps')
+        ns0 = pg.evaluate('Object.keys(window.__remote.strokes).length')
+        ax, ay = pad_xy(pg, 0.25, 0.5); bx, by = pad_xy(pg, 0.65, 0.5)
+        pg.mouse.click(ax, ay); pg.mouse.click(bx, by)
+        P = pg.evaluate('NAPKIN_DEBUG.scaling()')
+        check(len(P) == 2 and pg.is_visible('#keys') and pg.is_visible('#kok') and pg.evaluate('Object.keys(window.__remote.strokes).length') == ns0,
+              'two taps picked (not drawn); keypad with OK opens')
+        shot(pg, 'desk_5c_scale')
+        pg.click('#kpad button[data-k="5"]'); pg.click('#kpad button[data-k="0"]'); pg.click('#kpad button[data-k="mm"]'); pg.click('#kok')
+        import math
+        dw = math.hypot(P[1][0] - P[0][0], P[1][1] - P[0][1]); want = 3 * 50 * 4 / dw
+        b2 = pg.evaluate('window.__remote.bg')
+        check(wait_until(pg, 'window.__remote.bg.sc', 5) and abs(b2['s'] - want) < 1e-6, 'scale set for everyone: s %.4f (expected %.4f), marked as true scale' % (b2['s'], want))
+        u0 = ((P[0][0] - 0) / 3, (P[0][1] - 0) / 3)
+        check(abs(b2['x'] + u0[0] * b2['s'] - P[0][0]) < 1 and abs(b2['y'] + u0[1] * b2['s'] - P[0][1]) < 1, 'the first point stays on the same spot of the drawing')
+        check(pg.is_hidden('#keys') and pg.evaluate('NAPKIN_DEBUG.scaling()') is None and pg.evaluate('NAPKIN_DEBUG.mode()') == 'draw', 'back to Draw after OK')
+        # Make it 3D over the drawing: composite + "markup over drawing"
+        pg.click('#red')
+        x1, y1 = pad_xy(pg, 0.3, 0.3); pg.mouse.move(x1, y1); pg.mouse.down(); pg.mouse.move(x1 + 90, y1 + 40, steps=8); pg.mouse.up()
+        pg.click('#black')
+        raw0 = pg.evaluate('JSON.stringify(window.__remote.raw)'); tag0 = pg.evaluate('NAPKIN_DEBUG.viewTag()')
+        n0 = pg.evaluate('window.__napkinFakeStore.get("napkin/rooms/%s/reqn")' % code)
+        pg.click('#go')
+        check(wait_until(pg, 'window.__napkinFakeStore.get("napkin/rooms/%s/reqn") === %d' % (code, n0 + 1), 10), 'Make it 3D with a drawing sends request %d' % (n0 + 1))
+        dreq = pg.evaluate('(() => { const r = window.__napkinFakeStore.get("napkin/rooms/%s/req/%d"); return {type: r.type, png: r.png.slice(0, 22), len: r.png.length, j: JSON.parse(r.j), jl: r.j.length}; })()' % (code, n0 + 1))
+        j = dreq['j']
+        check(dreq['type'] == 'markup' and j['over'] == 'drawing' and dreq['png'] == 'data:image/png;base64,', 'type markup, flag "over: drawing", PNG picture')
+        check(j['png_px_per_mm'] == 4 and j['background']['scale_set'] and j['strokes'][0]['c'] == 'r' and dreq['jl'] < 20000,
+              'composite at 1:1 (4 px = 1 mm), scale flag, red mark; no background picture in the text (%d chars)' % dreq['jl'])
+        bx0, by0 = j['origin_px']; bgj = j['background']
+        check(bx0 <= bgj['x'] and by0 <= bgj['y'] and bx0 + j['image_w'] >= bgj['x'] + bgj['w'] * bgj['s'] - 1, 'the picture frame holds the whole drawing (%d x %d px)' % (j['image_w'], j['image_h']))
+        check(pg.evaluate('JSON.stringify(window.__remote.raw)') == raw0 and pg.evaluate('NAPKIN_DEBUG.viewTag()') == tag0, 'no gray 3D shape made from the redlines')
+        # size cap: a noisy photo blown up by Set scale still sends under the database limit
+        old = bgsrc(); pick('#photo', FIX['noise']); wait_bg_change(old)
+        pg.click('#setScale'); pg.mouse.click(ax, ay); pg.mouse.click(bx, by)
+        for k_ in '2000': pg.click('#kpad button[data-k="%s"]' % k_)
+        pg.keyboard.press('Enter')
+        check(wait_until(pg, 'window.__remote.bg.sc', 5), 'Enter on the keyboard also sets the scale')
+        pg.click('#go')
+        check(wait_until(pg, 'window.__napkinFakeStore.get("napkin/rooms/%s/reqn") === %d' % (code, n0 + 2), 30), 'a huge marked-up photo is still sent')
+        big = pg.evaluate('(() => { const r = window.__napkinFakeStore.get("napkin/rooms/%s/req/%d"); const j = JSON.parse(r.j); return {len: r.png.length, k: j.png_px_per_mm, w: j.image_w, h: j.image_h}; })()' % (code, n0 + 2))
+        check(big['len'] < 5000000 and big['k'] < 4 and max(big['w'], big['h']) <= 4000, 'size cap: picture %d characters (< 5,000,000), %.2f px per mm, %d x %d px' % (big['len'], big['k'], big['w'], big['h']))
+        shot(pg, 'desk_5d_scaled')
+        # Remove background; Start over also clears it
+        nmarks = pg.evaluate('window.__remote.strokeList().length')
+        pg.click('#removeBg')
+        check(wait_until(pg, '!window.__remote.bg', 5) and pg.evaluate('window.__remote.strokeList().length') == nmarks and pg.is_hidden('#setScale'), 'Remove background: gone for everyone, marks stay')
+        pick('#open', FIX['png']); wait_until(pg, '!!window.__remote.bg', 20)
+        pg.click('#startOver'); pg.click('#cyes')
+        check(wait_until(pg, '!window.__remote.bg && !window.__remote.strokeList().length', 5) and not pg.evaluate('window.__napkinFakeStore.get("napkin/rooms/%s/bg")' % code), 'Start over clears the background too')
+        check(pg.evaluate('!window.__remote.canDraw()') and pg.evaluate('(() => { try { window.__remote.setBg({src: "data:,", s: 1}); return "no error"; } catch (e) { return e.message; } })()') == 'nopen',
+              'without the pen another device cannot set the background')
+
         log('5. pass the pen')
         pg.click('#penChip'); pg.click('#plist button:has-text("Remote Two")')
         check(pg.evaluate('window.__remote.canDraw()') and pg.text_content('#penChip') == 'Pen: Remote Two \u00b7 2 here', 'pen passed by name')
@@ -362,6 +533,12 @@ try:
         check(lb['y'] + lb['height'] <= rb['y'] + 1 and lb['width'] > 380 and rb['height'] > 200, 'portrait: sketch on top, 3D below')
         b = bar_fits(pp, '390 px phone, pen holder')
         check(all(i in bar_ids(b) for i in HOLDER_ONLY + ['leave', 'fs']), '390 px: every holder button on screen (%d rows)' % b['rows'])
+        pp.evaluate('window.__napkinRoom.setBg({src: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC", x: 0, y: 0, s: 100, w: 1, h: 1})')
+        wait_until(pp, '!document.getElementById("setScale").hidden', 5)
+        b = bar_fits(pp, '390 px phone, pen holder with a drawing')
+        check(all(i in bar_ids(b) for i in HOLDER_ONLY + ['setScale', 'removeBg', 'leave', 'fs']), '390 px with a drawing: Set scale and Remove on screen too (%d rows)' % b['rows'])
+        shot(pp, 'phone_1b_bg_bar')
+        pp.evaluate('window.__napkinRoom.clearBg()')
         check(pp.evaluate('document.documentElement.scrollHeight <= innerHeight + 1'), 'nothing hangs off the bottom of the screen')
         pp.click('#type')
         kb = pp.locator('#keys').bounding_box()
@@ -405,8 +582,8 @@ try:
         c2 = br.new_context(viewport={'width': 1000, 'height': 700})
         sp = c2.new_page(); watch(sp, 'sw')
         sp.goto('http://localhost:%d/index.html' % PORT, wait_until='load')
-        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v2")', 20)
-        check(ok, 'service worker cached the app as napkin-v2')
+        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v3")', 20)
+        check(ok, 'service worker cached the app as napkin-v3')
         check(sp.evaluate('fetch("manifest.webmanifest").then(r => r.json()).then(m => m.display)') == 'fullscreen', 'manifest asks for full screen')
 
         log('10. INFO: the real database before the rules are added')
