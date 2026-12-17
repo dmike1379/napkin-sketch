@@ -477,6 +477,45 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   const ps = N.pipSize(100, 80, 120, 90);
   check(ps.w === N.PIP_MIN_W && ps.h === N.PIP_MIN_H, 'a tiny work area: the minimum size still wins');
 
+  console.log('8h. holes (N-64): sizes, callouts, the request list');
+  const h_hT = N.holeOk({ k: 't', s: 'M5', x: 10.4, y: 20, g: 'a', t: 1 });
+  check(h_hT && N.holeDia(h_hT) === 4.2 && N.holeName(h_hT) === 'M5x0.8' && N.holeDepthText(h_hT) === 'THRU', 'tapped M5: 4.2 tap drill, M5x0.8, THRU by default');
+  const h_hC = N.holeOk({ k: 'c', s: 'M6', d: '12', x: 0, y: 0 });
+  check(N.holeDia(h_hC) === 6.6 && N.holeName(h_hC) === 'Ø6.6 CLEARANCE M6' && N.holeDepthText(h_hC) === 'x 12 DEEP', 'clearance M6: 6.6 normal fit, typed depth 12');
+  const h_hW = N.holeOk({ k: 'w', s: '8', f: 's', x: 0, y: 0 }), h_hW2 = N.holeOk({ k: 'w', s: '8', x: 0, y: 0 });
+  check(N.holeDia(h_hW) === 8 && /SLIP FIT/.test(N.holeName(h_hW)) && /PRESS FIT H7 REAMED/.test(N.holeName(h_hW2)), 'dowel 8: slip fit, or press fit H7 reamed by default');
+  check(N.holeOk({ k: 't', s: 'M7', x: 0, y: 0 }) === null && N.holeOk({ k: 'w', s: 'M5', x: 0, y: 0 }) === null && N.holeOk({ k: 'q', s: 'M5', x: 0, y: 0 }) === null, 'unknown size or kind: refused');
+  check(N.holeOk({ k: 't', s: 'M5', d: 'thru', x: 0, y: 0 }).d === '', 'typed "thru" = THRU');
+  check(['M3', 'M4', 'M5', 'M6', 'M8', 'M10'].every(m => N.HOLE_TAP[m] && N.HOLE_CLEAR[m]) && N.HOLE_TAP.M10[0] === 1.5 && N.HOLE_TAP.M8[0] === 1.25, 'coarse pitches M3-M10');
+  const h_grp = [0, 1, 2, 3].map(i => Object.assign(N.holeOk({ k: 't', s: 'M5', x: i * 40, y: 0, g: 'g1', t: i + 1 }), { id: 'h' + i }));
+  h_grp.push(Object.assign(N.holeOk({ k: 'c', s: 'M4', x: 0, y: 80, g: 'h_g2', t: 9 }), { id: 'h9' }));
+  let h_co = N.holeCallouts(h_grp);
+  check(h_co.length === 2 && h_co[0].text === '4X M5x0.8 THRU' && h_co[1].text === 'Ø4.5 CLEARANCE M4 THRU', 'identical holes in one go: one callout with a count (' + h_co.map(c => c.text).join(' | ') + ')');
+  const h_g2 = h_grp.slice(); h_g2[2] = Object.assign({}, h_g2[2], { s: 'M6' });
+  check(N.holeCallouts(h_g2).map(c => c.text).join('|') === '3X M5x0.8 THRU|M6x1 THRU|Ø4.5 CLEARANCE M4 THRU', 'a group with one odd hole splits by what they are');
+  const hpl = N.holesPayload(h_grp.concat([Object.assign(N.holeOk({ k: 'w', s: '6', f: 'p', d: '10', x: 400, y: 200, g: 'g3', t: 20 }), { id: 'hw' })]));
+  check(hpl.length === 6 && hpl[0].type === 'tapped' && hpl[0].thread === 'M5x0.8' && hpl[0].depth === 'THRU' && hpl[0].fit === null && hpl[0].group === 'g1' && hpl[1].x_mm === 10, 'request list: tapped thread, THRU, group, x_mm = px / 4');
+  check(hpl[5].type === 'dowel' && hpl[5].size === 'Ø6' && hpl[5].fit === 'press_h7_reamed' && hpl[5].depth === 10 && hpl[5].x_mm === 100 && hpl[5].y_mm === 50 && hpl[4].fit === 'normal', 'dowel: size, press fit, depth 10 as a number; clearance fit normal');
+  check(N.holeHit(h_grp[1], [42, 3], 1) && !N.holeHit(h_grp[1], [70, 0], 1), 'tap near a hole hits it; elsewhere not');
+  const h_ext = N.holeExtent(h_grp, 18);
+  check(h_ext.length >= 10 && Math.max(...h_ext.map(p => p[0])) > 120, 'the 1:1 picture frame takes in the holes and the callouts');
+
+  console.log('8i. remember my view (N-63): small prefs the database accepts');
+  const vwp = N.viewPrefs({ room: 'ABCD', cam: { p: [12.345, -60.06, 80], t: [1, 2, 3.04] }, split: 42.26, pip: { on: true, big: 'right', box: { x: 10.4, y: 20, w: 300, h: 200 } },
+    kb: { float: true, x: 5, y: 6, w: 420, h: 360 }, chat: false, ftree: true });
+  check(vwp.room === 'ABCD' && vwp.cam === '12.3,-60.1,80,1,2,3' && vwp.split === 42.3 && vwp.pip === '1,R,10,20,300,200' && vwp.kb === '1,5,6,420,360' && vwp.chat === false && vwp.ftree === true, 'packed: ' + JSON.stringify(vwp));
+  check(N.prefsOk(vwp) && Object.keys(vwp).every(k => N.PREF_KEY_RE.test(k)), 'every key and value fits the rule (keys A-Z 0-9 _, text <= 200)');
+  const p_big = N.viewPrefs({ cam: { p: [123456.78, -123456.78, 123456.78], t: [123456.78, -123456.78, 123456.78] }, pip: { on: true, big: 'left', box: { x: 99999, y: 99999, w: 99999, h: 99999 } } });
+  check(N.prefsOk(p_big) && p_big.cam.length <= 200, 'even huge numbers stay under 200 characters');
+  check(!N.prefsOk({ 'bad-key': 1 }) && !N.prefsOk({ x: 'y'.repeat(201) }) && !N.prefsOk({ x: { a: 1 } }), 'prefsOk refuses a bad key, long text, an object');
+  const p_rp = N.readPrefs(vwp);
+  check(p_rp.room === 'ABCD' && p_rp.cam.p[0] === 12.3 && p_rp.cam.t[2] === 3 && p_rp.split === 42.3 && p_rp.pip.on && p_rp.pip.big === 'right' && p_rp.pip.box.w === 300 && p_rp.kb.float && p_rp.kb.w === 420 && p_rp.chat === false && p_rp.ftree === true, 'read back the same view');
+  const rdk = N.readPrefs({ pip: '0,L' });
+  check(rdk.pip && !rdk.pip.on && rdk.pip.box === null && rdk.room === null && rdk.cam === null, 'docked PiP, nothing else saved: the rest stays null');
+  const p_junk = N.readPrefs({ room: 'abc', cam: '1,2,x,4,5,6', split: 99, pip: '2,Q', kb: '1,2', chat: 'yes' });
+  check(Object.keys(p_junk).every(k => p_junk[k] === null), 'odd saved values are ignored');
+  check(Object.keys(N.readPrefs(null)).every(k => N.readPrefs(null)[k] === null), 'no prefs at all: nothing restored');
+
   console.log('8e. dimensions in the shared room');
   const f = new N.FakeStore();
   const fa = await N.openRoom(f.client(), { mode: 'start', me: { id: 'dA', name: 'Ann' }, TS: N.FAKE_TS });
@@ -522,6 +561,43 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   fa.addDim({ k: 'h', p: [[0, 0], [40, 0]], q: [20, -40] });
   await fa.startOver();
   check(!fb.dimList().length && !f.get('napkin/rooms/' + fa.code + '/dm'), 'Start over removes every dim for everyone');
+  console.log('8j. holes and label edits in the shared room');
+  const hid = fa.addHole({ k: 't', s: 'M5', f: 'p', d: '', x: 40.4, y: 80, g: 'G1' });
+  fa.addHole({ k: 't', s: 'M5', d: '', x: 80, y: 80, g: 'G1' });
+  check(hid && fb.holeList().length === 2 && fb.holes[hid].x === 40 && fb.holes[hid].s === 'M5', 'new holes reach the other device (whole px)');
+  const hraw = f.get('napkin/rooms/' + fa.code + '/ho/' + hid);
+  check(hraw.k === 't' && hraw.g === 'G1' && !('d' in hraw) && !('f' in hraw), 'stored small: no depth (THRU) and no fit for a tapped hole');
+  check(N.holeCallouts(fb.holeList())[0].text === '2X M5x0.8 THRU', 'the other device shows one callout: 2X');
+  let herr = null; try { fb.addHole({ k: 't', s: 'M5', x: 0, y: 0, g: 'x' }); } catch (x) { herr = x.message; }
+  check(herr === 'nopen', 'without the pen no holes can be added');
+  check(fa.addHole({ k: 't', s: 'M9', x: 0, y: 0 }) === null, 'a size that is not offered is refused');
+  fa.setHoleGroup('G1', { k: 'w', s: '6', f: 's', d: '8' });
+  check(fb.holeList().every(h => h.k === 'w' && h.s === '6' && h.f === 's' && h.d === '8') && N.holeCallouts(fb.holeList())[0].text === '2X Ø6 DOWEL SLIP FIT x 8 DEEP', 'changing the group changes every hole in it');
+  fa.moveHole(hid, 44, 90);
+  check(fb.holes[hid].x === 44 && fb.holes[hid].y === 90, 'a moved hole moves for everyone');
+  const nhq = await fa.makeIt3D({ png: 'data:image/png;base64,xx', px_per_mm: 4, depth: 5, strokes: [], labels: [], raw_spec: {}, holes: N.holesPayload(fa.holeList()) });
+  const jh = JSON.parse(f.get('napkin/rooms/' + fa.code + '/req/' + nhq).j);
+  check(jh.holes.length === 2 && jh.holes[0].type === 'dowel' && jh.holes[0].depth === 8 && jh.holes[0].group === 'G1', 'Make it 3D request carries the holes');
+  const nhq2 = await fa.makeIt3D({ type: 'markup', over: 'drawing', png: 'data:image/png;base64,xx', image_w: 10, image_h: 10, strokes: [], labels: [], holes: N.holesPayload(fa.holeList()) });
+  const nhq3 = await fa.makeIt3D({ type: 'markup', png: 'data:image/png;base64,xx', image_w: 10, image_h: 10, strokes: [], labels: [], holes: N.holesPayload(fa.holeList()) });
+  check(JSON.parse(f.get('napkin/rooms/' + fa.code + '/req/' + nhq2).j).holes.length === 2 && !('holes' in JSON.parse(f.get('napkin/rooms/' + fa.code + '/req/' + nhq3).j)), 'marks over a drawing carry holes; marks on a frozen still do not');
+  fa.erase([], [], 's', [], [hid]);
+  check(fb.holeList().length === 1, 'the eraser removes one hole');
+  fa.undo('s');
+  check(fb.holeList().length === 0, 'Undo takes the newest hole back');
+  fa.addHole({ k: 'c', s: 'M3', x: 0, y: 0, g: 'G2' });
+  fa.clear('s');
+  check(fb.holeList().length === 0, 'Clear removes the holes too');
+  fa.addHole({ k: 'c', s: 'M3', x: 0, y: 0, g: 'G2' });
+  await fa.startOver();
+  check(fb.holeList().length === 0, 'Start over removes the holes too');
+  const lid = fa.addLabel('BOLT', 10, 10, 24, 'k', 's');
+  fa.setLabelText(lid, 'BOLT M6', 's');
+  check(fb.labels[lid].text === 'BOLT M6', 'a label changed in place reaches the other device');
+  herr = null; try { fb.setLabelText(lid, 'X', 's'); } catch (x) { herr = x.message; }
+  check(herr === 'nopen' && fb.labels[lid].text === 'BOLT M6', 'without the pen a label cannot be changed');
+  fa.setLabelText(lid, '   ', 's');
+  check(!fb.labels[lid], 'emptied: the label is removed');
   await fa.leave(); await fb.leave();
 
   { console.log('10. sign-in and history (N-56)');
@@ -591,7 +667,7 @@ const tick = () => new Promise(r => setTimeout(r, 0));
 
   if (process.argv.includes('--next') && fs.existsSync(NEXT)) {
     require(NEXT);
-    console.log('9. engineering 3-view drawing (pure math)');
+  console.log('9. engineering 3-view drawing (pure math)');
     const D = N.drawing3View(N.normalizeSpec({ name: 'spacer', parts: [{ type: 'extrude', circle: { cx: 0, cy: 0, r: 10 }, holes: [{ cx: 0, cy: 0, r: 3.2 }], depth: 30 }] }));
     check(D && near(D.size.w, 20) && near(D.size.h, 20) && near(D.size.d, 30), 'overall size 20 x 20 x 30 mm');
     check(D.holes.length === 1 && D.holes[0].label === 'Ø6.4 THRU', 'hole callout: ' + (D.holes[0] && D.holes[0].label));

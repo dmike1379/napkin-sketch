@@ -126,6 +126,7 @@ async function loadRecord() {
     if (!user) return;
     if (!rec) { signOut(); siMsg('Please sign in again.', true); return; }
     historyOk = true; userRec = rec;
+    applyPrefs(rec.prefs); prefsReady = true;
     $('recentBox').hidden = false; $('histBtn').disabled = false;
     if ($('hmsg').classList.contains('bad')) hMsg('');
     renderRecent();
@@ -160,6 +161,7 @@ async function signIn() {
 }
 function signOut() {
   user = null; userRec = null; histList = []; saveUser();
+  prefsReady = false; clearTimeout(prefsTimer); pendingCam = null; myView = {}; $('reopen').hidden = true;
   $('history').hidden = true; $('recent').textContent = ''; hMsg('');
   try { nameIn.value = (store && store.getItem(NAME_KEY)) || ''; } catch (e) { nameIn.value = ''; }
   showHome();
@@ -203,6 +205,53 @@ function notePart(r) {
   const u = user;
   getDb().then(({ db }) => N.notePartName(db, u, r.code, nm)).catch(() => { /* history only */ });
 }
+// "Remember my view" (N-63): signed in, the last room, the 3D camera, the divider, picture in picture, the keyboard and
+// the chat/feature folds go to users/<key>/prefs (small values only, see N.viewPrefs), 2 s after the last change.
+// After sign-in they come back on this device, and Start offers "Back to <last room>" (the camera returns there).
+// Signed out, each device keeps its own (localStorage) as before.
+let prefsReady = false, prefsTimer = 0, pendingCam = null, myView = {};
+function viewNow() {
+  const st = N.readPrefs(myView);
+  const o = { room: room ? room.code : st.room, cam: st.cam, split: lay.split, pip: { on: !!lay.pip, big: lay.big, box: lay.pipBox }, kb, chat: chatOpen, ftree: ftOpen };
+  if (room && model.children.length) o.cam = { p: cam.position.toArray(), t: controls.target.toArray() };
+  return N.viewPrefs(o);
+}
+function savePrefsSoon() {
+  if (!user || !prefsReady || !historyOk) return;
+  clearTimeout(prefsTimer); prefsTimer = setTimeout(flushPrefs, 2000);
+}
+function flushPrefs() {
+  clearTimeout(prefsTimer);
+  if (!user || !prefsReady || !historyOk) return Promise.resolve(false);
+  const u = user, o = viewNow();
+  myView = Object.assign({}, myView, o);
+  return getDb().then(({ db }) => N.savePrefs(db, u, o)).then(() => true, () => false);
+}
+function applyPrefs(prefs) {
+  const st = N.readPrefs(prefs);
+  myView = N.viewPrefs(Object.assign({}, st));
+  if (st.split !== null) lay.split = st.split;
+  if (st.pip) { lay.pip = st.pip.on; lay.big = st.pip.big; lay.pipBox = st.pip.box; }
+  if (st.split !== null || st.pip) applyLayout();
+  if (st.kb) { kb = Object.assign({ float: false, x: 0, y: 0, w: 420, h: 360 }, st.kb); kbApply(); try { if (store) store.setItem(KB_KEY, JSON.stringify(kb)); } catch (e) { /* ignore */ } }
+  if (st.chat !== null) { chatOpen = st.chat; try { if (store) store.setItem(CHAT_KEY, chatOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } showChat(); }
+  if (st.ftree !== null) { ftOpen = st.ftree; try { if (store) store.setItem(FT_KEY, ftOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } ftApply(); }
+  pendingCam = st.room && st.cam ? { code: st.room, p: st.cam.p, t: st.cam.t } : null;
+  const rb = $('reopen');
+  rb.hidden = !st.room;
+  if (st.room) {
+    const r = userRec && userRec.rooms && userRec.rooms[st.room], nm = r && typeof r.name === 'string' && r.name ? r.name : '';
+    rb.textContent = 'Back to ' + (nm ? nm + ' (' + st.room + ')' : 'room ' + st.room);
+    rb.dataset.code = st.room;
+  }
+}
+// the saved camera, once this room's model is up (a new model frames itself first)
+function camBack() {
+  if (!pendingCam || !room || pendingCam.code !== room.code || !model.children.length) return false;
+  cam.position.fromArray(pendingCam.p); controls.target.fromArray(pendingCam.t); cam.up.set(0, 0, 1); controls.update();
+  pendingCam = null; return true;
+}
+$('reopen').onclick = () => { if ($('reopen').dataset.code) rejoin($('reopen').dataset.code); };
 showHome();
 loadRecord();
 
@@ -221,7 +270,7 @@ async function enter(mode) {
     try { const u = new URL(location.href); u.searchParams.set('room', room.code); history.replaceState(null, '', u); } catch (e) { /* ignore */ }
     $('start').hidden = true; $('app').hidden = false;
     $('roomCode').textContent = room.code;
-    sizePad(); sizeView(); refreshAll();
+    sizePad(); sizeView(); refreshAll(); camBack(); savePrefsSoon();
     status(room.canDraw() ? `Room ${room.code} is ready. Share the code. You have the pen: draw a shape (grid = 10 mm).`
       : `Joined room ${room.code}. ${room.penName() || 'Someone'} has the pen. Pinch or wheel to zoom; drag to look around.`);
     if (room.reclaimed) status('Welcome back: the pen is yours again.');   // the pen came back while joining
@@ -242,6 +291,7 @@ $('startBtn').onclick = () => enter('start');
 $('joinBtn').onclick = () => enter('join');
 $('leave').onclick = async () => {
   if (!room) return;
+  flushPrefs();   // signed in: the last room and its view are saved now (not 2 s later)
   const r = room; room = null;
   try { await r.leave(); } catch (e) { /* ignore */ }
   setMode('draw');
@@ -345,15 +395,15 @@ function refreshPen() {
   const fr = !!room.frozen;
   $('go').hidden = fr; $('freeze').hidden = fr; $('send').hidden = !fr; $('unfreeze').hidden = !fr;
   // background drawing: add one any time on the sketch; Set scale and Remove only when there is one
-  for (const id of ['photo', 'open', 'paste', 'dim']) $(id).hidden = fr;   // dimensions belong to the hand sketch
-  if (fr && dimming) setMode('draw', true);
+  for (const id of ['photo', 'open', 'paste', 'dim', 'hole']) $(id).hidden = fr;   // dimensions and holes belong to the hand sketch
+  if (fr && (dimming || holing)) setMode('draw', true);
   $('setScale').hidden = $('removeBg').hidden = fr || !room.bg;
   if (scaling && (!mine || !room.bg || fr)) setMode('draw', true);
   if (lastPen !== null && lastPen !== room.pen) {
     if (mine) status('You have the pen now. Draw, type, move or erase.');
     else status((who || 'Nobody') + ' has the pen.');
   }
-  if (!mine && (erasing || typing || moving || dimming)) setMode('draw', true);
+  if (!mine && (erasing || typing || moving || dimming || holing || labelEdit)) setMode('draw', true);
   if (!mine) { cur = null; drag = null; $('confirm').hidden = true; $('pages').hidden = true; }
   lastPen = room.pen;
   if (!$('people').hidden) fillPeople();
@@ -427,13 +477,17 @@ $('roomChip').onclick = async () => {
 // sketch pad (v1, with strokes and labels kept in the room)
 // =====================================================================
 const pad = $('pad'), ctx = pad.getContext('2d');
-let drag = null, moving = false, cur = null, erasing = false, typing = false, typed = '';
+let drag = null, moving = false, cur = null, erasing = false, typing = false, typed = '', holeDraft = null;
 let scaling = null;                                 // "Set scale": {pts: [[x, y], ...]} while picking 2 points
 let penColor = 'k';                                // 'k' black, 'r' red (redline: "change this")
 // "Dim": dimension mode. dimKind: 's' Smart, 'h', 'v', 'a', 'r', 'd', 'g' (see logic.js). dimDraft: the drag being made;
 // dimPick: angle picks so far; dimEdit: the id of the dim whose value the keypad is typing
 let dimming = false, dimKind = 's', dimDraft = null, dimPick = null, dimEdit = null, snapCache = null;
 const DIM_INK = '#0a6cff', DIM_GREY = '#8a96a3';
+// "Hole": holing = the Hole tool is out; holeSet = what the next tap places; holeGroup = the callout group of this go
+// (identical holes placed in one go share one callout); holeEdit = the group being changed (tapped an existing hole);
+// holeDepth = the keypad is typing the depth. labelEdit: {id, layer} of a typed label being changed (tap a label)
+let holing = false, holeSet = { k: 't', s: 'M5', f: 'p', d: '' }, holeGroup = null, holeEdit = null, holeDepth = false, labelEdit = null;
 const v = { s: 1, x: 0, y: 0 };                    // screen = world * s + (x, y). World px: 4 px = 1 mm
 // which layer the left pane shows: 's' the hand sketch, or 'f' marks on a frozen still of the 3D view
 const layer = () => (room && room.frozen ? 'f' : 's');
@@ -444,7 +498,12 @@ function strokes() {
 }
 function labels() {
   if (!room) return [];
-  return room.labelList(layer()).map(L => (drag && drag.kind === 'l' && drag.id === L.id) ? Object.assign({}, L, { x: drag.x, y: drag.y }) : L);
+  return room.labelList(layer()).map(L => (drag && drag.kind === 'l' && drag.id === L.id) ? Object.assign({}, L, { x: drag.x, y: drag.y })
+    : (labelEdit && labelEdit.id === L.id && typed) ? Object.assign({}, L, { text: typed }) : L);   // a label being changed shows the new text
+}
+function holes() {
+  if (!room || layer() !== 's') return [];
+  return room.holeList().map(h => (drag && drag.kind === 'h' && drag.id === h.id) ? Object.assign({}, h, { x: drag.x, y: drag.y }) : h);
 }
 function dims() {
   if (!room || layer() !== 's') return [];
@@ -471,7 +530,7 @@ function sizePad() {
   pad.width = Math.max(1, r.width * d); pad.height = Math.max(1, r.height * d); redraw();
 }
 // bgp: the background drawing (under the grid and the marks), or null; D: dimensions (hand sketch only)
-function paint(c, view, w, h, dpr, S, L, pic, bgp, D) {
+function paint(c, view, w, h, dpr, S, L, pic, bgp, D, H) {
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   c.fillStyle = pic ? '#e9edf2' : '#fff'; c.fillRect(0, 0, w, h);
   c.setTransform(dpr * view.s, 0, 0, dpr * view.s, dpr * view.x, dpr * view.y);
@@ -489,7 +548,32 @@ function paint(c, view, w, h, dpr, S, L, pic, bgp, D) {
   for (let x = Math.floor(x0 / step) * step; x < x1; x += step) { c.strokeStyle = Math.round(x / step) % 5 ? '#e8eef5' : '#c9d6e6'; c.beginPath(); c.moveTo(x, y0); c.lineTo(x, y1); c.stroke(); }
   for (let y = Math.floor(y0 / step) * step; y < y1; y += step) { c.strokeStyle = Math.round(y / step) % 5 ? '#e8eef5' : '#c9d6e6'; c.beginPath(); c.moveTo(x0, y); c.lineTo(x1, y); c.stroke(); }
   c.globalAlpha = 1;
-  paintMarks(c, view, S, L, D);
+  paintMarks(c, view, S, L, D, H);
+}
+// holes, drafting style in blue: the hole circle, center lines past it, a 3/4 thread arc for a tapped hole,
+// and one callout per group ("4X M5x0.8 THRU") on a leader from its first hole
+const HOLE_Z = 18;
+function paintHoles(c, view, H) {
+  if (!H || !H.length) return;
+  const lw = Math.max(1.2 / Math.max(view.s, 0.01), 1.2);
+  c.save(); c.strokeStyle = DIM_INK; c.fillStyle = DIM_INK; c.lineWidth = lw; c.lineCap = 'butt';
+  for (const h of H) {
+    const r = N.holeDia(h) * PX_PER_MM / 2, R = N.holeMajor(h) * PX_PER_MM / 2, e = Math.max(R, r) + 6;
+    c.fillStyle = 'rgba(10,108,255,.08)'; c.beginPath(); c.arc(h.x, h.y, r, 0, 2 * Math.PI); c.fill(); c.stroke();
+    if (h.k === 't') { c.beginPath(); c.arc(h.x, h.y, R, 0, 1.5 * Math.PI); c.stroke(); }
+    if (h.k === 'w') { c.beginPath(); c.arc(h.x, h.y, r * 0.55, 0, 2 * Math.PI); c.stroke(); }
+    c.setLineDash([6, 3, 2, 3]); c.beginPath(); c.moveTo(h.x - e, h.y); c.lineTo(h.x + e, h.y); c.moveTo(h.x, h.y - e); c.lineTo(h.x, h.y + e); c.stroke(); c.setLineDash([]);
+  }
+  for (const co of N.holeCallouts(H)) {
+    const b = N.holeCalloutBox(co, HOLE_Z);
+    c.beginPath(); c.moveTo(b.lx, b.ly); c.lineTo(b.x, b.ty); c.stroke();
+    const AL = HOLE_Z * 0.55, dx = b.lx - b.x, dy = b.ly - b.ty, L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L, AW = HOLE_Z * 0.18;
+    c.fillStyle = DIM_INK; c.beginPath(); c.moveTo(b.lx, b.ly); c.lineTo(b.lx - ux * AL - uy * AW, b.ly - uy * AL + ux * AW); c.lineTo(b.lx - ux * AL + uy * AW, b.ly - uy * AL - ux * AW); c.closePath(); c.fill();
+    c.fillStyle = 'rgba(255,255,255,.92)'; c.fillRect(b.x, b.y, b.w, b.h);
+    c.fillStyle = DIM_INK; c.font = `600 ${HOLE_Z}px Consolas, monospace`; c.textAlign = 'left'; c.textBaseline = 'middle';
+    c.fillText(co.text, b.tx, b.ty);
+  }
+  c.restore();
 }
 // one dimension, engineering style: extension lines, dimension line with arrows, the value in a white box.
 // Blue when a value was typed (exact); the measured size in grey when not.
@@ -516,16 +600,18 @@ function paintDim(c, view, d, alpha) {
   c.restore();
 }
 // S: [{pts, c}], L: labels with c. Black or red.
-function paintMarks(c, view, S, L, D) {
+function paintMarks(c, view, S, L, D, H) {
   c.lineWidth = 3 / Math.max(1, view.s); c.lineCap = c.lineJoin = 'round';
   for (const st of S) { c.strokeStyle = INK[st.c] || INK.k; c.beginPath(); st.pts.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.stroke(); }
   for (const d of D || []) paintDim(c, view, d);
+  paintHoles(c, view, H);
+  c.lineWidth = 3 / Math.max(1, view.s); c.lineCap = c.lineJoin = 'round';
   c.textBaseline = 'middle';
   for (const lb of L) { c.fillStyle = TEXT[lb.c] || TEXT.k; c.font = `600 ${lb.size}px Consolas, monospace`; c.fillText(lb.text, lb.x, lb.y); }
 }
 function redraw() {
   const S = strokes().map(s => ({ pts: s.pts, c: s.c })); if (cur) S.push({ pts: cur, c: penColor });
-  paint(ctx, v, pad.clientWidth, pad.clientHeight, devicePixelRatio || 1, S, labels(), still(), layer() === 's' ? bgPic() : null, dims());
+  paint(ctx, v, pad.clientWidth, pad.clientHeight, devicePixelRatio || 1, S, labels(), still(), layer() === 's' ? bgPic() : null, dims(), holes());
   if (dimming) paintDimDraft();
   if (scaling && scaling.pts.length) {   // the points picked for "Set scale"
     const d = devicePixelRatio || 1, r = 10 / v.s, P = scaling.pts;
@@ -537,12 +623,13 @@ function redraw() {
 }
 // whole drawing at 1:1 scale, for the clean-up request (same scale whatever the zoom)
 function snapshot() {
-  const S = strokes().map(s => ({ pts: s.pts, c: s.c })), L = labels(), D = dims(), box = N.snapBox(S.map(s => s.pts).concat(D.map(N.dimExtent)), L);
+  const S = strokes().map(s => ({ pts: s.pts, c: s.c })), L = labels(), D = dims(), H = holes();
+  const box = N.snapBox(S.map(s => s.pts).concat(D.map(N.dimExtent)).concat(H.length ? [N.holeExtent(H, HOLE_Z)] : []), L);
   if (!box) return { png: pad.toDataURL('image/png'), px_per_mm: PX_PER_MM };
   let k = 1;
   const big = Math.max(box.w, box.h); if (big > 4000) k = 4000 / big;   // very large drawings: shrink, and say so
   const off = document.createElement('canvas'); off.width = Math.ceil(box.w * k); off.height = Math.ceil(box.h * k);
-  paint(off.getContext('2d'), { s: k, x: -box.x0 * k, y: -box.y0 * k }, off.width, off.height, 1, S, L, null, null, D);
+  paint(off.getContext('2d'), { s: k, x: -box.x0 * k, y: -box.y0 * k }, off.width, off.height, 1, S, L, null, null, D, H);
   return { png: off.toDataURL('image/png'), px_per_mm: PX_PER_MM * k, origin_px: [box.x0, box.y0] };
 }
 const toWorld = e => { const r = pad.getBoundingClientRect(); return [(e.clientX - r.left - v.x) / v.s, (e.clientY - r.top - v.y) / v.s]; };
@@ -552,8 +639,11 @@ const hitLabel = p => labels().slice().reverse().find(L => N.labelHit(L, p));
 const hitStroke = p => strokes().slice().reverse().find(s => N.strokeHit(s.pts, p, v.s));
 // a dimension touched at p: only on its value box (textOnly), or anywhere on it
 const hitDim = (p, textOnly) => dims().slice().reverse().find(d => { const h = N.dimHit(d, p, v.s); return textOnly ? h === 'text' : !!h; });
+const hitHole = p => holes().slice().reverse().find(h => N.holeHit(h, p, v.s));
 function eraseAt(p) {
   if (!room || !room.canDraw()) return;
+  const hIds = holes().filter(h => N.holeHit(h, p, v.s)).map(h => h.id);   // one hole at a time (its callout count drops)
+  if (hIds.length) { room.erase([], [], layer(), [], hIds.slice(-1)); return; }
   const sIds = strokes().filter(s => N.strokeHit(s.pts, p, v.s)).map(s => s.id);
   const lIds = labels().filter(L => N.labelHit(L, p)).map(L => L.id);
   const dIds = dims().filter(d => N.dimHit(d, p, v.s)).map(d => d.id);   // a whole dimension goes at once
@@ -573,18 +663,23 @@ pad.addEventListener('pointerdown', e => {
   // "Set scale": 2 taps on the drawing, then the keypad for the real distance.
   // A tap counts when the finger lifts, so a two-finger pinch to zoom in first does not leave a point.
   if (scaling) { if (scaling.pts.length < 2) scaling.down = { id: e.pointerId, p: toWorld(e) }; return; }
+  if (holing) { holeDraft = { id: e.pointerId, p0: toWorld(e), sx: e.clientX, sy: e.clientY }; return; }
   if (dimming) { const p = toWorld(e); dimDraft = { id: e.pointerId, p0: p, sx: e.clientX, sy: e.clientY, moved: false, a: snapAt(p), b: null, hit: hitDim(p, true) }; redraw(); return; }
-  { const p = toWorld(e), DT = moving && hitDim(p, true), L = !DT && (typing || moving) && hitLabel(p), S = moving && !DT && !L && hitStroke(p);
+  { const p = toWorld(e), HH = moving && hitHole(p);
+    if (HH) { drag = { kind: 'h', id: HH.id, x: HH.x, y: HH.y, last: p, layer: layer() }; return; }
+    const DT = moving && hitDim(p, true), L = !DT && (typing || moving) && hitLabel(p), S = moving && !DT && !L && hitStroke(p);
     const DL = moving && !DT && !L && !S && hitDim(p);
     if (DT || DL) { const d = DT || DL; drag = { kind: 'd', id: d.id, q: d.q.slice(), last: p, sx: e.clientX, sy: e.clientY, moved: false, text: !!DT, layer: layer() }; return; }
-    if (L) { drag = { kind: 'l', id: L.id, x: L.x, y: L.y, last: p, layer: layer() }; return; }
+    if (L) { drag = { kind: 'l', id: L.id, x: L.x, y: L.y, last: p, sx: e.clientX, sy: e.clientY, moved: false, layer: layer() }; return; }
     if (S) { drag = { kind: 's', id: S.id, pts: S.pts.map(q => [q[0], q[1]]), last: p, layer: layer() }; return; } }
   if (moving) return;
   if (typing) {
+    if (labelEdit) { applyLabelEdit(); return; }   // a tap off the label being changed: keep the change
     if (typed.trim()) { const [x, y] = toWorld(e); room.addLabel(typed, x, y, 24 / v.s, penColor, layer()); typed = ''; showTyped(); }
     return;
   }
   if (erasing) eraseAt(toWorld(e)); else cur = [toWorld(e)];
+  if (cur) cur.sx = e.clientX, cur.sy = e.clientY;
 });
 pad.addEventListener('pointermove', e => {
   if (!ptrs.has(e.pointerId)) return;
@@ -594,7 +689,7 @@ pad.addEventListener('pointermove', e => {
   if (ptrs.size === 1 && pan) { v.x += e.clientX - pan.x; v.y += e.clientY - pan.y; pan = { x: e.clientX, y: e.clientY }; redraw(); return; }
   if (ptrs.size === 1 && dimDraft && dimDraft.id === e.pointerId) { dimMove(e); return; }
   if (ptrs.size === 1 && drag) { const p = toWorld(e), dx = p[0] - drag.last[0], dy = p[1] - drag.last[1]; drag.last = p;
-    if (drag.kind === 'l') { drag.x += dx; drag.y += dy; }
+    if (drag.kind === 'l' || drag.kind === 'h') { drag.x += dx; drag.y += dy; if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 6) drag.moved = true; }
     else if (drag.kind === 'd') { drag.q[0] += dx; drag.q[1] += dy; if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 6) drag.moved = true; }
     else for (const q of drag.pts) { q[0] += dx; q[1] += dy; }
     redraw(); return; }
@@ -612,17 +707,23 @@ function scaleTap(p) {
 const end = e => {
   if (scaling && scaling.down && scaling.down.id === e.pointerId) { const d = scaling.down; scaling.down = null; if (e.type === 'pointerup' && scaling.pts.length < 2) scaleTap(d.p); }
   ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = null; pan = null;
+  if (holeDraft && holeDraft.id === e.pointerId) { const hd = holeDraft; holeDraft = null;
+    if (e.type === 'pointerup' && room && room.canDraw() && Math.hypot(e.clientX - hd.sx, e.clientY - hd.sy) < 12) holeTap(hd.p0); }
   if (dimDraft && dimDraft.id === e.pointerId) { const dd = dimDraft; dimDraft = null; if (e.type === 'pointerup' && room && room.canDraw()) dimUp(dd, toWorld(e)); }
   if (drag && room && room.canDraw()) {
     const d = drag; drag = null;
     try {
-      if (d.kind === 'l') room.moveLabel(d.id, d.x, d.y, d.layer);
+      if (d.kind === 'l') { if (d.moved || !typing) room.moveLabel(d.id, d.x, d.y, d.layer); else if (e.type === 'pointerup') openLabelEdit(d.id); }
+      else if (d.kind === 'h') room.moveHole(d.id, d.x, d.y);
       else if (d.kind === 'd') { if (d.moved) room.moveDim(d.id, d.q); else if (d.text && e.type === 'pointerup') openDimEdit(d.id); }
       else room.moveStroke(d.id, d.pts, d.layer);
     } catch (err) { /* lost the pen mid-drag */ }
   }
   drag = null;
   if (cur && cur.length > 2 && room && room.canDraw()) { try { room.addStroke(cur, penColor, layer()); } catch (err) { /* lost the pen */ } }
+  else if (cur && e.type === 'pointerup' && !erasing && room && room.canDraw() && Math.hypot(e.clientX - cur.sx, e.clientY - cur.sy) < 8) {
+    const L = hitLabel(toWorld(e)); if (L) { cur = null; openLabelEdit(L.id); }   // a tap on typed text: change it
+  }
   cur = null; redraw();
 };
 pad.addEventListener('pointerup', end); pad.addEventListener('pointercancel', end);
@@ -634,6 +735,9 @@ function setMode(m, quiet) {
   erasing = m === 'erase'; typing = m === 'type'; moving = m === 'move';
   dimming = m === 'dim'; dimDraft = null; dimPick = null; dimEdit = null;
   $('dimbar').hidden = !dimming; $('dim').classList.toggle('go', dimming);
+  holing = m === 'hole'; holeDraft = null; holeEdit = null; holeDepth = false; labelEdit = null; $('kdel').hidden = true;
+  if (holing) { holeGroup = newGroup(); refreshHoleBar(); }
+  $('holebar').hidden = !holing; $('hole').classList.toggle('go', holing);
   const wasScaling = !!scaling;
   scaling = m === 'scale' ? { pts: [] } : null;
   for (const k of ['draw', 'erase', 'type', 'move']) $(k).classList.toggle('go', k === m);
@@ -644,6 +748,7 @@ function setMode(m, quiet) {
   if (scaling || wasScaling) { typed = ''; showTyped(); redraw(); }
   pad.style.cursor = room && !room.canDraw() ? 'grab' : erasing ? 'cell' : typing ? 'text' : moving ? 'move' : 'crosshair';
   if (dimming) { refreshDimBar(); if (!quiet) status(DIM_HINT[dimKind]); return; }
+  if (holing) { if (!quiet) status(holeHint()); return; }
   if (!quiet) status(scaling ? 'Set scale: tap 2 points on the drawing whose real distance you know.' : erasing ? 'Eraser: touch any line or text to remove it.' : typing ? 'Type: enter text, tap the sketch to place it. Drag any text to move it.' : moving ? 'Move: drag any line or text.' : 'Draw mode.');
 }
 $('draw').onclick = () => setMode('draw');
@@ -651,6 +756,7 @@ $('erase').onclick = () => setMode('erase');
 $('move').onclick = () => setMode('move');
 $('type').onclick = () => setMode(typing ? 'draw' : 'type');
 $('dim').onclick = () => setMode(dimming ? 'draw' : 'dim');
+$('hole').onclick = () => setMode(holing ? 'draw' : 'hole');
 
 // =====================================================================
 // "Dim": dimensions on the hand sketch. Drag between 2 points (snaps to line ends, corners, circle centers, then the
@@ -767,6 +873,100 @@ function applyDimValue() {
   typed = ''; showTyped(); closeDimEdit();
 }
 
+// =====================================================================
+// "Hole": pick Tapped / Clearance / Dowel, the size, the fit (dowel) and the depth (THRU or typed), then tap where each
+// hole goes (snaps to line ends, corners, circle centers, dim points, then the 10 mm grid). Identical holes placed in one
+// go share one callout with a count ("4X M5x0.8 THRU"). Tap a hole to change its whole group; Move drags a hole;
+// the eraser removes one. Sent with Make it 3D as `holes` (exact sizes).
+// =====================================================================
+const newGroup = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+function holeHint() {
+  const h = holeSet, t = N.holeName(h) + ' ' + N.holeDepthText(h);
+  return holeEdit ? 'Hole: changing this group to ' + t + '. Tap empty paper to place new holes.' : 'Hole: tap where each ' + t + ' goes. Same holes in one go share one callout.';
+}
+function refreshHoleBar() {
+  for (const b of $('holebar').querySelectorAll('button[data-hk]')) b.classList.toggle('go', b.dataset.hk === holeSet.k);
+  const sizes = N.holeSizes(holeSet.k);
+  if (sizes.indexOf(holeSet.s) < 0) holeSet.s = holeSet.k === 'w' ? '5' : 'M5';
+  $('hsize').innerHTML = sizes.map(x => `<option value="${x}">${holeSet.k === 'w' ? '\u00D8' + x : x}</option>`).join('');
+  $('hsize').value = holeSet.s;
+  $('hfit').hidden = holeSet.k !== 'w'; $('hfit').value = holeSet.f || 'p';
+  $('hdepth').textContent = holeSet.d ? holeSet.d + ' deep' : 'THRU';
+  $('hdepth').classList.toggle('go', holeDepth);
+}
+// a setting changed: while changing a group, every hole in it follows; otherwise the next holes start a new callout
+function holeChanged() {
+  if (holeEdit && room && room.canDraw()) { try { room.setHoleGroup(holeEdit, holeSet); } catch (err) { /* lost the pen */ } }
+  else holeGroup = newGroup();
+  refreshHoleBar(); status(holeHint()); redraw();
+}
+$('holebar').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.hk) { holeSet.k = b.dataset.hk; holeChanged(); }
+  else if (b.id === 'hdepth') openHoleDepth();
+  else if (b.id === 'holeclose') setMode('draw');
+});
+$('hsize').addEventListener('change', () => { holeSet.s = $('hsize').value; holeChanged(); });
+$('hfit').addEventListener('change', () => { holeSet.f = $('hfit').value; holeChanged(); });
+function holeSnap(p) {
+  const T = N.snapPoints(strokes().map(s => s.pts));
+  for (const d of dims()) for (const q of d.p) T.push({ p: q, k: 'end' });
+  return N.snapTo(p, T, N.DIM_SNAP_PX / v.s).p;
+}
+function holeTap(p) {
+  const hit = hitHole(p);
+  if (hit) {   // change this hole's group: the bar shows what it is
+    holeEdit = hit.g; holeSet = { k: hit.k, s: hit.s, f: hit.f || 'p', d: hit.d || '' };
+    refreshHoleBar(); status(holeHint()); return;
+  }
+  if (holeEdit) { holeEdit = null; holeGroup = newGroup(); }
+  const q = holeSnap(p);
+  try { room.addHole(Object.assign({}, holeSet, { x: q[0], y: q[1], g: holeGroup })); } catch (err) { return; }
+  status(holeHint());
+}
+// depth: the keypad types it (empty = THRU)
+function openHoleDepth() {
+  if (!room || !room.canDraw()) return;
+  holeDepth = true; typed = holeSet.d || ''; showTyped(); keyset = NUM; buildKeys();
+  $('keys').hidden = false; $('kok').hidden = false;
+  $('khint').textContent = 'Type the hole depth, then OK. Empty = THRU.';
+  status('Type the hole depth, then OK. Leave it empty for THRU.'); refreshHoleBar();
+}
+function closeKeysFor() {
+  if (!typing) $('keys').hidden = true;
+  $('kok').hidden = !scaling; $('kdel').hidden = true;
+  $('khint').textContent = scaling ? 'Type the real distance between the 2 points in mm, then OK.' : 'Type, then tap the sketch where it goes.';
+}
+function closeHoleDepth(save) {
+  if (save) { const d = typed.trim().replace(/^thru$/i, ''); holeSet.d = d.slice(0, 12); }
+  holeDepth = false; typed = ''; showTyped(); closeKeysFor();
+  if (save) holeChanged(); else refreshHoleBar();
+}
+// tap a typed label to change it: the keyboard opens with its text; OK saves, Delete removes it, Close keeps it
+function openLabelEdit(id) {
+  if (!room || !room.canDraw()) return;
+  const L = room.labelList(layer()).find(x => x.id === id);
+  if (!L) return;
+  if (dimEdit) closeDimEdit();
+  labelEdit = { id, layer: layer() }; typed = L.text; showTyped(); keyset = ABC; buildKeys();
+  $('keys').hidden = false; $('kok').hidden = false; $('kdel').hidden = false;
+  $('khint').textContent = 'Change the text, then OK. Delete removes it.';
+  status('Change the text, then OK. Delete removes it; Close keeps it as it was.'); redraw();
+}
+function applyLabelEdit() {
+  const le = labelEdit; labelEdit = null;
+  if (le && room && room.canDraw()) { try { room.setLabelText(le.id, typed, le.layer); } catch (err) { /* lost the pen */ } }
+  status(typed.trim() ? 'Text changed.' : 'Text removed.');
+  typed = ''; showTyped(); closeKeysFor(); redraw();
+}
+function closeLabelEdit() { labelEdit = null; typed = ''; showTyped(); closeKeysFor(); redraw(); }
+$('kdel').onclick = () => {
+  const le = labelEdit; if (!le) return;
+  labelEdit = null;
+  if (room && room.canDraw()) { try { room.erase([], [le.id], le.layer); } catch (err) { /* lost the pen */ } }
+  typed = ''; showTyped(); closeKeysFor(); status('Text removed.'); redraw();
+};
+
 // the floating keyboard's place on this device (see kbApply)
 const KB_KEY = 'napkin_keys';
 let kb = { float: false, x: 0, y: 0, w: 420, h: 360 };
@@ -784,19 +984,20 @@ function buildKeys() {
 }
 function showTyped() { $('kshow').textContent = typed || ' '; }
 function key(k) {
-  if (k === 'close') return dimEdit ? closeDimEdit() : setMode('draw');
-  if (k === 'ok') return dimEdit ? applyDimValue() : applyScale();
+  if (k === 'close') return labelEdit ? closeLabelEdit() : holeDepth ? closeHoleDepth(false) : dimEdit ? closeDimEdit() : setMode('draw');
+  if (k === 'ok') return labelEdit ? applyLabelEdit() : holeDepth ? closeHoleDepth(true) : dimEdit ? applyDimValue() : applyScale();
   if (k === 'ABC') { keyset = ABC; return buildKeys(); }
   if (k === '123') { keyset = NUM; return buildKeys(); }
   if (k === '⌫') typed = typed.slice(0, -1); else if (typed.length < 40) typed += k === 'space' ? ' ' : k;
   showTyped();
+  if (labelEdit) redraw();   // the label shows the new text as it is typed
 }
 $('keys').addEventListener('click', e => { const b = e.target.closest('button'); if (b && b.dataset.k) key(b.dataset.k); });
 
 // the keyboard can float: drag the grip to move it anywhere (dragging it while docked pulls it out), drag the corner
 // handle (upper left, so the lower-right switch key stays put) to resize it; the keys grow and shrink with it.
 // Dock puts it back. Where it floats is remembered on this device.
-function kbSave() { try { if (store) store.setItem(KB_KEY, JSON.stringify(kb)); } catch (e) { /* ignore */ } }
+function kbSave() { try { if (store) store.setItem(KB_KEY, JSON.stringify(kb)); } catch (e) { /* ignore */ } savePrefsSoon(); }
 function kbApply() {
   const el = $('keys');
   el.classList.toggle('float', !!kb.float);
@@ -855,9 +1056,11 @@ kbApply();
 addEventListener('keydown', e => {
   const scaleKeys = scaling && scaling.pts.length === 2;
   const ae = document.activeElement;
-  if (!(typing || scaleKeys || dimEdit) || (ae && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName))) return;
+  if (!(typing || scaleKeys || dimEdit || labelEdit || holeDepth) || (ae && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName))) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;   // Ctrl+V and other shortcuts are not typing
-  if (e.key === 'Enter' && dimEdit) { applyDimValue(); e.preventDefault(); }
+  if (e.key === 'Enter' && (labelEdit || holeDepth)) { key('ok'); e.preventDefault(); }
+  else if (e.key === 'Escape' && (labelEdit || holeDepth)) key('close');
+  else if (e.key === 'Enter' && dimEdit) { applyDimValue(); e.preventDefault(); }
   else if (e.key === 'Enter' && scaleKeys) { applyScale(); e.preventDefault(); }
   else if (e.key === 'Backspace') { key('⌫'); e.preventDefault(); }
   else if (e.key === 'Escape') { if (dimEdit) closeDimEdit(); else setMode('draw'); }
@@ -1026,14 +1229,14 @@ $('removeBg').onclick = () => {
 // "Make it 3D" with a drawing under the marks: the whole sheet (drawing + marks) in the sketch frame, at least 1:1
 // (4 px = 1 mm). When the drawing is shown smaller than its own pixels, the sheet is made bigger (up to 4000 px)
 // so its text stays readable; smaller only if the picture would pass the database limit. png_px_per_mm says which.
-function drawingShot(b, S, L, D) {
-  D = D || [];
-  const box = N.compositeBox({ x: b.x, y: b.y, s: b.s, w: b.w, h: b.h }, S.map(s => s.pts).concat(D.map(N.dimExtent)), L);
+function drawingShot(b, S, L, D, HL) {
+  D = D || []; HL = HL || [];
+  const box = N.compositeBox({ x: b.x, y: b.y, s: b.s, w: b.w, h: b.h }, S.map(s => s.pts).concat(D.map(N.dimExtent)).concat(HL.length ? [N.holeExtent(HL, HOLE_Z)] : []), L);
   let k = Math.min(4000 / Math.max(box.w, box.h), Math.max(1, 1 / b.s));
   for (let i = 0; i < 8; i++) {
     const W = Math.max(1, Math.ceil(box.w * k)), H = Math.max(1, Math.ceil(box.h * k));
     const off = document.createElement('canvas'); off.width = W; off.height = H;
-    paint(off.getContext('2d'), { s: k, x: -box.x0 * k, y: -box.y0 * k }, W, H, 1, S.map(s => ({ pts: s.pts, c: s.c })), L, null, b, D);
+    paint(off.getContext('2d'), { s: k, x: -box.x0 * k, y: -box.y0 * k }, W, H, 1, S.map(s => ({ pts: s.pts, c: s.c })), L, null, b, D, HL);
     const png = off.toDataURL('image/png');
     if (png.length < N.REQ_MAX_CHARS) return { png, w: W, h: H, k, box };
     k *= Math.min(0.8, Math.sqrt(N.REQ_MAX_CHARS / png.length) * 0.9);
@@ -1043,13 +1246,13 @@ function drawingShot(b, S, L, D) {
 async function sendDrawingMarkup() {
   const b = bgPic();
   if (!b) { status('The drawing is still loading. Try again in a moment.'); return; }
-  const S = strokes(), L = labels(), D = dims();   // no marks is fine too: "make this drawing"
+  const S = strokes(), L = labels(), D = dims(), H = holes();   // no marks is fine too: "make this drawing"
   try {
-    const shot = drawingShot(b, S, L, D);
+    const shot = drawingShot(b, S, L, D, H);
     const n = await room.makeIt3D({ type: 'markup', over: 'drawing', png: shot.png, image_w: shot.w, image_h: shot.h,
       px_per_mm: PX_PER_MM, png_px_per_mm: PX_PER_MM * shot.k, origin_px: [shot.box.x0, shot.box.y0], depth: +$('depth').value || 10,
       strokes: S.map(s => ({ c: s.c, pts: s.pts.map(p => [Math.round(p[0]), Math.round(p[1])]) })),
-      labels: L.map(lb => ({ text: lb.text, x: lb.x, y: lb.y, size: lb.size, c: lb.c })), dims: N.dimsPayload(D),
+      labels: L.map(lb => ({ text: lb.text, x: lb.x, y: lb.y, size: lb.size, c: lb.c })), dims: N.dimsPayload(D), holes: N.holesPayload(H),
       background: { x: b.x, y: b.y, s: b.s, w: b.w, h: b.h, scale_set: !!room.bg.sc },
       model: room.model ? { name: room.model.name || '', note: room.model.note || '' } : null });
     status('Marked-up drawing sent as request ' + n + '. Waiting for the model...');
@@ -1113,6 +1316,7 @@ function setModel(g, label, note, m) {
   if (box.isEmpty()) return;
   const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3()).length();
   controls.target.copy(c); cam.position.set(c.x + s * .6, c.y - s * .9, c.z + s * .9); cam.up.set(0, 0, 1); controls.update();
+  camBack();   // signed in and back in the last room: the saved view instead
 }
 // the posted model: a parts spec (blue) or a mesh (GLB keeps its colors; STL blue). Z is up, in mm.
 function showModel(m) {
@@ -1460,8 +1664,8 @@ function pickSurface(cx, cy) {
 const dockBottom = () => { $('fdock').style.bottom = (Math.max($('bdock').offsetHeight, $('vbtn').offsetHeight) + 18) + 'px'; };
 new ResizeObserver(dockBottom).observe($('bdock'));
 dockBottom();
-$('chead').onclick = () => { chatOpen = !chatOpen; try { if (store) store.setItem(CHAT_KEY, chatOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } showChat(); };
-$('fthead').onclick = () => { ftOpen = !ftOpen; try { if (store) store.setItem(FT_KEY, ftOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } ftApply(); };
+$('chead').onclick = () => { chatOpen = !chatOpen; try { if (store) store.setItem(CHAT_KEY, chatOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } showChat(); savePrefsSoon(); };
+$('fthead').onclick = () => { ftOpen = !ftOpen; try { if (store) store.setItem(FT_KEY, ftOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } ftApply(); savePrefsSoon(); };
 ftApply();
 
 // =====================================================================
@@ -1475,6 +1679,7 @@ function snapView(name) {
   const off = cam.position.clone().sub(controls.target);
   viewAnim = { from: N.dirToAngles([off.x, off.y, off.z]), to: N.dirToAngles(d), dist: off.length() || 100, t0: performance.now(), ms: reduceMotion() ? 0 : 420 };
   stepView(performance.now());
+  savePrefsSoon();
 }
 function stepView(now) {
   const a = viewAnim;
@@ -1485,7 +1690,8 @@ function stepView(now) {
   cam.lookAt(t);
   if (k >= 1) viewAnim = null;
 }
-controls.addEventListener('start', () => { viewAnim = null; });   // a hand on the view stops the swing
+controls.addEventListener('start', () => { viewAnim = null; });
+controls.addEventListener('end', () => savePrefsSoon());   // a hand on the view stops the swing
 const triad = $('vtriad'), tctx = triad.getContext('2d');
 const AXES = [['X', new THREE.Vector3(1, 0, 0), '#ff6b6b'], ['Y', new THREE.Vector3(0, 1, 0), '#5fd37a'], ['Z', new THREE.Vector3(0, 0, 1), '#6aa8ff']];
 let triadKey = '', triadNow = [];
@@ -1508,7 +1714,9 @@ function drawTriad() {
   }
   tctx.globalAlpha = 1;
 }
-$('vbtn').onclick = () => { const m = $('vmenu'); m.hidden = !m.hidden; $('vbtn').setAttribute('aria-expanded', m.hidden ? 'false' : 'true'); };
+$('vbtn').onclick = () => { const m = $('vmenu'); m.hidden = !m.hidden; $('vbtn').setAttribute('aria-expanded', m.hidden ? 'false' : 'true');
+  // a short 3D pane (phone, divider low): open the menu beside the cube instead of above it, so it is not cut off
+  if (!m.hidden) { m.classList.remove('side'); if (m.getBoundingClientRect().top < right.getBoundingClientRect().top + 4) m.classList.add('side'); } };
 for (const b of $('vmenu').querySelectorAll('button[data-view]')) b.onclick = () => { snapView(b.dataset.view); $('vmenu').hidden = true; $('vbtn').setAttribute('aria-expanded', 'false'); };
 
 renderer.setAnimationLoop(() => { stepView(performance.now()); controls.update(); drawTriad(); renderer.render(scene, cam); });
@@ -1529,7 +1737,7 @@ $('go').onclick = async () => {
     const shot = snapshot();
     const n = await room.makeIt3D({ png: shot.png, px_per_mm: PX_PER_MM, png_px_per_mm: shot.px_per_mm, depth,
       strokes: S.map(s => s.pts.map(p => [Math.round(p[0]), Math.round(p[1])])), stroke_colors: S.map(s => s.c),
-      labels: labels().map(L => ({ text: L.text, x: L.x, y: L.y, size: L.size, c: L.c })), dims: N.dimsPayload(dims()), raw_spec: spec });
+      labels: labels().map(L => ({ text: L.text, x: L.x, y: L.y, size: L.size, c: L.c })), dims: N.dimsPayload(dims()), holes: N.holesPayload(holes()), raw_spec: spec });
     status(`Sent as sketch ${n}. Claude is building the model...`);
   } catch (e) { status('Could not send the sketch. Check the internet and try again.'); }
 };
@@ -1605,7 +1813,7 @@ function pipApply() {
   }
   for (const d of document.querySelectorAll('.pipdock')) d.hidden = !lay.pipBox;
 }
-function saveLayout() { try { if (store) store.setItem(LAYOUT_KEY, JSON.stringify(lay)); } catch (e) { /* ignore */ } }
+function saveLayout() { try { if (store) store.setItem(LAYOUT_KEY, JSON.stringify(lay)); } catch (e) { /* ignore */ } savePrefsSoon(); }
 const pipPanel = {
   start: () => { if (!lay.pipBox) {   // pull it out where it is now
     const r = pipPane().getBoundingClientRect(), m = mainEl.getBoundingClientRect();
@@ -1713,8 +1921,12 @@ window.NAPKIN_DEBUG = {
     const b = new THREE.Box3().setFromObject(model); return { meshes, tris, colors, min: b.min.toArray(), max: b.max.toArray() }; }, viewTag: () => $('viewtag').textContent, note: () => $('note').textContent,
   keyboard: () => ({ float: kb.float, x: kb.x, y: kb.y, w: kb.w, h: kb.h, fs: $('kpad').style.getPropertyValue('--kfs') }),
   status: () => $('status').textContent, layout: () => Object.assign({}, lay),
+  prefs: () => viewNow(), flushPrefs: () => flushPrefs(), pendingCam: () => pendingCam,
   pip: () => ({ box: lay.pipBox && Object.assign({}, lay.pipBox), pad: [pad.width, pad.height], dpr: devicePixelRatio || 1,
-    view: [renderer.domElement.clientWidth, renderer.domElement.clientHeight], aspect: cam.aspect }), mode: () => (erasing ? 'erase' : typing ? 'type' : moving ? 'move' : dimming ? 'dim' : 'draw'),
+    view: [renderer.domElement.clientWidth, renderer.domElement.clientHeight], aspect: cam.aspect }), mode: () => (erasing ? 'erase' : typing ? 'type' : moving ? 'move' : dimming ? 'dim' : holing ? 'hole' : 'draw'),
+  holes: () => holes().map(h => ({ id: h.id, k: h.k, s: h.s, f: h.f, d: h.d, x: h.x, y: h.y, g: h.g })), callouts: () => N.holeCallouts(holes()).map(c => c.text),
+  holeSet: () => Object.assign({ edit: holeEdit, depthKeys: holeDepth }, holeSet), labelEdit: () => labelEdit && Object.assign({ text: typed }, labelEdit),
+  labels: () => labels().map(L => ({ id: L.id, text: L.text, x: L.x, y: L.y })),
   dimKind: () => dimKind, dimEdit: () => dimEdit, dims: () => dims().map(d => ({ id: d.id, k: d.k, p: d.p, q: d.q, v: d.v, text: N.dimText(d).text, typed: N.dimText(d).typed })),
   // a world (sketch px) point -> page px, for the checks
   toScreen: (x, y) => { const r = pad.getBoundingClientRect(); return { x: r.left + x * v.s + v.x, y: r.top + y * v.s + v.y }; }, layer: () => layer(), color: () => penColor,

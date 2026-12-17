@@ -112,6 +112,7 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 #vmenu { pointer-events: auto; position: absolute; left: 0; bottom: 62px; display: grid; grid-template-columns: repeat(3, 52px); gap: 4px;
   padding: 6px; background: rgba(10,14,20,.7); border: 1px solid rgba(255,255,255,.18); border-radius: 8px; backdrop-filter: blur(2px); }
 #vmenu[hidden] { display: none; }
+#vmenu.side { left: 62px; bottom: 0; }
 #vmenu button { min-height: 0; height: 34px; padding: 0 2px; font-size: 12px; border-radius: 6px; touch-action: manipulation; }
 #main.pip .small #vcube, #right.narrow.picking #vcube { display: none; }
 
@@ -250,7 +251,18 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 #dimclose { flex: 0 0 auto !important; }
 @keyframes dimout { from { transform: translateY(100%); } to { transform: none; } }
 @media (max-width: 700px) { #dimbar .long { display: none; } #dimbar .short { display: inline; } #dimbar button { font-size: 15px; padding: 6px 6px; min-width: 44px; } }
-#main.pip .small #dimbar { display: none; }
+#main.pip .small #dimbar, #main.pip .small #holebar { display: none; }
+/* "Hole" fly-out: same look as Dim */
+#holebar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; display: flex; flex-wrap: wrap; gap: 5px; padding: 6px;
+  background: #2a2f36ee; border-top: 2px solid #2f7de1; animation: dimout .15s ease-out; }
+#holebar[hidden], #holebar select[hidden] { display: none; }
+#holebar button { font-size: 16px; padding: 8px 10px; min-height: 44px; flex: 1 1 auto; }
+#holebar select { font-size: 16px; min-height: 44px; padding: 4px 6px; border-radius: 8px; flex: 1 1 auto; }
+#holebar .short { display: none; }
+#holeclose { flex: 0 0 auto !important; }
+@media (max-width: 700px) { #holebar .long { display: none; } #holebar .short { display: inline; } #holebar button { font-size: 15px; padding: 6px 6px; min-width: 44px; } }
+#kdel { background: #8a2a2a; }
+#kdel[hidden] { display: none; }
 
 /* Make it 3D: a quick pulse on press; scrolling stripes + "Building..." while Claude builds; the 3D pane shimmers meanwhile */
 #go.pressed { animation: gopress .35s ease-out; }

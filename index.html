@@ -40,6 +40,7 @@
     </div>
     <div id="home" hidden>
       <div class="row hrow"><span id="hello"></span><button id="soBtn">Sign out</button></div>
+      <button id="reopen" class="big" hidden>Back to your last room</button>
       <button id="newBtn" class="go big">Start new drawing</button>
       <div id="hmsg"></div>
       <div id="recentBox"><div class="rtitle">Recent</div><ol id="recent"></ol></div>
@@ -78,6 +79,7 @@
     <button id="type" class="tool">Type</button>
     <button id="move" class="tool">Move</button>
     <button id="dim" class="tool" title="Dimensions: drag between 2 points, then type the size">Dim</button>
+    <button id="hole" class="tool" title="Holes: tapped, clearance or dowel; tap where each goes">Hole</button>
     <button id="black" class="tool go" title="Black pen">Black</button>
     <button id="red" class="tool red" title="Red pen: redline what should change">Red</button>
     <button id="undo" class="tool">Undo</button>
@@ -113,6 +115,15 @@
         <button data-dk="d" title="Diameter: tap a circle, or drag center to edge"><span class="long">Diameter</span><span class="short">Dia</span></button>
         <button data-dk="g" title="Angle: tap 2 lines, or 3 points (corner first)">Angle</button>
         <button id="dimclose" title="Put the dimension tools away">&times;</button>
+      </div>
+      <div id="holebar" hidden>
+        <button data-hk="t" title="Tapped (coarse thread)">Tapped</button>
+        <button data-hk="c" title="Clearance (normal fit)"><span class="long">Clearance</span><span class="short">Clear</span></button>
+        <button data-hk="w" title="Dowel pin hole">Dowel</button>
+        <select id="hsize" title="Size"></select>
+        <select id="hfit" title="Dowel fit" hidden><option value="p">Press H7</option><option value="s">Slip</option></select>
+        <button id="hdepth" title="Depth: THRU, or tap to type a depth">THRU</button>
+        <button id="holeclose" title="Put the hole tools away">&times;</button>
       </div>
     </div>
     <div id="divider" title="Drag to resize"></div>
@@ -150,7 +161,7 @@
   </div>
   <div id="keys" hidden>
     <div id="kresize" title="Drag to make the keyboard bigger or smaller"></div>
-    <div id="ktop"><button id="kgrip" type="button" title="Drag to move the keyboard anywhere">&#10303;</button><div id="kshow">&nbsp;</div><button data-k="ok" id="kok" class="go" hidden>OK</button><button id="kdock" type="button" hidden title="Put the keyboard back in its place">Dock</button><button data-k="close">Close</button></div>
+    <div id="ktop"><button id="kgrip" type="button" title="Drag to move the keyboard anywhere">&#10303;</button><div id="kshow">&nbsp;</div><button data-k="ok" id="kok" class="go" hidden>OK</button><button id="kdel" type="button" hidden title="Remove this text">Delete</button><button id="kdock" type="button" hidden title="Put the keyboard back in its place">Dock</button><button data-k="close">Close</button></div>
     <div id="khint">Type, then tap the sketch where it goes.</div>
     <div id="kpad"></div>
   </div>

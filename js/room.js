@@ -17,6 +17,9 @@
      dm/<id>  {k,p,q,z,t,v}    dimensions on the hand sketch: k = h|v|a|r|d|g (horizontal, vertical, aligned, radius,
                                diameter, angle), p = "x,y,..." defining points, q = "x,y" where it sits, z = text size,
                                v = the typed value (text; missing = show the measured size, grey)
+     ho/<id>  {k,s,f,d,x,y,g,t} holes (the Hole tool, hand sketch only): k = t|c|w (tapped, clearance, dowel), s = size
+                               ('M5', or '5' for a dowel), f = dowel fit p|s, d = depth text ('' = THRU), x,y = center,
+                               g = group (identical holes placed in one go share one callout: "4X M5x0.8 THRU")
      bg       {src,x,y,s,w,h,sc,at}  background drawing (JPEG data URL, long side <= 1600 px, w x h picture px) placed at
                                x,y in sketch px; s = sketch px per picture px; sc = 1 once "Set scale" made it true to the grid
      raw      {j, by, at}      old rooms only: a raw 3D spec (JSON text). No longer written or shown (the raw spec is in each request)
@@ -101,7 +104,7 @@
     var loaded = { p: false, pen: false, pn: false }, joined = false, reclaiming = false;
     var R = {
       code: code, me: me, strokes: {}, labels: {}, people: {}, pen: null, penHolderName: null, depth: 10,
-      dims: {}, raw: null, model: null, wait: null, bg: null, chat: {}, requests: {}, fStrokes: {}, fLabels: {}, frozen: null, modelSeen: false, rawSeen: false, closed: false, online: true
+      dims: {}, holes: {}, raw: null, model: null, wait: null, bg: null, chat: {}, requests: {}, fStrokes: {}, fLabels: {}, frozen: null, modelSeen: false, rawSeen: false, closed: false, online: true
     };
     function on(path, type, fn) {
       var r = ref.child(path);
@@ -131,6 +134,7 @@
       return { k: v.k, p: p, q: q[0], z: Math.max(4, +v.z || 20), t: +v.t || 0, v: typeof v.v === 'string' ? v.v.slice(0, 20) : '' };
     }
     keyed('dm', R.dims, convDim, 'dims');
+    keyed('ho', R.holes, function (v) { return N.holeOk(v); }, 'holes');
     keyed('s', R.strokes, convStroke, 'strokes');
     keyed('l', R.labels, convLabel, 'labels');
     // the frozen 3D still and the marks on it (a separate layer: the hand sketch is never touched)
@@ -273,6 +277,39 @@
       ref.child(LP(layer) + '/' + k).set(o);
       return k;
     };
+    // tap a label to change its text; empty text removes it
+    R.setLabelText = function (id, text, layer) {
+      guard();
+      if (!LS(layer)[id]) return null;
+      text = String(text || '').slice(0, 40);
+      return text.trim() ? ref.child(LP(layer) + '/' + id + '/w').set(text) : ref.child(LP(layer) + '/' + id).remove();
+    };
+    // "Hole": add one (h = {k, s, f, d, x, y, g}); move it; change a whole group's kind/size/fit/depth
+    R.holeList = function () { return R.list(R.holes); };
+    R.addHole = function (h) {
+      guard();
+      var o = N.holeOk(Object.assign({}, h, { t: Date.now() }));
+      if (!o) return null;
+      if (!o.f) delete o.f;
+      if (!o.d) delete o.d;
+      var k = ref.child('ho').push().key;
+      ref.child('ho/' + k).set(o);
+      return k;
+    };
+    R.moveHole = function (id, x, y) { guard(); if (R.holes[id]) return ref.child('ho/' + id).update({ x: Math.round(x), y: Math.round(y) }); };
+    R.setHoleGroup = function (g, h) {
+      guard();
+      var u = {}, n = 0;
+      Object.keys(R.holes).forEach(function (id) {
+        var o = R.holes[id];
+        if (o.g !== g) return;
+        var c = N.holeOk({ k: h.k, s: h.s, f: h.f, d: h.d, x: o.x, y: o.y, g: g, t: o.t });
+        if (!c) return;
+        u['ho/' + id + '/k'] = c.k; u['ho/' + id + '/s'] = c.s; u['ho/' + id + '/f'] = c.f || null; u['ho/' + id + '/d'] = c.d || null; n++;
+      });
+      if (n) ref.update(u);
+      return n;
+    };
     R.moveLabel = function (id, x, y, layer) { guard(); if (LS(layer)[id]) return ref.child(LP(layer) + '/' + id).update({ x: Math.round(x), y: Math.round(y) }); };
     // "Dim": add one (d = {k, p, q, z, v}); move it (its q); set or clear its typed value
     R.addDim = function (d) {
@@ -293,10 +330,11 @@
       return v ? ref.child('dm/' + id + '/v').set(v) : ref.child('dm/' + id + '/v').remove();
     };
     // dIds: dimensions to remove (hand sketch only)
-    R.erase = function (sIds, lIds, layer, dIds) {
+    R.erase = function (sIds, lIds, layer, dIds, hIds) {
       guard();
       var u = {}, n = 0;
       if (layer !== 'f') (dIds || []).forEach(function (id) { if (R.dims[id]) { u['dm/' + id] = null; n++; } });
+      if (layer !== 'f') (hIds || []).forEach(function (id) { if (R.holes[id]) { u['ho/' + id] = null; n++; } });
       (sIds || []).forEach(function (id) { if (SS(layer)[id]) { u[SP(layer) + '/' + id] = null; n++; } });
       (lIds || []).forEach(function (id) { if (LS(layer)[id]) { u[LP(layer) + '/' + id] = null; n++; } });
       if (n) ref.update(u);
@@ -305,20 +343,20 @@
     R.undo = function (layer) {
       guard();
       var all = R.strokeList(layer).map(function (s) { return [SP(layer), s]; }).concat(R.labelList(layer).map(function (l) { return [LP(layer), l]; }));
-      if (layer !== 'f') all = all.concat(R.dimList().map(function (d) { return ['dm', d]; }));
+      if (layer !== 'f') all = all.concat(R.dimList().map(function (d) { return ['dm', d]; })).concat(R.holeList().map(function (h) { return ['ho', h]; }));
       if (!all.length) return false;
       all.sort(function (a, b) { return (a[1].t - b[1].t) || (a[1].id < b[1].id ? -1 : 1); });
       var last = all[all.length - 1];
       ref.child(last[0] + '/' + last[1].id).remove();
       return true;
     };
-    R.clear = function (layer) { guard(); var u = {}; u[SP(layer)] = null; u[LP(layer)] = null; if (layer !== 'f') u.dm = null; return ref.update(u); };
+    R.clear = function (layer) { guard(); var u = {}; u[SP(layer)] = null; u[LP(layer)] = null; if (layer !== 'f') { u.dm = null; u.ho = null; } return ref.update(u); };
     // "Freeze and draw": a still of the 3D view becomes a temporary sheet for marks; Close removes it and its marks
     R.freeze = function (src, w, h) { guard(); return ref.update({ fz: { src: src, w: Math.round(w), h: Math.round(h), by: me.name, at: TS }, fs: null, fl: null }); };
     R.unfreeze = function () { guard(); return ref.update({ fz: null, fs: null, fl: null }); };
     // "Start over": the whole room back to blank for everyone (sketch, still and marks, background, gray shape, model).
     // People, the pen, thickness and the request history for the home PC stay.
-    R.startOver = function () { guard(); return ref.update({ s: null, l: null, dm: null, fz: null, fs: null, fl: null, bg: null, raw: null, model: null, wait: null, chat: null }); };
+    R.startOver = function () { guard(); return ref.update({ s: null, l: null, dm: null, ho: null, fz: null, fs: null, fl: null, bg: null, raw: null, model: null, wait: null, chat: null }); };
     // background layer (not erasable): set, rescale/move, remove
     // w, h = picture size in its own px; sc = 1 once "Set scale" made it true to the grid
     R.setBg = function (bg) {
@@ -383,7 +421,7 @@
           : { type: type, px_per_mm: req.px_per_mm, png_px_per_mm: req.png_px_per_mm || req.px_per_mm, depth: req.depth,
             strokes: req.strokes, stroke_colors: req.stroke_colors || null, labels: req.labels, raw_spec: req.raw_spec };
         // dimensions (hand sketch and marks over a drawing; not marks on a frozen still): typed values are exact
-        if (type === 'sketch' || req.over === 'drawing') body.dims = req.dims || [];
+        if (type === 'sketch' || req.over === 'drawing') { body.dims = req.dims || []; body.holes = req.holes || []; }   // holes: exact (Hole tool)
         // "markup over drawing": marks on a background drawing (picture or PDF) in the sketch frame, not on a 3D still
         if (type === 'markup' && req.over === 'drawing') {
           body.over = 'drawing';

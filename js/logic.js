@@ -553,6 +553,122 @@
     });
   };
 
+  // ---------- holes (the Hole tool): tapped, clearance, dowel; THRU or a typed depth ----------
+  // A hole: {k: 't' tapped | 'c' clearance | 'w' dowel, s: size ('M5' or '5' for a dowel, mm), f: dowel fit 'p' press | 's' slip,
+  //          d: depth text ('' = THRU, else what was typed, e.g. '12'), x, y (sketch px, the center), g: group (one callout), t}
+  N.HOLE_KINDS = { t: 'tapped', c: 'clearance', w: 'dowel' };
+  N.HOLE_TAP = { M3: [0.5, 2.5], M4: [0.7, 3.3], M5: [0.8, 4.2], M6: [1, 5], M8: [1.25, 6.8], M10: [1.5, 8.5] };   // coarse pitch, tap drill (mm)
+  N.HOLE_CLEAR = { M3: 3.4, M4: 4.5, M5: 5.5, M6: 6.6, M8: 9, M10: 11 };   // ISO 273 normal (medium) fit, mm
+  N.HOLE_DOWEL = ['3', '4', '5', '6', '8', '10'];
+  N.HOLE_FITS = { p: 'Press fit (H7 reamed)', s: 'Slip fit' };
+  N.holeSizes = function (k) { return k === 'w' ? N.HOLE_DOWEL.slice() : Object.keys(N.HOLE_TAP); };
+  // a hole as stored, cleaned up (bad size or kind -> null)
+  N.holeOk = function (h) {
+    if (!h || !N.HOLE_KINDS[h.k]) return null;
+    var s = String(h.s || ''), ok = h.k === 'w' ? N.HOLE_DOWEL.indexOf(s) >= 0 : !!N.HOLE_TAP[s];
+    if (!ok || !isFinite(+h.x) || !isFinite(+h.y)) return null;
+    var d = String(h.d == null ? '' : h.d).trim().slice(0, 12);
+    if (/^thru$/i.test(d)) d = '';
+    return { k: h.k, s: s, f: h.k === 'w' ? (h.f === 's' ? 's' : 'p') : '', d: d, x: Math.round(+h.x), y: Math.round(+h.y), g: String(h.g || '').slice(0, 24), t: +h.t || 0 };
+  };
+  // the drawn diameter in mm: tap drill for a tapped hole (the thread is drawn outside it), clearance size, or the dowel size
+  N.holeDia = function (h) { return h.k === 't' ? N.HOLE_TAP[h.s][1] : h.k === 'c' ? N.HOLE_CLEAR[h.s] : +h.s; };
+  N.holeMajor = function (h) { return h.k === 'w' ? +h.s : parseFloat(String(h.s).slice(1)); };   // thread / nominal size, mm
+  N.holeDepthText = function (h) { return h.d ? 'x ' + h.d + ' DEEP' : 'THRU'; };
+  N.holeName = function (h) {
+    if (h.k === 't') return h.s + 'x' + N.HOLE_TAP[h.s][0];
+    if (h.k === 'c') return 'Ø' + N.HOLE_CLEAR[h.s] + ' CLEARANCE ' + h.s;
+    return 'Ø' + h.s + ' DOWEL ' + (h.f === 's' ? 'SLIP FIT' : 'PRESS FIT H7 REAMED');
+  };
+  // identical holes: same kind, size, fit and depth
+  N.holeSame = function (a, b) { return a.k === b.k && a.s === b.s && a.f === b.f && a.d === b.d; };
+  // one callout per group: "4X M5x0.8 THRU". A group with mixed holes (one was edited alone) splits by what they are.
+  N.holeCallouts = function (holes) {
+    var out = [], byKey = {};
+    (holes || []).slice().sort(function (a, b) { return (a.t - b.t) || (a.id < b.id ? -1 : 1); }).forEach(function (h) {
+      var key = h.g + '|' + h.k + '|' + h.s + '|' + h.f + '|' + h.d;
+      if (!byKey[key]) { byKey[key] = { key: key, g: h.g, holes: [] }; out.push(byKey[key]); }
+      byKey[key].holes.push(h);
+    });
+    out.forEach(function (c) {
+      var h = c.holes[0], n = c.holes.length;
+      c.text = (n > 1 ? n + 'X ' : '') + N.holeName(h) + ' ' + N.holeDepthText(h);
+      c.at = [h.x, h.y]; c.r = N.holeDia(h) * N.PX_PER_MM / 2;
+    });
+    return out;
+  };
+  // where a callout's text sits (sketch px): up and right of its first hole; z = text size
+  N.holeCalloutBox = function (c, z) {
+    var r = Math.max(c.r, 4), x = c.at[0] + r * 0.7 + z * 1.2, y = c.at[1] - r * 0.7 - z * 1.2, w = c.text.length * z * 0.62 + z * 0.6, h = z * 1.4;
+    return { x: x, y: y - h / 2, w: w, h: h, tx: x + z * 0.3, ty: y, lx: c.at[0] + r * 0.7, ly: c.at[1] - r * 0.7 };
+  };
+  // a hole touched at p (sketch px): its circle, or near its center (touch-friendly)
+  N.holeHit = function (h, p, scale) {
+    return Math.hypot(p[0] - h.x, p[1] - h.y) < Math.max(N.holeDia(h) * N.PX_PER_MM / 2 + 4 / (scale || 1), 16 / (scale || 1));
+  };
+  // points that frame the holes and their callouts (for the 1:1 picture box)
+  N.holeExtent = function (holes, z) {
+    var pts = [];
+    (holes || []).forEach(function (h) { var r = N.holeMajor(h) * N.PX_PER_MM / 2 + 8; pts.push([h.x - r, h.y - r], [h.x + r, h.y + r]); });
+    N.holeCallouts(holes).forEach(function (c) { var b = N.holeCalloutBox(c, z || 20); pts.push([b.x, b.y], [b.x + b.w, b.y + b.h]); });
+    return pts;
+  };
+  // the request's `holes` list: exact sizes for Claude (x_mm, y_mm: sketch px / 4, same frame as the strokes, y down)
+  N.holesPayload = function (holes) {
+    return (holes || []).slice().sort(function (a, b) { return (a.t - b.t) || (a.id < b.id ? -1 : 1); }).map(function (h) {
+      var dn = parseFloat(String(h.d).replace(/,/g, '.'));
+      return { type: N.HOLE_KINDS[h.k], size: h.k === 'w' ? 'Ø' + h.s : h.s, thread: h.k === 't' ? h.s + 'x' + N.HOLE_TAP[h.s][0] : null,
+        fit: h.k === 'w' ? (h.f === 's' ? 'slip' : 'press_h7_reamed') : h.k === 'c' ? 'normal' : null,
+        depth: h.d ? (isFinite(dn) ? dn : h.d) : 'THRU', depth_typed: h.d || null, dia_mm: N.holeDia(h),
+        x_mm: Math.round(h.x / N.PX_PER_MM * 100) / 100, y_mm: Math.round(h.y / N.PX_PER_MM * 100) / 100, x: h.x, y: h.y, group: h.g,
+        callout: N.holeName(h) + ' ' + N.holeDepthText(h) };
+    });
+  };
+
+  // ---------- "Remember my view" (signed in): the view as small prefs ----------
+  // The database keeps users/<key>/prefs/<p> only as a number, true/false, or text up to 200 characters, with keys
+  // of letters, digits and _ (up to 30). So: room 'ABCD'; cam 'px,py,pz,tx,ty,tz' (0.1 mm); split %; pip 'on,big,x,y,w,h'
+  // (big L|R; x.. empty = docked); kb 'float,x,y,w,h'; chat and ftree true = open.
+  N.PREF_KEY_RE = /^[A-Za-z0-9_]{1,30}$/;
+  N.prefsOk = function (o) {
+    return Object.keys(o || {}).every(function (k) {
+      var v = o[k];
+      return N.PREF_KEY_RE.test(k) && (typeof v === 'boolean' || (typeof v === 'number' && isFinite(v)) || (typeof v === 'string' && v.length <= 200));
+    });
+  };
+  var r1 = function (x) { return Math.round(+x * 10) / 10; }, ri = function (x) { return Math.round(+x || 0); };
+  N.viewPrefs = function (st) {
+    var o = {};
+    if (st.room && N.validCode(st.room)) o.room = st.room;
+    if (st.cam && st.cam.p && st.cam.t) o.cam = st.cam.p.concat(st.cam.t).map(r1).join(',');
+    if (isFinite(+st.split)) o.split = Math.round(+st.split * 10) / 10;
+    if (st.pip) { var b = st.pip.box; o.pip = [st.pip.on ? 1 : 0, st.pip.big === 'right' ? 'R' : 'L'].concat(b ? [ri(b.x), ri(b.y), ri(b.w), ri(b.h)] : []).join(','); }
+    if (st.kb) o.kb = [st.kb.float ? 1 : 0, ri(st.kb.x), ri(st.kb.y), ri(st.kb.w), ri(st.kb.h)].join(',');
+    if (typeof st.chat === 'boolean') o.chat = st.chat;
+    if (typeof st.ftree === 'boolean') o.ftree = st.ftree;
+    return o;
+  };
+  // prefs (from the database; anything odd is ignored) -> {room, cam, split, pip, kb, chat, ftree}; null = not saved
+  N.readPrefs = function (o) {
+    o = o && typeof o === 'object' ? o : {};
+    var out = { room: null, cam: null, split: null, pip: null, kb: null, chat: null, ftree: null };
+    if (typeof o.room === 'string' && N.validCode(o.room)) out.room = o.room;
+    var nums = function (t, n) { if (typeof t !== 'string') return null; var a = t.split(','); if (a.length !== n) return null; a = a.map(Number); return a.every(isFinite) ? a : null; };
+    var c = nums(o.cam, 6);
+    if (c) out.cam = { p: c.slice(0, 3), t: c.slice(3) };
+    if (typeof o.split === 'number' && o.split >= 15 && o.split <= 85) out.split = o.split;
+    if (typeof o.pip === 'string') {
+      var a = o.pip.split(','), box = a.length === 6 ? nums(a.slice(2).join(','), 4) : null;
+      if ((a[0] === '0' || a[0] === '1') && (a[1] === 'L' || a[1] === 'R') && (a.length === 2 || box))
+        out.pip = { on: a[0] === '1', big: a[1] === 'R' ? 'right' : 'left', box: box ? { x: box[0], y: box[1], w: box[2], h: box[3] } : null };
+    }
+    var k = nums(o.kb, 5);
+    if (k && (k[0] === 0 || k[0] === 1)) out.kb = { float: k[0] === 1, x: k[1], y: k[2], w: k[3], h: k[4] };
+    if (typeof o.chat === 'boolean') out.chat = o.chat;
+    if (typeof o.ftree === 'boolean') out.ftree = o.ftree;
+    return out;
+  };
+
   // ---------- the floating keyboard: keep it on screen and at least a usable size ----------
   // (shared by every floating panel: a box {x, y, w, h} inside an area vw x vh, at least minW x minH, at most maxW x maxH)
   N.boxClamp = function (b, vw, vh, minW, minH, maxW, maxH) {

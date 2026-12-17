@@ -81,7 +81,7 @@ BAR_JS = '''() => { const b = document.getElementById('bar');
            iw: innerWidth, ih: innerHeight, rows, h: Math.round(b.getBoundingClientRect().height), mainH: Math.round(m.height), mainB: m.bottom,
            ids: vis.map(e => e.id || e.className) }; }'''
 VIEWER = ['roomChip', 'penChip', 'reqPen', 'fit', 'stl', 'layout', 'fs', 'leave']
-HOLDER_ONLY = ['startOver', 'photo', 'open', 'paste', 'draw', 'erase', 'type', 'move', 'dim', 'black', 'red', 'undo', 'clear', 'thick', 'go', 'freeze']
+HOLDER_ONLY = ['startOver', 'photo', 'open', 'paste', 'draw', 'erase', 'type', 'move', 'dim', 'hole', 'black', 'red', 'undo', 'clear', 'thick', 'go', 'freeze']
 
 
 def bar_fits(pg, tag):
@@ -782,6 +782,81 @@ try:
         check(all(abs(s4[k] - s2[k]) < 1.5 for k in ('x', 'y', 'w', 'h')), 'docked again: switch key back in its usual spot')
         pg.click('#kpad .kswitch'); pg.click('#keys button[data-k="close"]')
 
+        log('4c4. Hole tool (N-64): tapped, clearance, dowel; THRU or a depth; one callout per group; synced; in the request')
+        def RCO(): return pg.evaluate('NAPKIN.holeCallouts(window.__remote.holeList()).map(c => c.text)')
+        pg.evaluate(R + '.addStroke([[100, 400], [300, 400], [300, 520]], "k", "s")')
+        pg.click('#hole')
+        check(pg.is_visible('#holebar') and pg.evaluate('NAPKIN_DEBUG.mode()') == 'hole' and pg.is_hidden('#hfit') and pg.text_content('#hdepth') == 'THRU',
+              'Hole pulls out its bar: Tapped M5 THRU to start (no fit choice unless Dowel)')
+        for x in (160, 240, 320, 400): wtap(pg, x + 3, 200 - 2)
+        check(wait_until(pg, 'window.__remote.holeList().length === 4', 5) and RCO() == ['4X M5x0.8 THRU'], '4 taps: 4 holes, one callout "4X M5x0.8 THRU" on the other device (%s)' % RCO())
+        wtap(pg, 104, 397)
+        hs = pg.evaluate('NAPKIN_DEBUG.holes()')
+        check(any(h['x'] == 100 and h['y'] == 400 for h in hs), 'a tap near a line end snaps the hole onto it')
+        pg.click('#holebar button[data-hk="w"]')
+        check(pg.is_visible('#hfit') and pg.evaluate('[...document.querySelectorAll("#hsize option")].map(o => o.value).join()') == '3,4,5,6,8,10', 'Dowel: sizes 3 to 10 and a fit choice')
+        pg.select_option('#hfit', 's'); pg.select_option('#hsize', '6')
+        pg.click('#hdepth')
+        check(pg.is_visible('#keys') and pg.is_visible('#kok'), 'Depth opens the keypad')
+        pg.click('#kpad button[data-k="1"]'); pg.click('#kpad button[data-k="2"]'); pg.click('#kok')
+        check(pg.text_content('#hdepth') == '12 deep' and pg.is_hidden('#keys'), 'OK: the depth button says 12 deep')
+        wtap(pg, 360, 480)
+        check(wait_until(pg, 'window.__remote.holeList().length === 6', 5) and '\u00d86 DOWEL SLIP FIT x 12 DEEP' in RCO(), 'a dowel hole with its own callout: %s' % RCO())
+        wtap(pg, 160, 200)
+        check(pg.evaluate('NAPKIN_DEBUG.holeSet().edit') and pg.evaluate('NAPKIN_DEBUG.holeSet().k') == 't', 'tap a hole: the bar shows its group to change')
+        pg.select_option('#hsize', 'M6')
+        check(wait_until(pg, 'NAPKIN.holeCallouts(window.__remote.holeList()).some(c => c.text === "5X M6x1 THRU")', 5), 'changing it changes the whole group for everyone: %s' % RCO())
+        pg.click('#holebar button[data-hk="c"]'); pg.select_option('#hsize', 'M4')
+        wait_until(pg, 'NAPKIN.holeCallouts(window.__remote.holeList()).some(c => c.text === "5X \u00d84.5 CLEARANCE M4 THRU")', 5)
+        check('5X \u00d84.5 CLEARANCE M4 THRU' in RCO(), 'Clearance M4 (normal fit 4.5): %s' % RCO())
+        shot(pg, 'desk_3d_holes')
+        pg.click('#move'); wdrag(pg, (400, 200), (400, 260))
+        check(wait_until(pg, 'window.__remote.holeList().some(h => h.x === 400 && h.y === 260)', 5), 'Move drags a hole (the other device sees it)')
+        pg.click('#erase'); wtap(pg, 400, 260)
+        check(wait_until(pg, 'window.__remote.holeList().length === 5', 5) and '4X \u00d84.5 CLEARANCE M4 THRU' in RCO(), 'the eraser removes one hole; the count drops: %s' % RCO())
+        n0 = pg.evaluate('window.__napkinFakeStore.get("napkin/rooms/%s/reqn")' % code) or 0
+        pg.click('#go')
+        check(wait_until(pg, 'window.__napkinFakeStore.get("napkin/rooms/%s/reqn") === %d' % (code, n0 + 1), 10), 'Make it 3D sends request %d' % (n0 + 1))
+        rq = pg.evaluate('(() => { const r = window.__napkinFakeStore.get("napkin/rooms/%s/req/%d"); return {png: r.png, j: JSON.parse(r.j)}; })()' % (code, n0 + 1))
+        hj = rq['j'].get('holes') or []
+        cl = [h for h in hj if h['type'] == 'clearance']; dw = [h for h in hj if h['type'] == 'dowel']
+        check(len(hj) == 5 and len(cl) == 4 and len({h['group'] for h in cl}) == 1 and cl[0]['size'] == 'M4' and cl[0]['fit'] == 'normal' and cl[0]['depth'] == 'THRU' and cl[0]['dia_mm'] == 4.5,
+              'the request lists every hole: 4 clearance M4 in one group, THRU, 4.5 mm')
+        check(dw and dw[0]['size'] == '\u00d86' and dw[0]['fit'] == 'slip' and dw[0]['depth'] == 12 and dw[0]['x_mm'] == 90 and dw[0]['y_mm'] == 120 and dw[0]['thread'] is None,
+              'dowel: size, slip fit, depth 12, x_mm/y_mm = sketch px / 4 (%s)' % str(dw and (dw[0]['x_mm'], dw[0]['y_mm'])))
+        check(pg.evaluate(BLUE_JS, rq['png']) > 100, 'the holes and callouts are drawn in the request picture')
+        pg.click('#draw')
+        check(pg.is_hidden('#holebar'), 'another tool puts the hole bar away')
+        pg.click('#startOver'); pg.click('#cyes')
+        check(wait_until(pg, '!window.__remote.holeList().length && !window.__remote.strokeList().length', 5), 'Start over removes the holes for everyone')
+
+        log('4c5. tap typed text to change it (N-65)')
+        pg.click('#type')
+        if pg.text_content('#kpad .kswitch') == 'ABC': pg.click('#kpad .kswitch')
+        for ch in 'BOLT': pg.click('#kpad button[data-k="%s"]' % ch)
+        wtap(pg, 200, 300)
+        check(wait_until(pg, 'window.__remote.labelList("s").some(l => l.text === "BOLT")', 5), 'typed text placed')
+        wtap(pg, 215, 300)
+        le = pg.evaluate('NAPKIN_DEBUG.labelEdit()')
+        check(le and le['text'] == 'BOLT' and pg.is_visible('#keys') and pg.is_visible('#kok') and pg.is_visible('#kdel'), 'Type mode: tap the text: the keyboard opens with it loaded (OK, Delete)')
+        pg.click('#kpad button[data-k="space"]'); pg.click('#kpad button[data-k="M"]'); pg.click('#kpad button[data-k="6"]')
+        check(pg.evaluate('NAPKIN_DEBUG.labels()[0].text') == 'BOLT M6', 'the text changes on the sketch as it is typed')
+        pg.click('#kok')
+        check(wait_until(pg, 'window.__remote.labelList("s").length === 1 && window.__remote.labelList("s")[0].text === "BOLT M6"', 5), 'OK: changed in place for everyone (no second label)')
+        pg.click('#draw'); wtap(pg, 215, 300)
+        check(pg.evaluate('NAPKIN_DEBUG.labelEdit()') and pg.evaluate('NAPKIN_DEBUG.labelEdit().text') == 'BOLT M6' and not pg.evaluate('window.__remote.strokeList().length'), 'Draw mode: a tap on the text opens it too (no dot drawn)')
+        pg.click('#keys button[data-k="close"]')
+        check(pg.evaluate('window.__remote.labelList("s")[0].text') == 'BOLT M6' and pg.is_hidden('#keys'), 'Close keeps it as it was')
+        wtap(pg, 215, 300); pg.click('#kdel')
+        check(wait_until(pg, '!window.__remote.labelList("s").length', 5) and pg.is_hidden('#keys'), 'Delete removes it for everyone')
+        pg.click('#type')
+        for ch in 'AB': pg.click('#kpad button[data-k="%s"]' % ch)
+        wtap(pg, 200, 300); wait_until(pg, 'window.__remote.labelList("s").length === 1', 5)
+        wtap(pg, 210, 300); pg.click('#kpad button[data-k="⌫"]'); pg.click('#kpad button[data-k="⌫"]'); pg.press('body', 'Enter')
+        check(wait_until(pg, '!window.__remote.labelList("s").length', 5), 'emptied and Enter: the text is removed')
+        pg.click('#kpad .kswitch'); pg.click('#keys button[data-k="close"]')
+        pg.click('#draw')
+
         log('4d. background drawing: Photo, Open (picture, PDF), Paste, Set scale, Make it 3D, Remove, Start over')
         BGPX = '''async (pts) => { const im = new Image(); im.src = window.__remote.bg.src; await im.decode();
             const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
@@ -1317,11 +1392,37 @@ try:
         up.click('#hlist li button')
         check(wait_until(up, R + ' && !document.getElementById("app").hidden && %s.code === "%s"' % (R, c1), 15) and wait_until(up, 'typeof NAPKIN_DEBUG !== "undefined" && NAPKIN_DEBUG.modelParts() === 1', 15),
               'tap a History item: rejoins that room and its model shows')
+        # N-63: remember my view (signed in): saved to the account, back on another device, last room offered
+        up.click('#vbtn'); up.click('#vmenu button[data-view="top"]')
+        wait_until(up, '!NAPKIN_DEBUG.camView().moving', 3)
+        up.click('#layout')
+        g = up.locator('#right .pipgrip').bounding_box(); up.mouse.move(g['x'] + 40, g['y'] + 10); up.mouse.down(); up.mouse.move(g['x'] - 300, g['y'] - 150, steps=5); up.mouse.up()
+        check(wait_until(up, '((window.__napkinFakeStore.get("napkin/users/pat_lee/prefs") || {}).pip || "").startsWith("1,L,")', 6), 'a change is saved to my account about 2 s later')
+        pf = up.evaluate('window.__napkinFakeStore.get("napkin/users/pat_lee/prefs")')
+        check(pf['room'] == c1 and pf['pip'].startswith('1,L,') and len(pf['cam'].split(',')) == 6 and isinstance(pf['split'], (int, float)) and pf['kb'] and isinstance(pf['chat'], bool),
+              'prefs: last room, camera, divider, picture in picture, keyboard, chat fold (%s)' % pf)
+        check(up.evaluate('NAPKIN.prefsOk(window.__napkinFakeStore.get("napkin/users/pat_lee/prefs"))'), 'every pref fits the live database rule (key letters/digits/_, number, true/false or text <= 200)')
+        lay0 = up.evaluate('NAPKIN_DEBUG.layout()')
+        up.click('#leave')
+        check(wait_until(up, '!document.getElementById("reopen").hidden', 5) and 'hinge bracket' in up.text_content('#reopen') and c1 in up.text_content('#reopen'),
+              'Start offers "Back to" the last room: %s' % up.text_content('#reopen'))
+        up.evaluate('for (const k of ["napkin_layout", "napkin_keys", "napkin_chat", "napkin_ftree"]) localStorage.removeItem(k)')   # as on another device
+        up.reload(wait_until='load')
+        check(wait_until(up, '!document.getElementById("reopen").hidden', 10) and up.evaluate('JSON.parse(localStorage.getItem("napkin_layout") || "{}").pipBox') == lay0['pipBox'],
+              'signed in on a fresh device: the layout comes back from the account (floating PiP at %s)' % lay0['pipBox'])
+        up.click('#reopen')
+        check(wait_until(up, R + ' && %s.code === "%s" && typeof NAPKIN_DEBUG !== "undefined" && NAPKIN_DEBUG.modelParts() === 1' % (R, c1), 15)
+              and wait_until(up, 'NAPKIN_DEBUG.camView().dir[2] > 0.99', 5) and up.evaluate('NAPKIN_DEBUG.layout().pip'),
+              'Back to: reopens the room with the saved 3D view (top) and picture in picture')
+        shot(up, 'signin_3_view_back')
+        up.click('#layout')
+        up.evaluate('NAPKIN_DEBUG.flushPrefs()')
         up.click('#leave')
         up.reload(wait_until='load')
         check(wait_until(up, '!' + HID('home') + ' && document.querySelectorAll("#recent li").length === 2', 10) and up.text_content('#hello') == 'Signed in as Pat Lee', 'after a reload: still signed in, Recent kept')
         up.click('#soBtn')
         check(VIS(up, '#signin') and VIS(up, '#name') and VIS(up, '#startBtn') and not up.evaluate('localStorage.getItem("napkin_user")'), 'Sign out: back to Sign in and the guest name')
+        check(up.is_hidden('#reopen'), 'signed out: no "Back to" button')
         up.fill('#siName', 'Pat Lee'); up.fill('#siPin', '9999'); up.click('#siBtn')
         check(wait_until(up, 'document.getElementById("siMsg").textContent === "Wrong PIN for Pat Lee. Try again."', 5) and up.is_hidden('#home') and up.input_value('#siPin') == '',
               'wrong PIN: a clear message, PIN box emptied, not signed in')
