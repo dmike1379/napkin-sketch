@@ -390,8 +390,24 @@ try:
         bx0, by0 = j['origin_px']; bgj = j['background']
         check(bx0 <= bgj['x'] and by0 <= bgj['y'] and bx0 + j['image_w'] >= bgj['x'] + bgj['w'] * bgj['s'] - 1, 'the picture frame holds the whole drawing (%d x %d px)' % (j['image_w'], j['image_h']))
         check(pg.evaluate('JSON.stringify(window.__remote.raw)') == raw0 and pg.evaluate('NAPKIN_DEBUG.viewTag()') == tag0, 'no gray 3D shape made from the redlines')
-        # size cap: a noisy photo blown up by Set scale still sends under the database limit
+        # a fitted (not scaled) drawing: the sheet is made at the drawing's own resolution, so its text stays readable
         old = bgsrc(); pick('#photo', FIX['noise']); wait_bg_change(old)
+        pg.click('#go')
+        check(wait_until(pg, 'window.__napkinFakeStore.get("napkin/rooms/%s/reqn") === %d' % (code, n0 + 2), 30), 'Make it 3D right after Photo (fitted, not scaled) sends')
+        fit = pg.evaluate('(() => { const r = window.__napkinFakeStore.get("napkin/rooms/%s/req/%d"); const j = JSON.parse(r.j); return {k: j.png_px_per_mm, w: j.image_w, h: j.image_h, s: j.background.s, sc: j.background.scale_set, len: r.png.length}; })()' % (code, n0 + 2))
+        # the noisy test photo hardly compresses, so here the size cap (not the drawing's pixels) sets the final size
+        check(fit['k'] > 4 and (fit['w'] >= 1600 or fit['len'] > 3500000) and fit['len'] < 5000000 and fit['sc'] is False,
+              'readable sheet: %d x %d px, %.2f px per mm (more than 1:1), %d characters, scale not set' % (fit['w'], fit['h'], fit['k'], fit['len']))
+        # Set scale on a touch screen: a two-finger pinch must not leave a point
+        pg.click('#setScale')
+        pg.evaluate('''() => { const pad = document.getElementById('pad'), r = pad.getBoundingClientRect();
+            const ev = (t, id, x) => pad.dispatchEvent(new PointerEvent(t, {pointerId: id, pointerType: 'touch', isPrimary: id === 11, clientX: r.left + x, clientY: r.top + 100, bubbles: true}));
+            ev('pointerdown', 11, 100); ev('pointerdown', 12, 200); ev('pointermove', 12, 260); ev('pointerup', 11, 100); ev('pointerup', 12, 260); }''')
+        check(pg.evaluate('NAPKIN_DEBUG.scaling()') == [], 'Set scale: a two-finger pinch adds no point')
+        pg.click('#setScale')
+        check(pg.evaluate('NAPKIN_DEBUG.scaling()') is None and not pg.evaluate('window.__remote.bg.sc'), 'tapping Set scale again cancels it')
+        n0 += 1
+        # size cap: a noisy photo blown up by Set scale still sends under the database limit
         pg.click('#setScale'); pg.mouse.click(ax, ay); pg.mouse.click(bx, by)
         for k_ in '2000': pg.click('#kpad button[data-k="%s"]' % k_)
         pg.keyboard.press('Enter')

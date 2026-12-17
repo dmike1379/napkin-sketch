@@ -352,20 +352,14 @@ function pinchState() { const [a, b] = [...ptrs.values()]; const r = pad.getBoun
   return { d: Math.hypot(a.x - b.x, a.y - b.y), cx: (a.x + b.x) / 2 - r.left, cy: (a.y + b.y) / 2 - r.top }; }
 pad.addEventListener('pointerdown', e => {
   if (!room) return;
-  pad.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (ptrs.size === 2) { cur = null; drag = null; pan = null; pinch = pinchState(); redraw(); return; }
+  try { pad.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ }
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (ptrs.size === 2) { cur = null; drag = null; pan = null; if (scaling) scaling.down = null; pinch = pinchState(); redraw(); return; }
   if (ptrs.size > 2 || e.button === 2) return;
   if (!room.canDraw() || e.button === 1) { pan = { x: e.clientX, y: e.clientY }; return; }
-  if (scaling) {   // "Set scale": 2 taps on the drawing, then the keypad for the real distance
-    if (scaling.pts.length < 2) {
-      scaling.pts.push(toWorld(e));
-      if (scaling.pts.length === 1) status('Set scale: now tap the second point.');
-      else { typed = ''; showTyped(); keyset = NUM; buildKeys(); $('keys').hidden = false;
-        status('Type the real distance between the 2 points in mm, then OK.'); }
-      redraw();
-    }
-    return;
-  }
+  // "Set scale": 2 taps on the drawing, then the keypad for the real distance.
+  // A tap counts when the finger lifts, so a two-finger pinch to zoom in first does not leave a point.
+  if (scaling) { if (scaling.pts.length < 2) scaling.down = { id: e.pointerId, p: toWorld(e) }; return; }
   { const p = toWorld(e), L = (typing || moving) && hitLabel(p), S = moving && !L && hitStroke(p);
     if (L) { drag = { kind: 'l', id: L.id, x: L.x, y: L.y, last: p, layer: layer() }; return; }
     if (S) { drag = { kind: 's', id: S.id, pts: S.pts.map(q => [q[0], q[1]]), last: p, layer: layer() }; return; } }
@@ -389,7 +383,15 @@ pad.addEventListener('pointermove', e => {
   if (erasing) { eraseAt(toWorld(e)); return; }
   if (cur) { cur.push(toWorld(e)); redraw(); }
 });
+function scaleTap(p) {
+  scaling.pts.push(p);
+  if (scaling.pts.length === 1) status('Set scale: now tap the second point.');
+  else { typed = ''; showTyped(); keyset = NUM; buildKeys(); $('keys').hidden = false;
+    status('Type the real distance between the 2 points in mm, then OK.'); }
+  redraw();
+}
 const end = e => {
+  if (scaling && scaling.down && scaling.down.id === e.pointerId) { const d = scaling.down; scaling.down = null; if (e.type === 'pointerup' && scaling.pts.length < 2) scaleTap(d.p); }
   ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = null; pan = null;
   if (drag && room && room.canDraw()) {
     const d = drag; drag = null;
@@ -609,11 +611,12 @@ $('removeBg').onclick = () => {
   if (!room || !room.canDraw() || !room.bg) return;
   room.clearBg(); setMode('draw', true); status('Background removed. Your marks stay.');
 };
-// "Make it 3D" with a drawing under the marks: the whole sheet (drawing + marks) at 1:1 of the sketch,
-// smaller only if the picture would pass the database limit
+// "Make it 3D" with a drawing under the marks: the whole sheet (drawing + marks) in the sketch frame, at least 1:1
+// (4 px = 1 mm). When the drawing is shown smaller than its own pixels, the sheet is made bigger (up to 4000 px)
+// so its text stays readable; smaller only if the picture would pass the database limit. png_px_per_mm says which.
 function drawingShot(b, S, L) {
   const box = N.compositeBox({ x: b.x, y: b.y, s: b.s, w: b.w, h: b.h }, S.map(s => s.pts), L);
-  let k = Math.min(1, 4000 / Math.max(box.w, box.h));
+  let k = Math.min(4000 / Math.max(box.w, box.h), Math.max(1, 1 / b.s));
   for (let i = 0; i < 8; i++) {
     const W = Math.max(1, Math.ceil(box.w * k)), H = Math.max(1, Math.ceil(box.h * k));
     const off = document.createElement('canvas'); off.width = W; off.height = H;
@@ -627,8 +630,7 @@ function drawingShot(b, S, L) {
 async function sendDrawingMarkup() {
   const b = bgPic();
   if (!b) { status('The drawing is still loading. Try again in a moment.'); return; }
-  const S = strokes(), L = labels();
-  if (!S.length && !L.length) { status('Mark up the drawing first: draw, type or redline on it.'); return; }
+  const S = strokes(), L = labels();   // no marks is fine too: "make this drawing"
   try {
     const shot = drawingShot(b, S, L);
     const n = await room.makeIt3D({ type: 'markup', over: 'drawing', png: shot.png, image_w: shot.w, image_h: shot.h,
