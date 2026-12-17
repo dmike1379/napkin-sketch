@@ -700,7 +700,8 @@ pad.addEventListener('pointerdown', e => {
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (ptrs.size === 2) { cur = null; drag = null; pan = null; dimDraft = null; holeDraft = null; shapeDraft = null; if (scaling) scaling.down = null; pinch = pinchState(); redraw(); return; }
   if (ptrs.size > 2 || e.button === 2) return;
-  if (!room.canDraw() || e.button === 1 || handing) { pan = { x: e.clientX, y: e.clientY }; return; }   // Hand: look around, no ink
+  // Hand, a viewer, or the sketch is the small picture-in-picture window: look around only (pan; two fingers / wheel zoom), no ink, no tools
+  if (!room.canDraw() || e.button === 1 || handing || $('left').classList.contains('small')) { pan = { x: e.clientX, y: e.clientY }; return; }
   // "Set scale": 2 taps on the drawing, then the keypad for the real distance.
   // A tap counts when the finger lifts, so a two-finger pinch to zoom in first does not leave a point.
   if (scaling) { if (scaling.pts.length < 2) scaling.down = { id: e.pointerId, p: toWorld(e) }; return; }
@@ -1816,6 +1817,7 @@ function pickSurface(cx, cy) {
   const stop = () => { press = null; clearTimeout(lpTimer); };
   cv.addEventListener('pointerdown', e => {
     if (!e.isPrimary) return stop();          // a second finger: pinch or turn, not a pick
+    if (right.classList.contains('small')) return stop();   // the small picture-in-picture window only turns and zooms; Swap to pick
     press = { x: e.clientX, y: e.clientY, t: performance.now(), type: e.pointerType };
     clearTimeout(lpTimer);
     if (e.pointerType !== 'mouse') lpTimer = setTimeout(() => { if (press) { const p = press; press = null; pickSurface(p.x, p.y); } }, 550);   // long-press

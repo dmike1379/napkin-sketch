@@ -93,11 +93,14 @@ input { font-size: 18px; padding: 6px; border-radius: 6px; border: 0; }
   #divider { width: auto; height: 14px; cursor: row-resize; }
   #divider::after { left: 50%; right: auto; width: 48px; margin-left: -24px; top: 5px; bottom: 5px; height: auto; margin-top: 0; }
 }
-/* picture in picture: one pane fills, the other sits small in a corner (look only) */
+/* picture in picture: one pane fills, the other sits small in a corner. The small one takes its own touches (they never reach the pane
+   behind it) but only to look: pan and zoom the sketch, turn and zoom the 3D view. Tools work there only after Swap. */
 #main.pip #divider { display: none; }
 #main.pip #left, #main.pip #right { flex: 1 1 100%; }
-#main.pip .small { position: absolute; right: 10px; bottom: 10px; width: 34%; height: 34%; min-width: 160px; min-height: 110px; z-index: 5; border: 2px solid #2f7de1; border-radius: 8px; pointer-events: none; box-shadow: 0 4px 14px rgba(0,0,0,.5); }
+#main.pip .small { position: absolute; right: 10px; bottom: 10px; width: 34%; height: 34%; min-width: 160px; min-height: 110px; z-index: 5; border: 2px solid #2f7de1; border-radius: 8px; pointer-events: auto; box-shadow: 0 4px 14px rgba(0,0,0,.5); }
 #main.pip .small .tag, #main.pip .small #note { font-size: 11px; }
+/* its labels and the note are look-only too: a tap on them lands on the small pane, never on a tool */
+#main.pip .small .tag, #main.pip .small #note, #main.pip .small #building { pointer-events: none; }
 /* the small window floats: its top strip moves it, the upper-left corner resizes it, Dock puts it back (app.js pipApply).
    Only the strip takes touches; the rest of the small pane stays look-only. */
 #main.pip.pipfloat .small { right: auto; bottom: auto; }

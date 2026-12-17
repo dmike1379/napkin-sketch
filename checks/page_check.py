@@ -1323,7 +1323,7 @@ try:
         mclick(pg, '#swap')
         lb, rb = pg.locator('#left').bounding_box(), pg.locator('#right').bounding_box()
         check(rb['width'] > 1200 and lb['width'] < 500, 'Swap: 3D full, sketch small')
-        check(pg.evaluate('getComputedStyle(document.getElementById("left")).pointerEvents') == 'none', 'the small pane is look-only')
+        check(pg.evaluate('getComputedStyle(document.getElementById("left")).pointerEvents') == 'auto', 'the small pane takes its own touches (to look only; they never reach the pane behind)')
         shot(pg, 'desk_3_pip')
 
         log('6b. picture in picture floats: move by the strip, resize from the corner, stays inside, remembered, Dock')
@@ -1335,7 +1335,7 @@ try:
         mb, sb0 = bb('#main'), bb('#left')
         check(pg.is_visible('#left .pipgrip') and pg.is_visible('#left .pipsize') and pg.is_hidden('#left .pipdock') and pg.is_hidden('#right .pipgrip'),
               'the small window has a move strip and a corner handle (no Dock while docked); the big pane has none')
-        check(pg.evaluate('getComputedStyle(document.querySelector("#left .pipbar")).pointerEvents') == 'auto', 'the strip takes the pointer; the rest of the small pane stays look-only')
+        check(pg.evaluate('getComputedStyle(document.querySelector("#left .pipbar")).pointerEvents') == 'auto', 'the strip takes the pointer (move the window)')
         nstrokes = pg.evaluate('Object.keys(window.__remote.strokes).length')
         pdrag('#left .pipgrip', -500, -220)
         sb1 = bb('#left'); pb = pg.evaluate('NAPKIN_DEBUG.pip()')
@@ -1377,6 +1377,50 @@ try:
         check(pg.evaluate('NAPKIN_DEBUG.pip().box') is None and pg.evaluate('JSON.parse(localStorage.getItem("napkin_layout")).pipBox') is None
               and abs(rb5['x'] + rb5['width'] - (mb['x'] + mb['width'] - 10)) < 2 and abs(rb5['y'] + rb5['height'] - (mb['y'] + mb['height'] - 10)) < 2
               and abs(rb5['width'] - mb['width'] * 0.34) < 3, 'Dock puts it back in the corner at the usual size (and remembers that)')
+        log('6c. the small window only looks (pan / zoom / turn); tools work there only after Swap (Mike 12/17)')
+        R_ = 'window.__napkinRoom'
+        pg.evaluate(RING, code)
+        check(wait_until(pg, 'NAPKIN_DEBUG.modelParts() === 1', 10), 'a model in the small 3D window for these checks')
+        def counts(): return pg.evaluate('[%s.strokeList().length, %s.shapeList().length, %s.holeList().length, %s.labelList().length, %s.dimList().length, Object.keys(window.__remote.strokes).length]' % ((R_,) * 5))
+        def sdrag(sel, dx, dy, fx=0.5, fy=0.6):
+            g = bb(sel); x0, y0 = g['x'] + g['width'] * fx, g['y'] + g['height'] * fy
+            pg.mouse.move(x0, y0); pg.mouse.down(); pg.mouse.move(x0 + dx, y0 + dy, steps=8); pg.mouse.up(); return x0, y0
+        rs = bb('#right')
+        check(pg.evaluate('(() => { const e = document.elementFromPoint(%f, %f); return !!(e && e.closest("#right")); })()' % (rs['x'] + rs['width'] / 2, rs['y'] + rs['height'] * 0.6)),
+              'a touch on the small 3D window lands on it, not on the sketch behind')
+        c0, cv0 = counts(), pg.evaluate('NAPKIN_DEBUG.camView()')
+        sdrag('#right', 60, 20)
+        cv1 = pg.evaluate('NAPKIN_DEBUG.camView()')
+        check(counts() == c0 and max(abs(a - b) for a, b in zip(cv0['dir'], cv1['dir'])) > 0.01, 'a drag on the small 3D window turns it and draws nothing on the sketch behind (%s)' % (counts(),))
+        pg.mouse.move(rs['x'] + rs['width'] / 2, rs['y'] + rs['height'] * 0.6); pg.mouse.wheel(0, -300); pg.wait_for_timeout(300)
+        check(pg.evaluate('NAPKIN_DEBUG.camView().dist') < cv1['dist'] - 0.01, 'the wheel zooms the small 3D window')
+        pg.evaluate('NAPKIN_DEBUG.setStatus("-")')
+        # a point in the small window with the model under it (pickAt asks the 3D scene directly, past any CSS)
+        fxy = pg.evaluate('''(b) => { for (let j = 2; j < 18; j++) for (let i = 2; i < 18; i++) { const x = b.x + b.width * i / 20, y = b.y + b.height * j / 20;
+            if (NAPKIN_DEBUG.pickAt(x, y)) return {x, y}; } return null; }''', rs)
+        if fxy: pg.mouse.click(fxy['x'], fxy['y'])
+        pg.wait_for_timeout(300)
+        check(fxy is not None and pg.evaluate('NAPKIN_DEBUG.status()') == '-' and pg.evaluate('NAPKIN_DEBUG.prop()') is None and counts() == c0,
+              'a click on the model in the small window picks no surface (at %s; status %s)' % (fxy, pg.evaluate('NAPKIN_DEBUG.status()')))
+        mclick(pg, '#swap')
+        check(pg.evaluate('document.getElementById("left").classList.contains("small")'), 'Swap: the sketch is the small window')
+        for tool in ('#black', '#erase', '#shRect', '#move', '#dim', '#hole', '#type'):
+            pg.evaluate('document.querySelector(%s).click()' % json.dumps(tool))   # the pen section is hidden in the small sketch: pick the tool by script
+            v0 = pg.evaluate('NAPKIN_DEBUG.view()'); d0 = pg.evaluate('NAPKIN_DEBUG.dims().length'); c0 = counts()
+            sdrag('#left', -40, -25, 0.4, 0.55)
+            pg.mouse.click(bb('#left')['x'] + bb('#left')['width'] * 0.5, bb('#left')['y'] + bb('#left')['height'] * 0.6)
+            v1 = pg.evaluate('NAPKIN_DEBUG.view()')
+            check(counts() == c0 and pg.evaluate('NAPKIN_DEBUG.dims().length') == d0 and abs(v1['x'] - v0['x'] + 40) < 2 and abs(v1['y'] - v0['y'] + 25) < 2
+                  and (tool == '#type' or pg.is_hidden('#keys')), 'small sketch with %s: a drag pans it, a tap adds nothing (no ink, shape, dim, hole or text)' % tool)
+        pg.evaluate('document.getElementById("black").click()')
+        lsm = bb('#left'); s0 = pg.evaluate('NAPKIN_DEBUG.view().s')
+        pg.mouse.move(lsm['x'] + lsm['width'] / 2, lsm['y'] + lsm['height'] * 0.6); pg.mouse.wheel(0, -200); pg.wait_for_timeout(200)
+        check(pg.evaluate('NAPKIN_DEBUG.view().s') > s0, 'the wheel zooms the small sketch')
+        bigr = bb('#right'); cv0 = pg.evaluate('NAPKIN_DEBUG.camView()')
+        check(pg.evaluate('(() => { const e = document.elementFromPoint(%f, %f); return !!(e && e.closest("#left")); })()' % (lsm['x'] + lsm['width'] / 2, lsm['y'] + lsm['height'] * 0.6)),
+              'the small sketch takes the touch (the 3D pane behind does not turn)')
+        mclick(pg, '#swap')
+        check(pg.evaluate('document.getElementById("right").classList.contains("small")') and pg.is_visible('#right .pipgrip'), 'Swap back: the 3D view is small again, its strip still there')
         n0 = pg.evaluate('Object.keys(window.__remote.strokes).length')
         draw_loop(pg, 0.3, 0.4, 0.1)
         check(wait_until(pg, 'Object.keys(window.__remote.strokes).length === %d' % (n0 + 1), 5), 'the big sketch still draws with the picture in picture open' + ('' if pg.evaluate('Object.keys(window.__remote.strokes).length') == n0 + 1 else ' (debug: mode %s, mine %s, status %s)' % (pg.evaluate('NAPKIN_DEBUG.mode()'), pg.evaluate('window.__napkinRoom.strokeList().length'), pg.evaluate('NAPKIN_DEBUG.status()'))))
@@ -1590,6 +1634,19 @@ try:
         shot(pp, 'phone_5_pip_float')
         pp.tap('#right .pipdock')
         check(pp.evaluate('NAPKIN_DEBUG.pip().box') is None, 'phone: Dock puts it back in the corner')
+        # the small 3D window: a long-press picks nothing, a finger drag turns it and draws nothing behind it
+        rsp = pp.locator('#right').bounding_box(); qx, qy = rsp['x'] + rsp['width'] / 2, rsp['y'] + rsp['height'] * 0.6
+        pp.evaluate('NAPKIN_DEBUG.setStatus("-")'); n0p = pp.evaluate('window.__napkinRoom.strokeList().length'); cvp = pp.evaluate('NAPKIN_DEBUG.camView()')
+        touch('touchStart', [(qx, qy)]); pp.wait_for_timeout(800); touch('touchEnd', [])
+        check('Picked' not in pp.evaluate('NAPKIN_DEBUG.status()'), 'phone: a long-press on the small 3D window picks nothing (Swap to pick)')
+        touch('touchStart', [(qx, qy)])
+        for i in range(1, 9): touch('touchMove', [(qx - 8 * i, qy - 3 * i)])
+        touch('touchEnd', [])
+        cvq = pp.evaluate('NAPKIN_DEBUG.camView()')
+        check(pp.evaluate('window.__napkinRoom.strokeList().length') == n0p and max(abs(a - b) for a, b in zip(cvp['dir'], cvq['dir'])) > 0.01,
+              'phone: a finger drag turns the small 3D window and draws nothing on the sketch behind it')
+        # a plain short touch on the small window (does nothing there): the emulated touch screen swallows the first tap after a long-press
+        touch('touchStart', [(qx, qy)]); touch('touchEnd', []); pp.wait_for_timeout(200)
         mclick(pp, '#layout', tap=True)
         check(not pp.evaluate('NAPKIN_DEBUG.layout().pip'), 'phone: back to split view (%s)' % pp.evaluate('JSON.stringify(NAPKIN_DEBUG.layout())'))
         ph.close()
@@ -1791,8 +1848,8 @@ try:
         c2 = no_live_db(br.new_context(viewport={'width': 1000, 'height': 700}))
         sp = c2.new_page(); watch(sp, 'sw')
         sp.goto('http://localhost:%d/index.html' % PORT, wait_until='load')
-        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v14")', 20)
-        check(ok, 'service worker cached the app as napkin-v14')
+        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v15")', 20)
+        check(ok, 'service worker cached the app as napkin-v15')
         check(sp.evaluate('fetch("manifest.webmanifest").then(r => r.json()).then(m => m.display)') == 'fullscreen', 'manifest asks for full screen')
         # stale page fix: our page and code come network first (past the browser's HTTP cache), the cache only offline
         sp.reload(wait_until='load')
