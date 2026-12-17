@@ -1294,6 +1294,37 @@ try:
         ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v10")', 20)
         check(ok, 'service worker cached the app as napkin-v10')
         check(sp.evaluate('fetch("manifest.webmanifest").then(r => r.json()).then(m => m.display)') == 'fullscreen', 'manifest asks for full screen')
+        # stale page fix: our page and code come network first (past the browser's HTTP cache), the cache only offline
+        sp.reload(wait_until='load')
+        wait_until(sp, 'navigator.serviceWorker.controller !== null', 10)
+        probe_js, probe_html = os.path.join(HERE, 'shots', 'sw_probe.js'), os.path.join(HERE, 'shots', 'sw_probe.html')
+        def put(pth, txt, dt):
+            open(pth, 'w', encoding='utf-8').write(txt)
+            t = time.time() + dt; os.utime(pth, (t, t))
+        put(probe_js, 'A1', 0); put(probe_html, '<p id="v">V1</p>', 0)
+        got1 = sp.evaluate('fetch("checks/shots/sw_probe.js").then(r => r.text())')
+        put(probe_js, 'B2', 5)
+        got2 = sp.evaluate('fetch("checks/shots/sw_probe.js").then(r => r.text())')
+        check(got1 == 'A1' and got2 == 'B2', 'service worker: a changed .js file is fetched fresh, not from its cache (%s, %s)' % (got1, got2))
+        sp.goto('http://localhost:%d/checks/shots/sw_probe.html' % PORT, wait_until='load'); v1 = sp.text_content('#v')
+        put(probe_html, '<p id="v">V2</p>', 5)
+        sp.goto('http://localhost:%d/checks/shots/sw_probe.html' % PORT, wait_until='load'); v2 = sp.text_content('#v')
+        check(v1 == 'V1' and v2 == 'V2', 'service worker: opening a page gets the new copy at once (%s, %s)' % (v1, v2))
+        sp.goto('http://localhost:%d/?room=abcd' % PORT, wait_until='load')
+        check(sp.evaluate('!!document.getElementById("vtriad") && !!document.getElementById("siBtn")') and sp.evaluate('navigator.serviceWorker.controller !== null'),
+              'a ?room=... address opens the current page through the service worker')
+        c2.set_offline(True)
+        try:
+            off_js = sp.evaluate('fetch("checks/shots/sw_probe.js").then(r => r.text(), () => "ERR")')
+            sp.goto('http://localhost:%d/?room=wxyz' % PORT, wait_until='load')
+            off_ok = sp.evaluate('!!document.getElementById("vtriad")')
+        except Exception as e:
+            off_js, off_ok = 'ERR ' + str(e).splitlines()[0][:60], False
+        c2.set_offline(False)
+        check(off_js == 'B2' and off_ok, 'offline: the last copy of the code and a ?room=... page come from the cache (%s)' % off_js)
+        for pth in (probe_js, probe_html):
+            try: os.remove(pth)
+            except OSError: pass
 
         log('10. test mode only: the checks never write to the real database')
         sp.goto('http://localhost:%d/index.html?fake=1' % PORT, wait_until='load')

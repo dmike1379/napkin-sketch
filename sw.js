@@ -24,14 +24,29 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET') return;
   const u = new URL(req.url);
   // only our own files (inside this app's folder) and the pinned three.js and pdf.js files; never the database
-  const ours = u.origin === location.origin && u.pathname.startsWith(new URL('./', location.href).pathname);
+  const base = new URL('./', location.href).pathname;
+  const ours = u.origin === location.origin && u.pathname.startsWith(base);
   const three = u.href.startsWith(THREE_CDN) || u.href.startsWith(PDF_CDN);
   if (!ours && !three) return;
+  // The page itself and our own code: network first, past the browser's HTTP cache ({cache: 'no-cache'} makes it
+  // ask the server; GitHub Pages sends max-age 600), so an update shows on the next open, not after a manual reload.
+  // Offline: the cached copy. Any ?room=... address is the same page (index.html).
+  const nav = req.mode === 'navigate';
+  if (ours && (nav || /\.(js|css|html|webmanifest)$/.test(u.pathname) || u.pathname === base)) {
+    const key = u.pathname;   // no ?room=...: one cached copy per file
+    e.respondWith(fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }).then(r => {
+      if (r.ok) { const c = r.clone(); caches.open(CACHE).then(x => x.put(key, c)); }
+      return r;
+    }).catch(() => caches.match(key, { ignoreSearch: true })
+      .then(hit => hit || (nav ? caches.match(base, { ignoreSearch: true }).then(h => h || caches.match(base + 'index.html', { ignoreSearch: true })) : Response.error()))));
+    return;
+  }
+  // icons, pictures and the pinned CDN files: cache first
   e.respondWith(caches.match(req, { ignoreSearch: ours }).then(hit => {
     if (hit) return hit;
     return fetch(req).then(r => {
       if (r.ok) { const c = r.clone(); caches.open(CACHE).then(x => x.put(req, c)); }
       return r;
-    }).catch(() => req.mode === 'navigate' ? caches.match('./') : Response.error());
+    }).catch(() => nav ? caches.match(base) : Response.error());
   }));
 });
