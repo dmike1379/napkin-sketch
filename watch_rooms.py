@@ -152,7 +152,12 @@ class Watcher:
         os.replace(base + '.json.part', base + '.json')     # appears whole, so have() never reads half a file
         self.saved += 1
         if kind == 'edit':
-            return self.edit(code, n, base + '.json', body)
+            try:
+                return self.edit(code, n, base + '.json', body)
+            except Exception as e:      # the .json is saved (have() is true), so the EDIT line must still go out
+                log('AUTO %s %d FAIL %s' % (code, n, mask(e, self.auth)))
+                log('EDIT %s %d %s' % (code, n, base + '.json'))
+                return
         log('%s %s %d %s' % (kind.upper(), code, n, base + '.json'))
         self.ack(code, ACK.get(kind))
 
@@ -188,6 +193,7 @@ class Watcher:
         ok, why = False, 'no AUTO line'
         try:
             p = subprocess.run([sys.executable, os.path.join(HERE, 'rebuild.py'), path, '--db', self.db], cwd=HERE,
+                               env=dict(os.environ, PYTHONIOENCODING='utf-8'),
                                capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=REBUILD_WAIT)
             for l in (p.stdout or '').splitlines():
                 if l.startswith('AUTO '):
@@ -289,6 +295,10 @@ class Watcher:
 def main(argv):
     db, interval, once, recent, codes = os.environ.get('NAPKIN_DB', DEFAULT_DB), 2.0, False, 10, []
     acks, auto = True, True
+    try:
+        sys.stdout.reconfigure(errors='replace')     # a diameter sign in an AUTO line on an old Windows console
+    except Exception:
+        pass
     i = 0
     while i < len(argv):
         a = argv[i]

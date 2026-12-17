@@ -208,6 +208,9 @@ def plan(edit, reg=None):
         P = read_params(src)[0]
     except (OSError, ValueError, SyntaxError) as e:
         raise Skip('script %s: %s' % (entry.get('script'), e))
+    newest = next_version(script, code) - 1
+    if newest > int(entry.get('version') or 0):
+        raise Skip('version %d of %s is newer than the registered %s (register it first)' % (newest, code, entry.get('version')))
     new, rows = {}, []
     for key, c in ch.items():
         var = fmap.get(key)
@@ -275,7 +278,8 @@ def build(edit, db, timeout, reg=None):
         env = dict(os.environ, PYTHONPATH=HERE + os.pathsep + os.environ.get('PYTHONPATH', ''), PYTHONIOENCODING='utf-8')
         env.pop('NAPKIN_PARAMS', None)          # the new values are written into the script itself
         try:
-            p = subprocess.run([sys.executable, new_script], cwd=HERE, env=env, capture_output=True, text=True, timeout=timeout)
+            p = subprocess.run([sys.executable, new_script], cwd=HERE, env=env, capture_output=True, text=True,
+                               encoding='utf-8', errors='replace', timeout=timeout)
         except subprocess.TimeoutExpired:
             raise RuntimeError('the build took over %g s' % timeout)
         rep = None
@@ -305,9 +309,12 @@ def build(edit, db, timeout, reg=None):
             except OSError:
                 pass
         raise
-    reg = load_registry()
-    old = reg.get(code) or entry
-    register(code, new_script, old.get('name'), old.get('note'), reg)
+    try:      # the room already has the model: a registry problem is only a warning
+        reg = load_registry()
+        old = reg.get(code) or entry
+        register(code, new_script, old.get('name'), old.get('note'), reg)
+    except Exception as e:
+        log('WARN posted, but parts.json was not updated (%s): register %s by hand' % (e, rel(new_script)))
     return code, glb, reply
 
 

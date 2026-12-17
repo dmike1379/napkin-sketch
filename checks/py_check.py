@@ -605,8 +605,21 @@ k.finish(part, __file__)
     edit_req(9, 'f2', 'Hole1', {'dia': {'old': 4, 'new': 5}})
     rc, out = run(['watch_rooms.py', '--once', '--no-auto', '--db', stub.url], inbox)
     check('EDIT TESTRB 9 ' in out and 'AUTO TESTRB 9' not in out, '--no-auto sends every edit to Claude')
-    rc, out = run(['rebuild.py', os.path.join(inbox, 'TESTRB_9.json'), '--check'], inbox)
-    check(rc == 0 and 'AUTO TESTRB 9 OK would build: HOLE_D=5' in out, 'rebuild.py --check says what it would build, no files: %s' % out.strip().splitlines()[:1])
+    edit_req(10, 'f2', 'Hole1', {'dia': {'old': 4, 'new': 5}})
+    rc, out = run(['watch_rooms.py', '--once', '--db', stub.url], inbox, {'PYTHONIOENCODING': 'cp1252'})
+    check(rc == 0 and 'AUTO TESTRB 10 OK ' in out and 'EDIT TESTRB 10 ' not in out and chats('TESTRB')[-1] == 'Hole1 \u00d84 -> \u00d85 done (auto)',
+          'a diameter edit runs to OK on a cp1252 console (no encoding crash): %s' % [l for l in out.splitlines() if l.startswith(('AUTO', 'EDIT', 'WARN'))])
+    with open(os.path.join(mdir, 'TESTRB_4.step'), 'w') as f: f.write('a newer version built by hand, not registered')
+    edit_req(11, 'f1', 'Extrude1', {'depth': {'old': 12, 'new': 13}})
+    rc, out = run(['watch_rooms.py', '--once', '--db', stub.url], inbox)
+    check('EDIT TESTRB 11 ' in out and 'AUTO TESTRB 11 OK' not in out and not os.path.exists(os.path.join(mdir, 'testrb_4.py')),
+          'a newer unregistered version (TESTRB_4.step) on disk: no auto build from the old script, EDIT for Claude')
+    os.remove(os.path.join(mdir, 'TESTRB_4.step'))
+    cj = os.path.join(tmp, 'check_edit.json')
+    with open(cj, 'w', encoding='utf-8') as f:
+        json.dump({'type': 'edit', 'code': 'TESTRB', 'n': 12, 'feature': {'id': 'f2', 'name': 'Hole1'}, 'changes': {'dia': {'old': 5, 'new': 6}}, 'text': ''}, f)
+    rc, out = run(['rebuild.py', cj, '--check'], inbox)
+    check(rc == 0 and 'AUTO TESTRB 12 OK would build: HOLE_D=6' in out and not os.path.exists(os.path.join(mdir, 'testrb_4.py')), 'rebuild.py --check says what it would build, no files: %s' % out.strip().splitlines()[:1])
     check(pm.post_chat.__doc__ and rb.say_change('Fillet1', [('radius', 4, 5)]) == 'Fillet1 R4 -> R5' and rb.say_change('Hole1', [('dia', 5.5, 6.4)]) == 'Hole1 \u00d85.5 -> \u00d86.4',
           'reply wording: "Fillet1 R4 -> R5", "Hole1 \u00d85.5 -> \u00d86.4"')
     real = os.path.join(ROOT, 'models', 'parts.json')
