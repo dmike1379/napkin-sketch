@@ -107,7 +107,7 @@
   <div id="status">Connecting...</div>
   <div id="main">
     <div id="left"><canvas id="pad"></canvas><div class="tag" id="lefttag">Sketch</div>
-      <!-- N-67: the pen section, upper right of the sketch: pencils, shapes, Hand (look), Snap / Freeform, in | mm, Undo -->
+      <!-- N-67: the pen section, upper right of the sketch: pencils, shapes, Hand (look), Snap / Freeform, in | mm, Undo, Redo -->
       <div id="pens">
         <button id="black" class="pen tool go" title="Black pencil: draw" aria-label="Black pencil">&#9998;</button>
         <button id="red" class="pen tool red" title="Red pencil: redline what should change" aria-label="Red pencil">&#9998;</button>
@@ -117,7 +117,8 @@
         <button id="hand" class="pen tool" title="Hand: look around (one finger pans, no ink)" aria-label="Hand">&#9995;</button>
         <button id="snap" class="pill tool" title="Shapes snap to the grid (tap for Freeform)">Snap</button>
         <button id="unit" class="pill" title="Lengths in inches or mm (holes stay metric)"><span data-u="in">in</span> | <span data-u="mm">mm</span></button>
-        <button id="undo" class="pill big tool" title="Undo the last change">&#8630; Undo</button>
+        <button id="undo" class="pill big tool" title="Undo the last change (Ctrl+Z)">&#8630;<span class="lbl"> Undo</span></button>
+        <button id="redo" class="pill big tool" title="Redo: put back what Undo took (Ctrl+Y)" disabled>&#8631;<span class="lbl"> Redo</span></button>
       </div>
       <div class="pipbar"><div class="pipsize" title="Drag to make the picture bigger or smaller"></div><div class="pipgrip" title="Drag to move the picture anywhere">&#10303;</div><button class="pipdock" type="button" hidden title="Put the picture back in the corner">Dock</button></div>
       <div id="dimbar" hidden>

@@ -115,11 +115,17 @@
       r.on(type, h);
       listeners.push(function () { r.off(type, h); });
     }
+    // raw[path][id] = the record exactly as stored, so Redo can put back what Undo took (same id, same t, every field)
+    // redo = what Undo took, newest last ({path, id, rec}). Any other change by the pen holder (draw, type, move, erase,
+    // Clear, Freeze, Start over...) empties it, and so does losing the pen. The page hears onChange('redo').
+    var raw = {}, redo = [];
+    function fresh() { if (redo.length) { redo = []; onChange('redo'); } }
     function keyed(path, store, conv, kind) {
-      var put = function (sn) { var v = conv(sn.val()); if (v) store[sn.key] = v; else delete store[sn.key]; onChange(kind, sn.key); };
+      var rw = raw[path] = {};
+      var put = function (sn) { var x = sn.val(), v = conv(x); if (v) { store[sn.key] = v; rw[sn.key] = JSON.parse(JSON.stringify(x)); } else { delete store[sn.key]; delete rw[sn.key]; } onChange(kind, sn.key); };
       on(path, 'child_added', put);
       on(path, 'child_changed', put);
-      on(path, 'child_removed', function (sn) { delete store[sn.key]; onChange(kind, sn.key); });
+      on(path, 'child_removed', function (sn) { delete store[sn.key]; delete rw[sn.key]; onChange(kind, sn.key); });
     }
     function convStroke(v) {
       if (!v || typeof v.p !== 'string') return null;
@@ -165,7 +171,7 @@
       for (var k in v) if (v[k] && typeof v[k] === 'object') out[k] = { n: N.cleanName(v[k].n) || '?', at: +v[k].at || 0, no: !!v[k].no };
       R.requests = out; onChange('requests');
     });
-    on('pen', 'value', function (sn) { R.pen = sn.val() || null; loaded.pen = true; onChange('pen'); checkReclaim(); });
+    on('pen', 'value', function (sn) { R.pen = sn.val() || null; loaded.pen = true; if (R.pen !== me.id) fresh(); onChange('pen'); checkReclaim(); });
     on('pn', 'value', function (sn) { R.penHolderName = N.cleanName(sn.val()) || null; loaded.pn = true; checkReclaim(); });
     on('d', 'value', function (sn) { var d = +sn.val(); if (d > 0) { R.depth = d; onChange('depth'); } });
     on('raw', 'value', function (sn) {
@@ -259,7 +265,8 @@
     // dimensions live on the hand sketch only (not on a frozen still)
     R.dimList = function () { return R.list(R.dims); };
 
-    function guard() { if (!R.canDraw()) throw new Error('nopen'); }
+    function guardOnly() { if (!R.canDraw()) throw new Error('nopen'); }
+    function guard() { guardOnly(); fresh(); }   // every change except Undo and Redo empties the Redo list
     R.addStroke = function (pts, color, layer) {
       guard();
       pts = N.thin(pts);
@@ -361,14 +368,28 @@
       return n;
     };
     R.undo = function (layer) {
-      guard();
+      guardOnly();
       var all = R.strokeList(layer).map(function (s) { return [SP(layer), s]; }).concat(R.labelList(layer).map(function (l) { return [LP(layer), l]; }));
       if (layer !== 'f') all = all.concat(R.dimList().map(function (d) { return ['dm', d]; })).concat(R.holeList().map(function (h) { return ['ho', h]; }))
         .concat(R.shapeList().map(function (x) { return ['sh', x]; }));
       if (!all.length) return false;
       all.sort(function (a, b) { return (a[1].t - b[1].t) || (a[1].id < b[1].id ? -1 : 1); });
-      var last = all[all.length - 1];
+      var last = all[all.length - 1], rec = raw[last[0]] && raw[last[0]][last[1].id];
+      if (rec) { redo.push({ path: last[0], id: last[1].id, rec: rec }); onChange('redo'); }
       ref.child(last[0] + '/' + last[1].id).remove();
+      return true;
+    };
+    // Redo: put back the last thing Undo took (same id, same time, so it sorts where it was and Undo can take it again)
+    R.canRedo = function (layer) {
+      var top = redo[redo.length - 1];
+      return !!top && R.canDraw() && (top.path === SP(layer) || top.path === LP(layer) || (layer !== 'f' && /^(dm|ho|sh)$/.test(top.path)));
+    };
+    R.redo = function (layer) {
+      guardOnly();
+      if (!R.canRedo(layer)) return false;
+      var top = redo.pop();
+      onChange('redo');
+      ref.child(top.path + '/' + top.id).set(JSON.parse(JSON.stringify(top.rec)));
       return true;
     };
     R.clear = function (layer) { guard(); var u = {}; u[SP(layer)] = null; u[LP(layer)] = null; if (layer !== 'f') { u.dm = null; u.ho = null; u.sh = null; } return ref.update(u); };
@@ -394,9 +415,9 @@
       return ref.child('bg').update(u);
     };
     R.clearBg = function () { guard(); return ref.child('bg').remove(); };
-    R.setDepth = function (d) { guard(); d = Math.round(+d * 1000) / 1000; if (d > 0) return ref.child('d').set(d); };
+    R.setDepth = function (d) { guardOnly(); d = Math.round(+d * 1000) / 1000; if (d > 0) return ref.child('d').set(d); };
     // passing the pen clears every pen request (they were asks of the old holder)
-    R.passPen = function (id) { guard(); if (!R.people[id] || id === me.id) throw new Error('nobody'); return ref.update({ pen: id, pn: R.people[id].n, rq: null }); };
+    R.passPen = function (id) { guardOnly(); if (!R.people[id] || id === me.id) throw new Error('nobody'); return ref.update({ pen: id, pn: R.people[id].n, rq: null }); };
     // "Request pen": anyone without the pen asks the holder; the entry goes away by itself if they drop out
     var rqRef = ref.child('rq/' + me.id);
     R.requestPen = function () {
@@ -414,7 +435,7 @@
         .sort(function (a, b) { return (a.at - b.at) || (a.id < b.id ? -1 : 1); });
     };
     R.answerRequest = function (id, yes) {
-      guard();
+      guardOnly();
       if (yes) return R.passPen(id);
       if (R.requests[id]) return ref.child('rq/' + id + '/no').set(1);
     };
@@ -433,7 +454,7 @@
     // req.type: 'sketch' (default) or 'markup' (marks on a frozen 3D still, or with over = 'drawing' marks on a
     // background drawing; either way the raw gray shape is left alone)
     R.makeIt3D = function (req) {
-      guard();
+      guardOnly();
       var type = req.type === 'markup' ? 'markup' : 'sketch';
       return ref.child('reqn').transaction(function (n) { return (+n || 0) + 1; }).then(function (r) {
         var n = +r.snapshot.val();
@@ -474,7 +495,7 @@
     // feature null = a plain reply from the chat box ('ask' only); the page offers that box to the pen holder only.
     // Writes req/<n> (no picture), the sender's line in the chat, wait (k = kind) and the index napkin/req/<CODE> = {n, at}.
     R.featureRequest = function (kind, req) {
-      if (kind === 'edit') guard();
+      if (kind === 'edit') guardOnly();
       else if (kind !== 'ask' || R.closed) throw new Error('badkind');
       if (kind === 'edit' && !req.feature) throw new Error('nofeature');
       var f = req.feature;

@@ -297,7 +297,7 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 #bar #depth { width: 64px; font-size: 16px; }
 @media (max-width: 900px) { #bar .thick .long { display: none; } }
 
-/* N-67: the pen section, upper right of the sketch: circled pencils and shapes, Hand, Snap / Freeform, in | mm, a big Undo */
+/* N-67: the pen section, upper right of the sketch: circled pencils and shapes, Hand, Snap / Freeform, in | mm, a big Undo and Redo */
 #pens { position: absolute; top: 8px; right: 8px; z-index: 4; display: grid; grid-template-columns: repeat(2, 46px); gap: 6px; justify-items: center; }
 #pens .pen { width: 46px; height: 46px; padding: 0; border-radius: 50%; font-size: 24px; line-height: 1; background: #fff; color: #111;
   border: 2px solid #8a96a3; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
@@ -308,7 +308,7 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 #pens #snap.free { background: rgba(72,80,91,.9); color: #ffd28a; }
 #pens #unit span { opacity: .5; }
 #pens #unit span.on { opacity: 1; font-weight: 700; color: #9fd3ff; }
-#pens #undo { font-size: 20px; padding: 10px 4px; background: #2f7de1; border-color: #2f7de1; font-weight: 600; }
+#pens #undo, #pens #redo { font-size: 20px; padding: 10px 4px; background: #2f7de1; border-color: #2f7de1; font-weight: 600; }
 #pens button:disabled { opacity: .38; }
 #app.viewer #pens > :not(#unit) { display: none; }
 #main.pip .small #pens { display: none; }
@@ -317,6 +317,9 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
   #pens { grid-template-columns: repeat(4, 40px); gap: 5px; top: 6px; right: 6px; align-items: center; }
   #pens .pen { width: 40px; height: 40px; font-size: 21px; }
   #pens .pill { width: 85px; height: 40px; font-size: 14px; padding: 2px 2px; }
-  #pens #undo { font-size: 17px; padding: 2px; order: 1; }
+  /* Undo and Redo: one cell each (arrow over a small word), side by side after Circle and Hand, so it stays 3 rows */
+  #pens #undo, #pens #redo { grid-column: span 1; width: 40px; font-size: 18px; padding: 0; order: 1; border-radius: 12px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; }
+  #pens #undo .lbl, #pens #redo .lbl { font-size: 9px; font-weight: 600; }
   #pens #snap, #pens #unit { order: 2; }
 }

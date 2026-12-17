@@ -325,6 +325,7 @@ function onChange(kind, extra) {
   const r = room || window.__napkinRoom;
   if (!r) return;
   if (kind === 'strokes' || kind === 'shapes') snapCache = null;      // lines moved, added or erased: snap to where they are now
+  if (kind === 'redo') return refreshRedo();
   if (kind === 'strokes' || kind === 'labels' || kind === 'dims' || kind === 'shapes') redraw();
   else if (kind === 'frozen') frozenChanged();
   else if (kind === 'bg') { refreshPen(); redraw(); }
@@ -403,6 +404,7 @@ function refreshPen() {
   $('penChip').textContent = (mine ? 'Pen: you' : 'Pen: ' + (who || 'nobody')) + ' \u00b7 ' + here + ' here';
   $('takePen').hidden = !room.canTakePen();
   for (const el of document.querySelectorAll('.tool')) el.disabled = !mine;
+  refreshRedo();
   // without the pen the bar shows only what a viewer can use; the full toolbar comes back with the pen
   $('bar').classList.toggle('viewer', !mine); $('app').classList.toggle('viewer', !mine);
   refreshRequests(mine);
@@ -1194,6 +1196,17 @@ $('cyes').onclick = async () => {
   await act();
 };
 $('undo').onclick = () => { if (room && room.canDraw()) room.undo(layer()); };
+// Redo: puts back what Undo took (in order); greyed when there is nothing to put back. A new change empties it (room.js).
+function refreshRedo() { if (room) $('redo').disabled = !room.canRedo(layer()); }
+$('redo').onclick = () => { if (room && room.canRedo(layer())) room.redo(layer()); };
+// Ctrl+Z = Undo; Ctrl+Y or Ctrl+Shift+Z = Redo (not while typing in a field)
+addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || !room || !room.canDraw()) return;
+  const ae = document.activeElement, k = e.key.toLowerCase();
+  if (ae && (/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName) || ae.isContentEditable)) return;
+  if (k === 'z' && !e.shiftKey) { e.preventDefault(); room.undo(layer()); }
+  else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); if (room.canRedo(layer())) room.redo(layer()); }
+});
 // the pencils: tapping one picks its color and goes back to drawing (out of Hand, a shape, Erase...)
 function setColor(c) { penColor = c; refreshPens();
   status(c === 'r' ? 'Red pencil: redline what should change.' : 'Black pencil.'); }
