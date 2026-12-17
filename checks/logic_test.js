@@ -457,6 +457,26 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   kc = N.kbClamp({}, 1280, 800);
   check(kc.w === N.KB_MIN_W && kc.x === 0, 'missing values (old saved data): safe defaults');
 
+  console.log('8g. floating picture in picture: inside the work area, sensible size and shape');
+  let pc = N.pipClamp({ x: 50, y: 40, w: 400, h: 260 }, 1280, 700);
+  check(pc.x === 50 && pc.y === 40 && pc.w === 400 && pc.h === 260, 'a sensible place and size is kept');
+  pc = N.pipClamp({ x: -80, y: 900, w: 20, h: 10 }, 1280, 700);
+  check(pc.w === N.PIP_MIN_W && pc.h === N.PIP_MIN_H && pc.x === 0 && pc.y === 700 - N.PIP_MIN_H, 'dragged off the edge and too small: back inside at the minimum size');
+  pc = N.pipClamp({ x: 0, y: 0, w: 5000, h: 5000 }, 1280, 700);
+  check(pc.w === 1152 && pc.h === 630, 'bigger than the area: at most 90% of it (%s x %s)'.replace('%s', pc.w).replace('%s', pc.h));
+  pc = N.pipClamp({ x: 1200, y: 650, w: 300, h: 200 }, 1280, 700);
+  check(pc.x === 980 && pc.y === 500, 'past the right and bottom edges: pulled back so the whole window shows');
+  pc = N.pipClamp({ x: 0, y: 0, w: 900, h: 120 }, 1280, 700);
+  check(pc.w === 360 && pc.h === 120, 'too wide a sliver: width held to 3 x the height');
+  pc = N.pipClamp({ x: 0, y: 0, w: 160, h: 600 }, 1280, 700);
+  check(pc.w === 160 && pc.h === 400, 'too tall a sliver: height held to 2.5 x the width');
+  pc = N.pipClamp({ x: 300, y: 300, w: 400, h: 300 }, 390, 300);
+  check(pc.x + pc.w <= 390 && pc.y + pc.h <= 300 && pc.x >= 0 && pc.y >= 0, 'after a rotation to a small area: still fully inside');
+  pc = N.pipClamp({}, 1280, 700);
+  check(pc.w === N.PIP_MIN_W && pc.h === N.PIP_MIN_H && pc.x === 0 && pc.y === 0, 'missing values (old saved data): safe defaults');
+  const ps = N.pipSize(100, 80, 120, 90);
+  check(ps.w === N.PIP_MIN_W && ps.h === N.PIP_MIN_H, 'a tiny work area: the minimum size still wins');
+
   console.log('8e. dimensions in the shared room');
   const f = new N.FakeStore();
   const fa = await N.openRoom(f.client(), { mode: 'start', me: { id: 'dA', name: 'Ann' }, TS: N.FAKE_TS });

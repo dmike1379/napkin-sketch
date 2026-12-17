@@ -654,7 +654,7 @@ check(u.get('$other', {}).get('.validate') is False and (u.get('rooms', {}).get(
       'only known fields, with size limits (name 20, part name 60)')
 sw = open(os.path.join(ROOT, 'sw.js'), encoding='utf-8').read()
 html = open(os.path.join(ROOT, 'index.html'), encoding='utf-8').read()
-check("VERSION = 'v10'" in sw and "'js/users.js'" in sw and 'src="js/users.js"' in html, 'sw.js is v10 and caches js/users.js; the page loads it')
+check("VERSION = 'v11'" in sw and "'js/users.js'" in sw and 'src="js/users.js"' in html, 'sw.js is v11 and caches js/users.js; the page loads it')
 
 log('%d PASS, %d FAIL' % (passes[0], len(fails)))
 log('ALL PASSED' if not fails else 'FAILED %d' % len(fails))

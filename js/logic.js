@@ -554,11 +554,26 @@
   };
 
   // ---------- the floating keyboard: keep it on screen and at least a usable size ----------
-  N.KB_MIN_W = 240; N.KB_MIN_H = 220;
-  N.kbClamp = function (b, vw, vh) {
-    var w = Math.min(Math.max(N.KB_MIN_W, +b.w || 0), Math.max(N.KB_MIN_W, vw)), h = Math.min(Math.max(N.KB_MIN_H, +b.h || 0), Math.max(N.KB_MIN_H, vh));
+  // (shared by every floating panel: a box {x, y, w, h} inside an area vw x vh, at least minW x minH, at most maxW x maxH)
+  N.boxClamp = function (b, vw, vh, minW, minH, maxW, maxH) {
+    var w = Math.min(Math.max(minW, +b.w || 0), Math.max(minW, maxW)), h = Math.min(Math.max(minH, +b.h || 0), Math.max(minH, maxH));
     var x = Math.min(Math.max(0, +b.x || 0), Math.max(0, vw - w)), y = Math.min(Math.max(0, +b.y || 0), Math.max(0, vh - h));
     return { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
+  };
+  N.KB_MIN_W = 240; N.KB_MIN_H = 220;
+  N.kbClamp = function (b, vw, vh) { return N.boxClamp(b, vw, vh, N.KB_MIN_W, N.KB_MIN_H, vw, vh); };
+
+  // ---------- the floating picture in picture: inside the work area, not tiny, not the whole area, not a sliver ----------
+  N.PIP_MIN_W = 160; N.PIP_MIN_H = 110; N.PIP_MAX = 0.9; N.PIP_ASPECT = [0.4, 3];   // max: share of the area; aspect: w / h
+  N.pipSize = function (w, h, mw, mh) {
+    w = +w || 0; h = +h || 0;
+    if (w > 0 && h > 0) { if (w / h > N.PIP_ASPECT[1]) w = h * N.PIP_ASPECT[1]; else if (w / h < N.PIP_ASPECT[0]) h = w / N.PIP_ASPECT[0]; }
+    var maxW = Math.max(N.PIP_MIN_W, mw * N.PIP_MAX), maxH = Math.max(N.PIP_MIN_H, mh * N.PIP_MAX);
+    return { w: Math.round(Math.min(maxW, Math.max(N.PIP_MIN_W, w))), h: Math.round(Math.min(maxH, Math.max(N.PIP_MIN_H, h))) };
+  };
+  N.pipClamp = function (b, mw, mh) {
+    var s = N.pipSize(b.w, b.h, mw, mh);
+    return N.boxClamp({ x: b.x, y: b.y, w: s.w, h: s.h }, mw, mh, N.PIP_MIN_W, N.PIP_MIN_H, s.w, s.h);
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = N;

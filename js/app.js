@@ -815,32 +815,39 @@ function kbFit() {
   pad.style.setProperty('--kfs', Math.round(Math.max(10, Math.min(44, keyH * 0.5, colW * 0.5))) + 'px');
 }
 new ResizeObserver(() => kbFit()).observe($('keys'));
-function kbDrag(handle, mode) {
+// a floating panel (the keyboard, the picture in picture): drag a grip to move it, drag the upper-left corner handle to
+// resize it (the lower-right corner stays put). p.start() pulls it out if docked; p.box() is its {x, y, w, h} now;
+// p.size(w, h) -> the {w, h} it may have; p.set(box) shows it; p.done() remembers it. Only the handle takes the
+// pointer, so drawing, orbiting and pinching elsewhere are untouched.
+function floatDrag(handle, mode, p) {
   let st = null;
   handle.addEventListener('pointerdown', e => {
     e.preventDefault(); e.stopPropagation();
     try { handle.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-    if (!kb.float) {   // pull it out where it is now
-      const r = $('keys').getBoundingClientRect();
-      kb = { float: true, x: r.left, y: r.top, w: Math.min(r.width, 560), h: r.height };
-      kbApply();
-    }
-    st = { id: e.pointerId, x: e.clientX, y: e.clientY, b: { x: kb.x, y: kb.y, w: kb.w, h: kb.h } };
+    if (p.start) p.start();
+    st = { id: e.pointerId, x: e.clientX, y: e.clientY, b: p.box() };
   });
   handle.addEventListener('pointermove', e => {
     if (!st || st.id !== e.pointerId) return;
     const dx = e.clientX - st.x, dy = e.clientY - st.y, b = st.b;
-    if (mode === 'move') { kb.x = b.x + dx; kb.y = b.y + dy; }
-    else {             // upper-left corner: the lower-right corner stays where it is
-      const w = Math.max(N.KB_MIN_W, b.w - dx), h = Math.max(N.KB_MIN_H, b.h - dy);
-      kb.x = b.x + b.w - w; kb.y = b.y + b.h - h; kb.w = w; kb.h = h;
-    }
-    kbApply();
+    if (mode === 'move') p.set({ x: b.x + dx, y: b.y + dy, w: b.w, h: b.h });
+    else { const z = p.size(b.w - dx, b.h - dy); p.set({ x: b.x + b.w - z.w, y: b.y + b.h - z.h, w: z.w, h: z.h }); }
   });
-  const done = e => { if (st && st.id === e.pointerId) { st = null; kbSave(); } };
+  const done = e => { if (st && st.id === e.pointerId) { st = null; p.done(); } };
   handle.addEventListener('pointerup', done); handle.addEventListener('pointercancel', done);
 }
-kbDrag($('kgrip'), 'move'); kbDrag($('kresize'), 'size');
+const kbPanel = {
+  start: () => { if (!kb.float) {   // pull it out where it is now
+    const r = $('keys').getBoundingClientRect();
+    kb = { float: true, x: r.left, y: r.top, w: Math.min(r.width, 560), h: r.height };
+    kbApply();
+  } },
+  box: () => ({ x: kb.x, y: kb.y, w: kb.w, h: kb.h }),
+  size: (w, h) => ({ w: Math.max(N.KB_MIN_W, w), h: Math.max(N.KB_MIN_H, h) }),
+  set: b => { Object.assign(kb, b); kbApply(); },
+  done: () => kbSave()
+};
+floatDrag($('kgrip'), 'move', kbPanel); floatDrag($('kresize'), 'size', kbPanel);
 $('kdock').onclick = () => { kb.float = false; kbSave(); kbApply(); };
 addEventListener('resize', () => { if (kb.float) kbApply(); });
 new MutationObserver(() => kbFit()).observe($('keys'), { attributes: true, attributeFilter: ['hidden'] });
@@ -1066,7 +1073,8 @@ let model = new THREE.Group(); scene.add(model);
 let viewAnim = null;                               // the view cube's camera swing in progress (see snapView)
 
 function sizeView() {
-  const r = right.getBoundingClientRect();
+  // inside the pane's border (the picture in picture window has one)
+  const r = { width: right.clientWidth, height: right.clientHeight };
   if (!r.width || !r.height) return;
   right.classList.toggle('narrow', r.width < 560);   // narrow 3D pane: the property panel takes the tree's place while open
   renderer.setPixelRatio(devicePixelRatio); renderer.setSize(r.width, r.height);
@@ -1576,22 +1584,54 @@ const fsChange = () => { $('fs').innerHTML = fsEl() ? '<span class="long">Exit f
 document.addEventListener('fullscreenchange', fsChange); document.addEventListener('webkitfullscreenchange', fsChange);
 
 // =====================================================================
-// layout: drag the divider to resize; or picture in picture (one pane big, the other small, look-only) with Swap
+// layout: drag the divider to resize; or picture in picture (one pane big, the other small, look-only) with Swap;
+// the small window floats: drag its top strip to move it, its upper-left corner to resize it, Dock to put it back
 // =====================================================================
 const mainEl = $('main'), divider = $('divider');
 const LAYOUT_KEY = 'napkin_layout';
-let lay = { split: 50, pip: false, big: 'left' };
+// pipBox: where the small window floats ({x, y, w, h} in #main px, one for both panes so Swap keeps it), or null = docked
+let lay = { split: 50, pip: false, big: 'left', pipBox: null };
 try { lay = Object.assign(lay, JSON.parse((store && store.getItem(LAYOUT_KEY)) || '{}')); } catch (e) { /* ignore */ }
+const pipPane = () => lay.pip ? $(lay.big === 'left' ? 'right' : 'left') : null;
+// place the small window: docked = the corner from style.css; floating = kept inside #main (after a rotation too)
+function pipApply() {
+  const small = pipPane(), fl = !!(small && lay.pipBox);
+  mainEl.classList.toggle('pipfloat', fl);
+  for (const el of [$('left'), $('right')]) {
+    if (fl && el === small) {
+      const m = mainEl.getBoundingClientRect(), b = N.pipClamp(lay.pipBox, m.width, m.height);
+      Object.assign(el.style, { left: b.x + 'px', top: b.y + 'px', width: b.w + 'px', height: b.h + 'px' });
+    } else Object.assign(el.style, { left: '', top: '', width: '', height: '' });
+  }
+  for (const d of document.querySelectorAll('.pipdock')) d.hidden = !lay.pipBox;
+}
+function saveLayout() { try { if (store) store.setItem(LAYOUT_KEY, JSON.stringify(lay)); } catch (e) { /* ignore */ } }
+const pipPanel = {
+  start: () => { if (!lay.pipBox) {   // pull it out where it is now
+    const r = pipPane().getBoundingClientRect(), m = mainEl.getBoundingClientRect();
+    lay.pipBox = { x: r.left - m.left, y: r.top - m.top, w: r.width, h: r.height }; pipApply();
+  } },
+  box: () => { const m = mainEl.getBoundingClientRect(); return N.pipClamp(lay.pipBox, m.width, m.height); },
+  size: (w, h) => { const m = mainEl.getBoundingClientRect(); return N.pipSize(w, h, m.width, m.height); },
+  set: b => { const m = mainEl.getBoundingClientRect(); lay.pipBox = N.pipClamp(b, m.width, m.height); pipApply(); sizePad(); sizeView(); },
+  done: () => saveLayout()
+};
+for (const el of document.querySelectorAll('.pipgrip')) floatDrag(el, 'move', pipPanel);
+for (const el of document.querySelectorAll('.pipsize')) floatDrag(el, 'size', pipPanel);
+// (on pointerup too: a tap right after a finger drag on the strip may not make a click on some phones)
+const pipDock = () => { if (lay.pipBox) { lay.pipBox = null; applyLayout(); } };
+for (const el of document.querySelectorAll('.pipdock')) { el.onclick = pipDock; el.addEventListener('pointerup', pipDock); }
 function applyLayout() {
   lay.split = Math.min(85, Math.max(15, +lay.split || 50));
   mainEl.style.setProperty('--split', lay.split + '%');
   mainEl.classList.toggle('pip', !!lay.pip);
   $('left').classList.toggle('small', !!lay.pip && lay.big !== 'left');
   $('right').classList.toggle('small', !!lay.pip && lay.big === 'left');
+  pipApply();
   // long labels on wide screens, short ones on narrow screens (style.css)
   $('layout').innerHTML = lay.pip ? '<span class="long">Split view</span><span class="short">Split</span>' : '<span class="long">Picture in picture</span><span class="short">PiP</span>';
   $('swap').hidden = !lay.pip;
-  try { if (store) store.setItem(LAYOUT_KEY, JSON.stringify(lay)); } catch (e) { /* ignore */ }
+  saveLayout();
   sizePad(); sizeView();
 }
 const portrait = () => matchMedia('(orientation: portrait)').matches;
@@ -1610,8 +1650,8 @@ $('layout').onclick = () => { lay.pip = !lay.pip; applyLayout(); };
 $('swap').onclick = () => { lay.big = lay.big === 'left' ? 'right' : 'left'; applyLayout(); };
 applyLayout();
 
-addEventListener('resize', () => { sizePad(); sizeView(); });
-new ResizeObserver(() => { sizePad(); sizeView(); }).observe($('main'));
+addEventListener('resize', () => { pipApply(); sizePad(); sizeView(); });
+new ResizeObserver(() => { pipApply(); sizePad(); sizeView(); }).observe($('main'));
 
 // offline copy of the page (not in test mode)
 if ('serviceWorker' in navigator && !FAKE && (location.protocol === 'https:' || location.hostname === 'localhost')) {
@@ -1672,7 +1712,9 @@ window.NAPKIN_DEBUG = {
       const mat = Array.isArray(o.material) ? o.material[0] : o.material; colors.push(mat && mat.color ? '#' + mat.color.getHexString() : null); } });
     const b = new THREE.Box3().setFromObject(model); return { meshes, tris, colors, min: b.min.toArray(), max: b.max.toArray() }; }, viewTag: () => $('viewtag').textContent, note: () => $('note').textContent,
   keyboard: () => ({ float: kb.float, x: kb.x, y: kb.y, w: kb.w, h: kb.h, fs: $('kpad').style.getPropertyValue('--kfs') }),
-  status: () => $('status').textContent, layout: () => Object.assign({}, lay), mode: () => (erasing ? 'erase' : typing ? 'type' : moving ? 'move' : dimming ? 'dim' : 'draw'),
+  status: () => $('status').textContent, layout: () => Object.assign({}, lay),
+  pip: () => ({ box: lay.pipBox && Object.assign({}, lay.pipBox), pad: [pad.width, pad.height], dpr: devicePixelRatio || 1,
+    view: [renderer.domElement.clientWidth, renderer.domElement.clientHeight], aspect: cam.aspect }), mode: () => (erasing ? 'erase' : typing ? 'type' : moving ? 'move' : dimming ? 'dim' : 'draw'),
   dimKind: () => dimKind, dimEdit: () => dimEdit, dims: () => dims().map(d => ({ id: d.id, k: d.k, p: d.p, q: d.q, v: d.v, text: N.dimText(d).text, typed: N.dimText(d).typed })),
   // a world (sketch px) point -> page px, for the checks
   toScreen: (x, y) => { const r = pad.getBoundingClientRect(); return { x: r.left + x * v.s + v.x, y: r.top + y * v.s + v.y }; }, layer: () => layer(), color: () => penColor,
