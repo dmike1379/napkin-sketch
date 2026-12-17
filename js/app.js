@@ -212,7 +212,8 @@ function notePart(r) {
 let prefsReady = false, prefsTimer = 0, pendingCam = null, myView = {};
 function viewNow() {
   const st = N.readPrefs(myView);
-  const o = { room: room ? room.code : st.room, cam: st.cam, split: lay.split, pip: { on: !!lay.pip, big: lay.big, box: lay.pipBox }, kb, chat: chatOpen, ftree: ftOpen };
+  // the saved camera belongs to the saved room: a new room without a model yet has none (no stale view)
+  const o = { room: room ? room.code : st.room, cam: room && room.code !== st.room ? null : st.cam, split: lay.split, pip: { on: !!lay.pip, big: lay.big, box: lay.pipBox }, kb, chat: chatOpen, ftree: ftOpen };
   if (room && model.children.length) o.cam = { p: cam.position.toArray(), t: controls.target.toArray() };
   return N.viewPrefs(o);
 }
@@ -224,7 +225,9 @@ function flushPrefs() {
   clearTimeout(prefsTimer);
   if (!user || !prefsReady || !historyOk) return Promise.resolve(false);
   const u = user, o = viewNow();
+  if (!o.cam && myView.cam) o.cam = '';   // drop the old room's camera (an empty text = none; update would keep it otherwise)
   myView = Object.assign({}, myView, o);
+  if (!myView.cam) delete myView.cam;
   return getDb().then(({ db }) => N.savePrefs(db, u, o)).then(() => true, () => false);
 }
 function applyPrefs(prefs) {
@@ -657,7 +660,7 @@ pad.addEventListener('pointerdown', e => {
   if (!room) return;
   try { pad.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ }
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (ptrs.size === 2) { cur = null; drag = null; pan = null; dimDraft = null; if (scaling) scaling.down = null; pinch = pinchState(); redraw(); return; }
+  if (ptrs.size === 2) { cur = null; drag = null; pan = null; dimDraft = null; holeDraft = null; if (scaling) scaling.down = null; pinch = pinchState(); redraw(); return; }
   if (ptrs.size > 2 || e.button === 2) return;
   if (!room.canDraw() || e.button === 1) { pan = { x: e.clientX, y: e.clientY }; return; }
   // "Set scale": 2 taps on the drawing, then the keypad for the real distance.
@@ -735,6 +738,7 @@ function setMode(m, quiet) {
   erasing = m === 'erase'; typing = m === 'type'; moving = m === 'move';
   dimming = m === 'dim'; dimDraft = null; dimPick = null; dimEdit = null;
   $('dimbar').hidden = !dimming; $('dim').classList.toggle('go', dimming);
+  if (labelEdit || holeDepth) { typed = ''; showTyped(); }   // an abandoned text or depth edit leaves nothing to place
   holing = m === 'hole'; holeDraft = null; holeEdit = null; holeDepth = false; labelEdit = null; $('kdel').hidden = true;
   if (holing) { holeGroup = newGroup(); refreshHoleBar(); }
   $('holebar').hidden = !holing; $('hole').classList.toggle('go', holing);

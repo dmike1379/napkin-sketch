@@ -450,8 +450,9 @@ const N = require(process.argv[1] + '/js/logic.js'); require(process.argv[1] + '
   a.setDimValue(h, '3');
   a.addDim({ k: 'd', p: [[200, 200], [260, 200]], q: [300, 200], z: 22 });
   a.addDim({ k: 'g', p: [[100, 0], [0, 0], [100, 100]], q: [70, 30], z: 22, v: '90' });
+  a.addHole({ k: 't', s: 'M5', x: 40, y: 40, g: 'G1' }); a.addHole({ k: 't', s: 'M5', x: 80, y: 40, g: 'G1' });
   const png = 'data:image/png;base64,' + process.argv[2];
-  await a.makeIt3D({ png, px_per_mm: 4, depth: 6, strokes: [[[0, 0], [100, 0], [100, 100]]], labels: [], raw_spec: { parts: [] }, dims: N.dimsPayload(a.dimList()) });
+  await a.makeIt3D({ png, px_per_mm: 4, depth: 6, strokes: [[[0, 0], [100, 0], [100, 100]]], labels: [], raw_spec: { parts: [] }, dims: N.dimsPayload(a.dimList()), holes: N.holesPayload(a.holeList()) });
   await a.makeIt3D({ type: 'markup', over: 'drawing', png, image_w: 1, image_h: 1, px_per_mm: 4, png_px_per_mm: 4, origin_px: [0, 0], depth: 6, strokes: [], labels: [], dims: N.dimsPayload(a.dimList()), background: { x: 0, y: 0, s: 1, w: 1, h: 1, scale_set: false } });
   console.log(JSON.stringify({ req: st.get('napkin/rooms/TESTDM/req') }));
   await a.leave(); process.exit(0);
@@ -476,6 +477,9 @@ const N = require(process.argv[1] + '/js/logic.js'); require(process.argv[1] + '
         j1 = json.load(open(jp1, encoding='utf-8')) if os.path.exists(jp1) else {}
         j2 = json.load(open(jp2, encoding='utf-8')) if os.path.exists(jp2) else {}
         check('SKETCH TESTDM 1 ' in out and 'MARKUP TESTDM 2 ' in out, 'watcher prints SKETCH and MARKUP for them')
+        h1 = j1.get('holes') or []
+        check(len(h1) == 2 and all(x.get('type') == 'tapped' and x.get('thread') == 'M5x0.8' and x.get('group') == 'G1' and x.get('depth') == 'THRU' for x in h1) and h1[1].get('x_mm') == 20,
+              'inbox .json has the holes list (2 tapped M5x0.8 THRU, one group, x_mm)')
         d1 = j1.get('dims') or []
         check(len(d1) == 3 and [d['type'] for d in d1] == ['horizontal', 'diameter', 'angle'], 'inbox .json has the dims list (horizontal, diameter, angle)')
         h = d1[0] if d1 else {}
