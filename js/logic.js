@@ -135,6 +135,50 @@
     return out;
   };
 
+  // ---------- the posted model: a parts spec, or a mesh {format: 'glb'|'stl', data: base64} ----------
+  N.MESH_MAX_CHARS = 4500000;   // base64 text; post_model.py keeps the file under 3 MB
+  N.normalizeModel = function (v) {
+    if (typeof v === 'string') { try { v = JSON.parse(v); } catch (e) { return null; } }
+    if (!v || typeof v !== 'object') return null;
+    var m = v.mesh;
+    if (m && typeof m === 'object') {
+      var f = String(m.format || '').toLowerCase();
+      if ((f !== 'glb' && f !== 'stl') || typeof m.data !== 'string' || !m.data || m.data.length > N.MESH_MAX_CHARS) return null;
+      return { name: typeof v.name === 'string' ? v.name : '', note: typeof v.note === 'string' ? v.note : '', units: v.units || 'mm',
+        posted_at: +v.posted_at || 0, mesh: { format: f, data: m.data }, parts: [], features: Array.isArray(v.features) ? v.features : null };
+    }
+    return N.normalizeSpec(v);
+  };
+  // the feature tree (read-only): the model's own "features" list, or Extrude1..n made from a parts spec
+  N.FEATURE_TYPES = ['revolve', 'extrude', 'cut', 'hole', 'fillet', 'chamfer', 'draft', 'pattern', 'other'];
+  N.modelFeatures = function (m) {
+    if (!m) return [];
+    if (Array.isArray(m.features) && m.features.length) {
+      var count = {};
+      return m.features.slice(0, 80).filter(function (f) { return f && typeof f === 'object'; }).map(function (f) {
+        var t = String(f.type || 'other').toLowerCase();
+        if (N.FEATURE_TYPES.indexOf(t) < 0) t = 'other';
+        count[t] = (count[t] || 0) + 1;
+        return { type: t, name: String(f.name || (t.charAt(0).toUpperCase() + t.slice(1) + count[t])).slice(0, 40), detail: String(f.detail || '').slice(0, 80) };
+      });
+    }
+    return (m.parts || []).map(function (p, i) {
+      var nh = arr(p.holes).length, d = +p.depth || 10;
+      var what = p.circle ? 'circle \u00d8' + (Math.round(p.circle.r * 20) / 10) + ', ' : '';
+      return { type: 'extrude', name: 'Extrude' + (i + 1), detail: what + (Math.round(d * 10) / 10) + ' mm' + (nh ? ', ' + nh + ' hole' + (nh > 1 ? 's' : '') : '') };
+    });
+  };
+  // something to show: mesh or at least one part
+  N.hasModel = function (m) { return !!(m && (m.mesh || (m.parts && m.parts.length))); };
+  // "Claude is building..." for a wait {n, at}: 'building' (with seconds), 'late' after 5 min, null when nothing is pending
+  N.WAIT_MS = 5 * 60 * 1000;
+  N.waitState = function (wait, now) {
+    if (!wait || !(wait.n > 0)) return null;
+    var ms = Math.max(0, now - (wait.at || 0));
+    if (ms > 6 * N.WAIT_MS) return null;      // a very old one (page was away for long): forget it
+    return { state: ms < N.WAIT_MS ? 'building' : 'late', secs: Math.floor(ms / 1000) };
+  };
+
   // ---------- snapshot box: the whole drawing at 1:1, snapped to the 10 mm grid ----------
   N.snapBox = function (strokes, labels) {
     var pts = [];

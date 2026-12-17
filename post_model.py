@@ -1,16 +1,23 @@
 """Napkin Sketch - send a cleaned-up model to a room (home PC helper). Python stdlib only.
 
     python post_model.py <CODE> <spec.json> [--db URL]
+    python post_model.py <CODE> --mesh part.glb|part.stl [--name NAME] [--note TEXT] [--features F.json] [--db URL]
 
-Writes the spec to napkin/rooms/<CODE>/model. Everyone in the room sees it in blue, with its "note".
+Writes the model to napkin/rooms/<CODE>/model (and clears the room's "Claude is building..." marker). Everyone in the room sees it, with its "note".
+Spec mode: the parts spec below, shown in blue. Mesh mode: {name, note, units: "mm", mesh: {format, data (base64)}};
+a GLB keeps its own colors, an STL shows blue.
+Features (the read-only feature tree in the page): --features F.json, a list of {type, name, detail}
+(type: revolve|extrude|cut|hole|fillet|chamfer|draft|pattern|other). Without it, --mesh uses <mesh>.features.json
+when cad_kit wrote one beside the mesh. Works in spec mode too (otherwise the page lists Extrude1..n from the parts). The file must be under 3 MB (about 4 MB as base64).
 Spec format (same as v1 model.json): {"name", "units": "mm", "note", "parts": [{"type": "extrude",
   "outline": [[x,y],...] or "circle": {"cx","cy","r"}, "holes": [...], "depth", "color", "z"}]}
 Env NAPKIN_DB overrides the database address; NAPKIN_DB_AUTH (optional) is sent as ?auth=...
 """
-import json, os, re, sys, time, urllib.parse, urllib.request
+import base64, json, os, re, sys, time, urllib.parse, urllib.request
 
 DEFAULT_DB = 'https://family-games-c7db4-default-rtdb.firebaseio.com'
 CODE_RE = re.compile(r'^([A-Z]{4}|TEST[A-Z0-9]{2,12})$')
+MESH_MAX_BYTES = 3 * 1024 * 1024      # base64 makes it 4/3 bigger: keeps the model node under ~4 MB
 
 
 def log(msg):
@@ -41,42 +48,109 @@ def check_spec(spec):
     return None
 
 
+FEATURE_TYPES = ('revolve', 'extrude', 'cut', 'hole', 'fillet', 'chamfer', 'draft', 'pattern', 'other')
+
+
+def clean_features(v):
+    if not isinstance(v, list):
+        raise ValueError('the features file must be a JSON list')
+    out = []
+    for i, f in enumerate(v[:80]):
+        if not isinstance(f, dict):
+            raise ValueError('feature %d is not an object' % i)
+        t = str(f.get('type') or 'other').lower()
+        out.append({'type': t if t in FEATURE_TYPES else 'other', 'name': str(f.get('name') or 'Feature%d' % (i + 1))[:40],
+                    'detail': str(f.get('detail') or '')[:80]})
+    return out
+
+
+def mesh_model(path, name=None, note=None):
+    """Read a .glb or .stl and make the mesh model node. Returns (model, error)."""
+    ext = os.path.splitext(path)[1].lower()
+    if ext not in ('.glb', '.stl'):
+        return None, 'the mesh must be a .glb or .stl file'
+    with open(path, 'rb') as f:
+        data = f.read()
+    if len(data) > MESH_MAX_BYTES:
+        return None, 'the mesh file is %.1f MB; keep it under %d MB (fewer segments)' % (len(data) / 1e6, MESH_MAX_BYTES // (1024 * 1024))
+    if ext == '.glb' and data[:4] != b'glTF':
+        return None, 'the .glb file does not start with glTF'
+    if ext == '.stl' and len(data) < 84 and not data.lstrip().lower().startswith(b'solid'):
+        return None, 'the .stl file is too short'
+    model = {'name': name or os.path.splitext(os.path.basename(path))[0], 'note': note or '', 'units': 'mm',
+             'mesh': {'format': ext[1:], 'data': base64.b64encode(data).decode('ascii')}}
+    return model, None
+
+
 def main(argv):
     db = os.environ.get('NAPKIN_DB', DEFAULT_DB)
-    args = []
+    args, mesh, name, note, feats = [], None, None, None, None
     i = 0
     while i < len(argv):
         if argv[i] == '--db':
             db = argv[i + 1]; i += 1
+        elif argv[i] == '--mesh':
+            mesh = argv[i + 1]; i += 1
+        elif argv[i] == '--name':
+            name = argv[i + 1]; i += 1
+        elif argv[i] == '--features':
+            feats = argv[i + 1]; i += 1
+        elif argv[i] == '--note':
+            note = argv[i + 1]; i += 1
         else:
             args.append(argv[i])
         i += 1
-    if len(args) != 2:
+    if len(args) != (1 if mesh else 2):
         log(__doc__); log('DONE (nothing sent)'); return 2
     code = re.sub(r'[^A-Z0-9]', '', args[0].upper())
     if not CODE_RE.match(code):
         log('ERROR not a room code: %s' % args[0]); log('DONE (nothing sent)'); return 2
-    log('1/3 reading %s' % args[1])
-    try:
-        with open(args[1], encoding='utf-8') as f:
-            spec = json.load(f)
-    except Exception as e:
-        log('ERROR could not read the spec: %s' % e); log('DONE (nothing sent)'); return 1
-    bad = check_spec(spec)
-    if bad:
-        log('ERROR spec: %s' % bad); log('DONE (nothing sent)'); return 1
+    src = mesh or args[1]
+    log('1/3 reading %s' % src)
+    if mesh:
+        try:
+            spec, bad = mesh_model(mesh, name, note)
+        except Exception as e:
+            log('ERROR could not read the mesh: %s' % e); log('DONE (nothing sent)'); return 1
+        if bad:
+            log('ERROR mesh: %s' % bad); log('DONE (nothing sent)'); return 1
+    else:
+        try:
+            with open(src, encoding='utf-8') as f:
+                spec = json.load(f)
+        except Exception as e:
+            log('ERROR could not read the spec: %s' % e); log('DONE (nothing sent)'); return 1
+        bad = check_spec(spec)
+        if bad:
+            log('ERROR spec: %s' % bad); log('DONE (nothing sent)'); return 1
+        if name: spec['name'] = name
+        if note: spec['note'] = note
+    if feats is None and mesh and os.path.exists(mesh + '.features.json'):
+        feats = mesh + '.features.json'
+    if feats:
+        try:
+            with open(feats, encoding='utf-8') as f:
+                fl = clean_features(json.load(f))
+        except Exception as e:
+            log('ERROR features: %s' % e); log('DONE (nothing sent)'); return 1
+        spec['features'] = fl
+        log('    with %d features from %s' % (len(fl), feats))
     spec['posted_at'] = int(time.time() * 1000)
-    body = json.dumps(spec).encode('utf-8')
+    # one PATCH on the room: the model, and the "Claude is building..." marker (wait) cleared in the same write
+    body = json.dumps({'model': spec, 'wait': None}).encode('utf-8')
     auth = os.environ.get('NAPKIN_DB_AUTH')
-    url = '%s/napkin/rooms/%s/model.json%s' % (db.rstrip('/'), code, ('?' + urllib.parse.urlencode({'auth': auth})) if auth else '')
+    url = '%s/napkin/rooms/%s.json%s' % (db.rstrip('/'), code, ('?' + urllib.parse.urlencode({'auth': auth})) if auth else '')
     log('2/3 sending %d bytes to room %s' % (len(body), code))
     try:
-        req = urllib.request.Request(url, data=body, method='PUT', headers={'Content-Type': 'application/json', 'User-Agent': 'napkin-sketch-poster'})
+        req = urllib.request.Request(url, data=body, method='PATCH', headers={'Content-Type': 'application/json', 'User-Agent': 'napkin-sketch-poster'})
         with urllib.request.urlopen(req, timeout=20) as r:
             r.read()
     except Exception as e:
-        log('ERROR sending: %s' % e); log('DONE (not sent)'); return 1
-    log('3/3 sent: room %s now shows "%s" (%d parts)' % (code, spec.get('name', 'model'), len(spec['parts'])))
+        msg = str(e)
+        if auth: msg = msg.replace(auth, '***').replace(urllib.parse.quote(auth, safe=''), '***')
+        log('ERROR sending: %s' % msg); log('DONE (not sent)'); return 1
+    what = ('%s mesh, %d KB' % (spec['mesh']['format'].upper(), len(spec['mesh']['data']) // 1024)) if mesh else '%d parts' % len(spec['parts'])
+    log('3/3 sent: room %s now shows "%s" (%s)' % (code, spec.get('name', 'model'), what))
     log('DONE')
     return 0
 

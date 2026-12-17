@@ -13,10 +13,12 @@
      l/<id>   {x,y,z,w,t,c}    typed labels: position, size, text, color
      bg       {src,x,y,s,w,h,sc,at}  background drawing (JPEG data URL, long side <= 1600 px, w x h picture px) placed at
                                x,y in sketch px; s = sketch px per picture px; sc = 1 once "Set scale" made it true to the grid
-     raw      {j, by, at}      the last raw 3D spec (JSON text), shown gray for everyone
+     raw      {j, by, at}      old rooms only: a raw 3D spec (JSON text). No longer written or shown (the raw spec is in each request)
+     wait     {n, at, by}      "Claude is building...": set by every "Make it 3D" / Send; cleared when the model is posted
      reqn     number           how many "Make it 3D" requests so far
      req/<n>  {n,png,j,by,at}  each request: 1:1 sketch picture + strokes/labels (JSON text)
-     model    {...}            the cleaned-up model spec, written by the helper script, shown blue
+     model    {...}            the model, written by post_model.py: a parts spec (shown blue) or
+                               {name, note, units, mesh: {format: 'glb'|'stl', data: base64}}
      fz       {src,w,h,by,at}  "Freeze and draw": a still of the 3D view (data URL), shown in the sketch pane
      fs/<id>, fl/<id>          marks on that still (same format as s and l); removed with it
    Plus a tiny index at napkin/req/<CODE> = {n, at} so a watcher can see new requests without reading pictures.
@@ -74,14 +76,14 @@
     return db.ref('.info/serverTimeOffset').once('value')
       .then(function (sn) { offset = sn.val() || 0; }, function () { /* fine without it */ })
       .then(function () { return opts.mode === 'start' ? claim() : find(); })
-      .then(function (code) { return attach(db, code, me, TS, opts.onChange || function () {}); });
+      .then(function (code) { return attach(db, code, me, TS, opts.onChange || function () {}, serverNow); });
   };
 
-  function attach(db, code, me, TS, onChange) {
+  function attach(db, code, me, TS, onChange, serverNow) {
     var ref = db.ref(ROOT + code), listeners = [], beat = null;
     var R = {
       code: code, me: me, strokes: {}, labels: {}, people: {}, pen: null, depth: 10,
-      raw: null, model: null, bg: null, requests: {}, fStrokes: {}, fLabels: {}, frozen: null, modelSeen: false, rawSeen: false, closed: false, online: true
+      raw: null, model: null, wait: null, bg: null, requests: {}, fStrokes: {}, fLabels: {}, frozen: null, modelSeen: false, rawSeen: false, closed: false, online: true
     };
     function on(path, type, fn) {
       var r = ref.child(path);
@@ -136,8 +138,13 @@
       var v = sn.val(); R.raw = v && v.j ? { spec: N.normalizeSpec(v.j), by: v.by || '', at: v.at || 0 } : null;
       var first = !R.rawSeen; R.rawSeen = true; onChange('raw', first);
     });
+    on('wait', 'value', function (sn) {
+      var v = sn.val();
+      R.wait = v && +v.n > 0 ? { n: +v.n, at: +v.at || 0, by: N.cleanName(v.by) || '' } : null;
+      onChange('wait');
+    });
     on('model', 'value', function (sn) {
-      R.model = N.normalizeSpec(sn.val());
+      R.model = N.normalizeModel(sn.val());
       var first = !R.modelSeen; R.modelSeen = true; onChange('model', first);
     });
 
@@ -159,6 +166,7 @@
     if (beat && beat.unref) beat.unref();
 
     // ---------- what the page asks for ----------
+    R.serverNow = serverNow;
     R.canDraw = function () { return !R.closed && R.pen === me.id; };
     R.penName = function () { return R.pen && R.people[R.pen] ? R.people[R.pen].n : null; };
     R.canTakePen = function () { return !R.closed && R.pen !== me.id && !(R.pen && R.people[R.pen]); };
@@ -220,7 +228,7 @@
     R.unfreeze = function () { guard(); return ref.update({ fz: null, fs: null, fl: null }); };
     // "Start over": the whole room back to blank for everyone (sketch, still and marks, background, gray shape, model).
     // People, the pen, thickness and the request history for the home PC stay.
-    R.startOver = function () { guard(); return ref.update({ s: null, l: null, fz: null, fs: null, fl: null, bg: null, raw: null, model: null }); };
+    R.startOver = function () { guard(); return ref.update({ s: null, l: null, fz: null, fs: null, fl: null, bg: null, raw: null, model: null, wait: null }); };
     // background layer (not erasable): set, rescale/move, remove
     // w, h = picture size in its own px; sc = 1 once "Set scale" made it true to the grid
     R.setBg = function (bg) {
@@ -272,13 +280,12 @@
         return Promise.resolve(ref.child('rq').remove()).then(function () { return true; });
       });
     };
-    // "Make it 3D": the raw spec for everyone, plus a request the home PC can pick up
+    // "Make it 3D": a request the home PC can pick up, and "Claude is building..." for everyone (wait)
     // req.type: 'sketch' (default) or 'markup' (marks on a frozen 3D still, or with over = 'drawing' marks on a
     // background drawing; either way the raw gray shape is left alone)
     R.makeIt3D = function (req) {
       guard();
       var type = req.type === 'markup' ? 'markup' : 'sketch';
-      if (type === 'sketch') ref.child('raw').set({ j: JSON.stringify(req.raw_spec), by: me.name, at: TS });
       return ref.child('reqn').transaction(function (n) { return (+n || 0) + 1; }).then(function (r) {
         var n = +r.snapshot.val();
         var body = type === 'markup'
@@ -292,6 +299,7 @@
           body.background = req.background || null;   // placement only; the picture itself is in png
         }
         return ref.child('req/' + n).set({ n: n, type: type, png: req.png, j: JSON.stringify(body), by: me.name, at: TS })
+          .then(function () { return ref.child('wait').set({ n: n, at: TS, by: me.name }); })
           // the index is a help for the home PC; if the rules do not allow it, the request still counts
           .then(function () { return Promise.resolve(db.ref(INDEX + code).set({ n: n, at: TS })).catch(function () { /* fine */ }); })
           .then(function () { return n; });

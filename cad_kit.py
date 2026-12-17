@@ -1,0 +1,322 @@
+"""Napkin Sketch - cad_kit: a small helper library for building solid parts fast (home PC side).
+
+Built on manifold3d (always closed, manifold solids) + numpy. Units are mm, Z is up.
+
+Shapes
+    revolve(profile, segments=96, degrees=360)   profile = [(radius, height), ...] in the X-Y plane, turned about Z
+    extrude(polygon, height, holes=None, z=0)    polygon = [(x, y), ...]; holes = list of polygons
+    cylinder(r, h, segments=96, center=False, r_top=None)
+    box(x, y, z, center=False)
+    sphere(r, segments=64)
+Profile helpers (2D point lists, before revolve or extrude)
+    fillet(points, index, r, steps=None)          round one corner (convex or concave) with radius r
+    fillet_all(points, r, indices=None)           round several corners (default: all)
+    chamfer(points, index, d)                     cut one corner, d along each edge
+    draft(x, h, deg)                              how far a wall moves in over height h at a draft angle (h * tan(deg))
+Booleans and moves
+    union(*parts), difference(base, *cutters), intersection(*parts), move(part, x, y, z), turn(part, rx, ry, rz)
+Feature tree (shown read-only in the page's "Features" panel, SolidWorks-style)
+    Every shape and profile helper records a feature as it runs (Revolve1, Extrude1, Cut1, Hole1, Fillet1, ...).
+    Profile helpers (fillet, chamfer, draft) are listed right after the revolve/extrude that uses that profile.
+    A cylinder or box used as a cutter in difference() becomes a Cut. hole() records a Hole.
+    features() -> [{type, name, detail}]   reset_features()   note(type, detail) adds one by hand
+    export_glb/export_stl also write <file>.features.json beside the file; post_model.py --mesh picks it up.
+Output
+    export_stl(part, path)                        binary STL
+    export_glb(part, path, color=(0.25, 0.5, 0.9))  GLB: positions, normals (sharp edges kept), indices, one material
+    report(part)                                  dict: closed, volume, triangles, bounds, genus
+
+    python cad_kit.py demo    builds a revolved stepped post (2 deg draft, a fillet), writes demo.glb and demo.stl, prints DONE
+"""
+import json, math, os, struct, sys
+
+import numpy as np
+import manifold3d as m3
+
+Manifold, CrossSection = m3.Manifold, m3.CrossSection
+
+
+# ---------------------------------------------------------------- feature tree
+_feats = []          # [{'type', 'detail'}]; names are given in features()
+_pending = []        # profile features waiting for the revolve/extrude that uses them
+_owner = []          # [(part, index into _feats)]: which feature made which part (refs kept so ids stay unique)
+TYPES = ('revolve', 'extrude', 'cut', 'hole', 'fillet', 'chamfer', 'draft', 'pattern', 'other')
+
+
+def reset_features():
+    del _feats[:], _pending[:], _owner[:]
+
+
+def note(type, detail=''):
+    """Add a feature by hand (e.g. note('pattern', '6 x 60 deg'))."""
+    _feats.append({'type': type if type in TYPES else 'other', 'detail': str(detail)})
+
+
+def _rec(type, detail, part=None):
+    _feats.append({'type': type, 'detail': detail})
+    if part is not None:
+        _owner.append((part, len(_feats) - 1))
+    _feats.extend(_pending); del _pending[:]
+    return part
+
+
+def _fmt(v):
+    return ('%.2f' % float(v)).rstrip('0').rstrip('.')
+
+
+def features():
+    """The feature list in order, numbered per type: [{'type': 'revolve', 'name': 'Revolve1', 'detail': '...'}]."""
+    count, out = {}, []
+    for f in _feats + _pending:
+        count[f['type']] = count.get(f['type'], 0) + 1
+        out.append({'type': f['type'], 'name': '%s%d' % (f['type'].capitalize(), count[f['type']]), 'detail': f['detail']})
+    return out
+
+
+def save_features(path):
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(features(), f, indent=1)
+    return path
+
+
+# ---------------------------------------------------------------- shapes
+def _cs(polygon, holes=None):
+    loops = [[(float(x), float(y)) for x, y in polygon]]
+    for h in holes or []:
+        loops.append([(float(x), float(y)) for x, y in h])
+    # EvenOdd: holes are holes whatever way their points run
+    return CrossSection(loops, m3.FillRule.EvenOdd)
+
+
+def revolve(profile, segments=96, degrees=360.0):
+    """Turn a 2D profile about the Z axis. Profile X = radius (>= 0), Y = height."""
+    pts = [(max(0.0, float(x)), float(y)) for x, y in profile]
+    part = Manifold.revolve(_cs(pts), int(segments), float(degrees))
+    return _rec('revolve', 'profile, %s\u00b0' % _fmt(degrees), part)
+
+
+def extrude(polygon, height, holes=None, z=0.0):
+    part = Manifold.extrude(_cs(polygon, holes), float(height)).translate((0, 0, float(z)))
+    return _rec('extrude', '%s mm' % _fmt(height) + (', %d hole%s' % (len(holes), 's' if len(holes) > 1 else '') if holes else ''), part)
+
+
+def cylinder(r, h, segments=96, center=False, r_top=None):
+    part = Manifold.cylinder(float(h), float(r), float(r if r_top is None else r_top), int(segments), bool(center))
+    return _rec('extrude', '\u00d8%s x %s mm' % (_fmt(2 * r), _fmt(h)), part)
+
+
+def box(x, y, z, center=False):
+    return _rec('extrude', '%s x %s x %s mm' % (_fmt(x), _fmt(y), _fmt(z)), Manifold.cube((float(x), float(y), float(z)), bool(center)))
+
+
+def sphere(r, segments=64):
+    return _rec('other', 'sphere \u00d8%s' % _fmt(2 * r), Manifold.sphere(float(r), int(segments)))
+
+
+def hole(part, x, y, d, depth=None, z_top=None, segments=64):
+    """Drill a hole down from the top (THRU when depth is None). Records Hole: \u00d8d THRU or \u00d8d x depth."""
+    lo = part.bounding_box()
+    top = lo[5] if z_top is None else float(z_top)
+    h = (top - lo[2] + 2) if depth is None else float(depth)
+    cut = Manifold.cylinder(h + 1, d / 2.0, d / 2.0, int(segments)).translate((float(x), float(y), top - h))
+    out = part - cut
+    _feats.append({'type': 'hole', 'detail': '\u00d8%s %s' % (_fmt(d), 'THRU' if depth is None else 'x %s mm' % _fmt(depth))})
+    return out
+
+
+# ---------------------------------------------------------------- profile helpers
+def draft(h, deg):
+    """How far a wall moves in over height h at a draft angle of deg degrees (records Draft)."""
+    _pending.append({'type': 'draft', 'detail': '%s\u00b0' % _fmt(deg)})
+    return float(h) * math.tan(math.radians(deg))
+
+
+def fillet(points, index, r, steps=None):
+    """Round corner `index` of a 2D polygon/profile with radius r. Works for convex and concave corners.
+    Returns a new point list. The corner must have room: r / tan(angle/2) must fit on both edges."""
+    pts = [tuple(map(float, p)) for p in points]
+    n = len(pts)
+    P = np.array(pts[index]); A = np.array(pts[(index - 1) % n]); B = np.array(pts[(index + 1) % n])
+    u, v = A - P, B - P
+    la, lb = np.linalg.norm(u), np.linalg.norm(v)
+    if la == 0 or lb == 0 or r <= 0:
+        return pts
+    u, v = u / la, v / lb
+    theta = math.acos(max(-1.0, min(1.0, float(np.dot(u, v)))))   # inside angle between the two edges
+    if theta < 1e-6 or abs(theta - math.pi) < 1e-6:
+        return pts                                                   # straight or folded back: nothing to round
+    d = r / math.tan(theta / 2)
+    if d > la + 1e-9 or d > lb + 1e-9:
+        raise ValueError('fillet r=%g does not fit at corner %d (needs %.3f mm on each edge)' % (r, index, d))
+    T1, T2 = P + u * d, P + v * d
+    bis = (u + v) / np.linalg.norm(u + v)
+    C = P + bis * (r / math.sin(theta / 2))
+    a1 = math.atan2(*(T1 - C)[::-1]); a2 = math.atan2(*(T2 - C)[::-1])
+    da = (a2 - a1 + math.pi) % (2 * math.pi) - math.pi              # the short way round
+    steps = steps or max(4, int(math.ceil(abs(da) / math.radians(7.5))))
+    _pending.append({'type': 'fillet', 'detail': 'R%s' % _fmt(r)})
+    arc = [tuple(C + r * np.array([math.cos(a1 + da * k / steps), math.sin(a1 + da * k / steps)])) for k in range(steps + 1)]
+    return pts[:index] + arc + pts[index + 1:]
+
+
+def fillet_all(points, r, indices=None):
+    """Round several corners (indices into the ORIGINAL list; default all)."""
+    pts = [tuple(map(float, p)) for p in points]
+    idx = sorted(range(len(pts)) if indices is None else indices, reverse=True)   # from the end so indices stay valid
+    for i in idx:
+        pts = fillet(pts, i, r)
+    return pts
+
+
+def chamfer(points, index, d):
+    pts = [tuple(map(float, p)) for p in points]
+    n = len(pts)
+    P = np.array(pts[index]); A = np.array(pts[(index - 1) % n]); B = np.array(pts[(index + 1) % n])
+    la, lb = np.linalg.norm(A - P), np.linalg.norm(B - P)
+    if d > la or d > lb:
+        raise ValueError('chamfer d=%g does not fit at corner %d' % (d, index))
+    _pending.append({'type': 'chamfer', 'detail': '%s mm' % _fmt(d)})
+    return pts[:index] + [tuple(P + (A - P) / la * d), tuple(P + (B - P) / lb * d)] + pts[index + 1:]
+
+
+# ---------------------------------------------------------------- booleans and moves
+def union(*parts):
+    return Manifold.batch_boolean(list(parts), m3.OpType.Add) if len(parts) > 1 else parts[0]
+
+
+def difference(base, *cutters):
+    """base minus the cutters. A cutter made by cylinder/box/extrude/revolve is listed as a Cut, not a boss."""
+    if not cutters:
+        return base
+    marked = False
+    for c in cutters:
+        for p, i in _owner:
+            if p is c and _feats[i]['type'] in ('extrude', 'revolve'):
+                _feats[i] = {'type': 'cut', 'detail': _feats[i]['detail']}
+                marked = True
+    if not marked:
+        _feats.append({'type': 'cut', 'detail': '%d bod%s' % (len(cutters), 'ies' if len(cutters) > 1 else 'y')})
+    return base - (Manifold.batch_boolean(list(cutters), m3.OpType.Add) if len(cutters) > 1 else cutters[0])
+
+
+def intersection(*parts):
+    return Manifold.batch_boolean(list(parts), m3.OpType.Intersect) if len(parts) > 1 else parts[0]
+
+
+def _carry(old, new):
+    """A moved/turned part keeps the feature that made it (so difference() can still call it a Cut)."""
+    for p, i in list(_owner):
+        if p is old:
+            _owner.append((new, i))
+    return new
+
+
+def move(part, x=0, y=0, z=0):
+    return _carry(part, part.translate((float(x), float(y), float(z))))
+
+
+def turn(part, rx=0, ry=0, rz=0):
+    return _carry(part, part.rotate((float(rx), float(ry), float(rz))))
+
+
+# ---------------------------------------------------------------- output
+def report(part):
+    lo = part.bounding_box()
+    return {'closed': part.status() == m3.Error.NoError and not part.is_empty(), 'volume_mm3': round(part.volume(), 3),
+            'triangles': part.num_tri(), 'genus': part.genus(), 'bounds': [round(v, 3) for v in lo]}
+
+
+def _arrays(part, sharp_deg=30.0):
+    """positions (N,3) float32, normals (N,3) float32, indices (M,3) uint32. Vertices split at sharp edges."""
+    withn = part.calculate_normals(0, float(sharp_deg))   # normals go in the first 3 extra properties (columns 3-5)
+    mesh = withn.to_mesh()
+    vp = np.asarray(mesh.vert_properties, dtype=np.float64)
+    pos = vp[:, :3].astype(np.float32)
+    nrm = vp[:, 3:6] if vp.shape[1] >= 6 else np.zeros_like(vp[:, :3])
+    ln = np.linalg.norm(nrm, axis=1, keepdims=True); ln[ln == 0] = 1
+    return pos, (nrm / ln).astype(np.float32), np.asarray(mesh.tri_verts, dtype=np.uint32)
+
+
+def export_stl(part, path):
+    mesh = part.to_mesh()
+    v = np.asarray(mesh.vert_properties, dtype=np.float64)[:, :3]
+    t = np.asarray(mesh.tri_verts, dtype=np.int64)
+    a, b, c = v[t[:, 0]], v[t[:, 1]], v[t[:, 2]]
+    n = np.cross(b - a, c - a); ln = np.linalg.norm(n, axis=1, keepdims=True); ln[ln == 0] = 1; n = n / ln
+    rec = np.zeros(len(t), dtype=[('n', '<f4', 3), ('a', '<f4', 3), ('b', '<f4', 3), ('c', '<f4', 3), ('x', '<u2')])
+    rec['n'], rec['a'], rec['b'], rec['c'] = n, a, b, c
+    with open(path, 'wb') as f:
+        f.write(b'napkin cad_kit'.ljust(80, b' '))
+        f.write(struct.pack('<I', len(t)))
+        f.write(rec.tobytes())
+    save_features(path + '.features.json')
+    return path
+
+
+def export_glb(part, path, color=(0.25, 0.5, 0.9), name='part'):
+    pos, nrm, idx = _arrays(part)
+    bpos, bnrm, bidx = pos.tobytes(), nrm.tobytes(), idx.reshape(-1).tobytes()
+    blob = bpos + bnrm + bidx
+    blob += b'\x00' * ((4 - len(blob) % 4) % 4)
+    col = [float(c) for c in color][:3] + [1.0]
+    gltf = {
+        'asset': {'version': '2.0', 'generator': 'napkin cad_kit'},
+        'scene': 0, 'scenes': [{'nodes': [0]}], 'nodes': [{'mesh': 0, 'name': name}],
+        'meshes': [{'name': name, 'primitives': [{'attributes': {'POSITION': 0, 'NORMAL': 1}, 'indices': 2, 'material': 0}]}],
+        'materials': [{'name': 'body', 'pbrMetallicRoughness': {'baseColorFactor': col, 'metallicFactor': 0.0, 'roughnessFactor': 0.6}}],
+        'buffers': [{'byteLength': len(blob)}],
+        'bufferViews': [
+            {'buffer': 0, 'byteOffset': 0, 'byteLength': len(bpos), 'target': 34962},
+            {'buffer': 0, 'byteOffset': len(bpos), 'byteLength': len(bnrm), 'target': 34962},
+            {'buffer': 0, 'byteOffset': len(bpos) + len(bnrm), 'byteLength': len(bidx), 'target': 34963}],
+        'accessors': [
+            {'bufferView': 0, 'componentType': 5126, 'count': len(pos), 'type': 'VEC3',
+             'min': pos.min(axis=0).tolist(), 'max': pos.max(axis=0).tolist()},
+            {'bufferView': 1, 'componentType': 5126, 'count': len(nrm), 'type': 'VEC3'},
+            {'bufferView': 2, 'componentType': 5125, 'count': int(idx.size), 'type': 'SCALAR'}],
+    }
+    js = json.dumps(gltf, separators=(',', ':')).encode('utf-8')
+    js += b' ' * ((4 - len(js) % 4) % 4)
+    total = 12 + 8 + len(js) + 8 + len(blob)
+    with open(path, 'wb') as f:
+        f.write(struct.pack('<4sII', b'glTF', 2, total))
+        f.write(struct.pack('<I4s', len(js), b'JSON')); f.write(js)
+        f.write(struct.pack('<I4s', len(blob), b'BIN\x00')); f.write(blob)
+    save_features(path + '.features.json')
+    return path
+
+
+# ---------------------------------------------------------------- demo
+def demo_part():
+    """A stepped post: a 40 mm flange 5 mm thick, a 16 mm post 25 mm tall with a 2 deg draft,
+    a 2 mm fillet where the post meets the flange, a 0.5 mm chamfer on the top edge, a 6.4 mm hole through."""
+    reset_features()
+    top_r = 8.0 - draft(25.0, 2.0)
+    profile = [(0, 0), (20, 0), (20, 5), (8, 5), (top_r, 30), (0, 30)]
+    profile = chamfer(profile, 4, 0.5)        # top outer edge (index 4 = (top_r, 30))
+    profile = fillet(profile, 3, 2.0)         # inside corner post/flange (index 3 = (8, 5))
+    return hole(revolve(profile, 128), 0, 0, 6.4)
+
+
+def main(argv):
+    try:
+        sys.stdout.reconfigure(errors='replace')   # degree and diameter signs on an old Windows console
+    except Exception:
+        pass
+    if not argv or argv[0] != 'demo':
+        print(__doc__); return 0
+    out = os.path.dirname(os.path.abspath(__file__)) if len(argv) < 2 else argv[1]
+    print('1/3 building the demo post', flush=True)
+    part = demo_part()
+    r = report(part)
+    print('2/3 %s' % json.dumps(r), flush=True)
+    print('    features: ' + ', '.join('%s - %s' % (f['name'], f['detail']) for f in features()), flush=True)
+    g = export_glb(part, os.path.join(out, 'demo.glb'))
+    s = export_stl(part, os.path.join(out, 'demo.stl'))
+    print('3/3 wrote %s (%d bytes) and %s (%d bytes)' % (g, os.path.getsize(g), s, os.path.getsize(s)), flush=True)
+    print('DONE' if r['closed'] else 'DONE (WARNING: not closed)')
+    return 0 if r['closed'] else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

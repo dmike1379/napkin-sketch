@@ -63,7 +63,7 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 #right canvas { display: block; touch-action: none; }
 .tag { position: absolute; top: 8px; left: 10px; font-size: 15px; padding: 4px 8px; border-radius: 6px; background: rgba(0,0,0,.55); pointer-events: none; }
 #left .tag { color: #333; background: rgba(255,255,255,.8); }
-#note { position: absolute; top: 40px; left: 10px; right: 10px; font-size: 15px; padding: 6px 10px; border-radius: 6px; background: rgba(47,125,225,.85); color: #fff; pointer-events: none; }
+#note { position: absolute; bottom: 10px; left: 10px; right: 10px; font-size: 15px; padding: 6px 10px; border-radius: 6px; background: rgba(47,125,225,.85); color: #fff; pointer-events: none; }
 
 /* typing keypad (over the 3D view, as in v1) */
 #keys { position: fixed; inset: auto 0 0 0; max-width: 640px; margin: 0 auto; background: #2a2f36ee; padding: 8px; border-top: 2px solid #2f7de1; z-index: 4; }
@@ -97,3 +97,23 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 /* PDF page picker */
 #pmsg { font-size: 19px; margin: 0 0 6px; }
 #pages .row input { letter-spacing: 0; text-transform: none; font-size: 22px; }
+
+/* feature tree: a see-through, read-only list in the upper left of the 3D pane (only the header toggles) */
+#ftree { position: absolute; top: 44px; left: 10px; max-width: min(300px, 70%); max-height: calc(100% - 110px); overflow: auto;
+  background: rgba(10,14,20,.55); color: #e8eef5; border: 1px solid rgba(255,255,255,.15); border-radius: 8px;
+  font-size: 13px; pointer-events: none; backdrop-filter: blur(2px); }
+#fthead { pointer-events: auto; display: block; width: 100%; text-align: left; background: transparent; color: #fff; border: 0;
+  font-size: 13px; font-weight: 600; padding: 5px 10px; cursor: pointer; min-height: 0; }
+#ftree.shut #ftlist { display: none; }
+#ftlist { list-style: none; margin: 0; padding: 0 10px 6px; }
+#ftlist li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 2px 0; }
+#ftlist .fi { display: inline-block; width: 1.4em; text-align: center; color: #8fc1ff; }
+#ftlist .fd { color: #b9c4d0; }
+#main.pip .small #ftree { display: none; }
+/* "Claude is building...": centered in the 3D pane, over the old model (which stays) */
+#building { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; color: #fff;
+  background: rgba(10,14,20,.75); padding: 16px 22px; border-radius: 12px; font-size: 17px; pointer-events: none; max-width: 85%; }
+#building.late #bspin { display: none; }
+#btime { font-size: 14px; color: #b9c4d0; margin-top: 4px; }
+#bspin { width: 26px; height: 26px; margin: 0 auto 8px; border: 3px solid rgba(255,255,255,.25); border-top-color: #8fc1ff; border-radius: 50%; animation: bspin 1s linear infinite; }
+@keyframes bspin { to { transform: rotate(360deg); } }

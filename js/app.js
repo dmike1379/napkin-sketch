@@ -4,6 +4,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { STLExporter } from 'three/addons/exporters/STLExporter.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 
 const N = window.NAPKIN;
 const PX_PER_MM = N.PX_PER_MM;
@@ -102,7 +104,7 @@ $('leave').onclick = async () => {
   const r = room; room = null;
   try { await r.leave(); } catch (e) { /* ignore */ }
   setMode('draw');
-  shownInitial = false; lastPen = null; declinedSeen = false; clearTimeout(declineTimer); $('asks').hidden = true; wasFrozen = false; sketchView = null; stillSrc = null; bgSrc = null; bgImg = null; pdfDoc = null; $('pages').hidden = true; v.s = 1; v.x = 0; v.y = 0; show({ parts: [] }, '#9aa3ad', '3D', null);
+  shownInitial = false; lastPen = null; declinedSeen = false; clearTimeout(declineTimer); $('asks').hidden = true; wasFrozen = false; sketchView = null; stillSrc = null; bgSrc = null; bgImg = null; pdfDoc = null; $('pages').hidden = true; v.s = 1; v.x = 0; v.y = 0; show({ parts: [] }, '#9aa3ad', '3D', null); waitDone = 0; showBuilding(null);
   $('app').hidden = true; $('start').hidden = false; $('startMsg').textContent = 'You left the room. Its sketch stays.';
   codeIn.value = r.code; refreshStart();
 };
@@ -121,25 +123,39 @@ function onChange(kind, extra) {
   else if (kind === 'bg') { refreshPen(); redraw(); }
   else if (kind === 'people' || kind === 'pen' || kind === 'requests') refreshPen();
   else if (kind === 'depth') { if (document.activeElement !== $('depth')) $('depth').value = r.depth; }
-  else if (kind === 'raw') {
+  else if (kind === 'raw') { /* old rooms only: the instant gray shape is no longer shown (see showRawFallback) */ }
+  else if (kind === 'wait') refreshBuilding();
+  else if (kind === 'model') {
     if (extra) return showInitial(r);
-    if (!r.raw && !r.model) return clearedView(r);
-    if (r.raw && r.raw.spec) { show(r.raw.spec, '#9aa3ad', 'Raw sketch (gray)', null);
-      status(r.raw.by === r.me.name ? 'Raw shape shown. Sent for clean-up...' : `${r.raw.by} sent the sketch for clean-up. Raw shape shown (gray).`); }
-  } else if (kind === 'model') {
-    if (extra) return showInitial(r);
-    if (r.model && r.model.parts.length) { show(r.model, '#3d8ef0', 'Cleaned-up model (blue)', r.model.note); status(r.model.note || 'The cleaned-up model is up.'); }
-    else if (!r.model) clearedView(r);
+    if (N.hasModel(r.model)) {
+      if (r.wait) waitDone = r.wait.n;     // this model answers the request that is pending
+      status(r.model.note || 'The model from Claude is up.'); showModel(r.model); refreshBuilding();
+    } else if (!r.model) clearedView(r);
   } else if (kind === 'status') status(r.online ? 'Back online.' : 'Offline: changes will send when the connection is back.');
 }
 function clearedView(r) {
-  if (r.raw && r.raw.spec && r.raw.spec.parts.length) { show(r.raw.spec, '#9aa3ad', 'Raw sketch (gray)', null); return; }
   shownInitial = false; show({ parts: [] }, '#9aa3ad', '3D', null);
 }
 function showInitial(r) {
   if (shownInitial && model.children.length) return;
-  if (r.model && r.model.parts.length) { show(r.model, '#3d8ef0', 'Cleaned-up model (blue)', r.model.note); shownInitial = true; }
-  else if (r.raw && r.raw.spec && r.raw.spec.parts.length) { show(r.raw.spec, '#9aa3ad', 'Raw sketch (gray)', null); shownInitial = true; }
+  if (N.hasModel(r.model)) { showModel(r.model); shownInitial = true; }
+  refreshBuilding();
+}
+// "Claude is building...": centered in the 3D pane for everyone while a request waits for its model (5 min, then a hint)
+let waitDone = 0, buildTimer = null, clockSkew = 0;
+function refreshBuilding() {
+  const r = room;
+  const w = r && r.wait && r.wait.n > waitDone ? r.wait : null;
+  showBuilding(w ? N.waitState(w, r.serverNow() + clockSkew) : null);
+}
+function showBuilding(st) {
+  const el = $('building');
+  el.hidden = !st;
+  if (!st) { clearInterval(buildTimer); buildTimer = null; return; }
+  el.classList.toggle('late', st.state === 'late');
+  $('btext').textContent = st.state === 'late' ? "Claude didn't answer. Is the home PC running?" : 'Claude is building...';
+  $('btime').textContent = st.state === 'late' ? '' : (st.secs < 60 ? st.secs + ' s' : Math.floor(st.secs / 60) + ' min ' + (st.secs % 60) + ' s');
+  if (!buildTimer) buildTimer = setInterval(refreshBuilding, 1000);
 }
 let wasFrozen = false, sketchView = null;
 function frozenChanged() {
@@ -670,8 +686,10 @@ function shapeFrom(outline, holes) {
   for (const h of holes) sh.holes.push(new THREE.Path(vv(N.area(h) > 0 ? h.slice().reverse() : h)));
   return sh;
 }
+let showSeq = 0;
 function show(spec, color, label, note) {
-  scene.remove(model); model = new THREE.Group();
+  showSeq++;
+  const g = new THREE.Group();
   for (const p of (spec && spec.parts) || []) {
     try {
       const outline = p.outline || N.circle(p.circle);
@@ -679,10 +697,14 @@ function show(spec, color, label, note) {
       const geo = new THREE.ExtrudeGeometry(shapeFrom(outline, holes), { depth: p.depth || 10, bevelEnabled: false, curveSegments: 48 });
       const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: p.color || color, roughness: .55, metalness: .1 }));
       if (p.z) m.position.z = p.z;
-      model.add(m);
+      g.add(m);
     } catch (e) { /* skip a bad part */ }
   }
-  scene.add(model);
+  setModel(g, label, note, spec);
+}
+function setModel(g, label, note, m) {
+  scene.remove(model); model = g; scene.add(model);
+  showFeatures(N.hasModel(m) ? m : null);
   $('viewtag').textContent = label;
   $('note').hidden = !note; $('note').textContent = note || '';
   const box = new THREE.Box3().setFromObject(model);
@@ -690,6 +712,60 @@ function show(spec, color, label, note) {
   const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3()).length();
   controls.target.copy(c); cam.position.set(c.x + s * .6, c.y - s * .9, c.z + s * .9); cam.up.set(0, 0, 1); controls.update();
 }
+// the posted model: a parts spec (blue) or a mesh (GLB keeps its colors; STL blue). Z is up, in mm.
+function showModel(m) {
+  if (!m.mesh) return show(m, '#3d8ef0', 'Cleaned-up model (blue)', m.note);
+  const seq = ++showSeq;
+  let buf;
+  try { const b = atob(m.mesh.data), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); buf = u.buffer; }
+  catch (e) { status('Could not read the model from Claude.'); return; }
+  const place = obj => {
+    if (seq !== showSeq) return;     // a newer model (or Start over) came first
+    const box = new THREE.Box3().setFromObject(obj);
+    if (!box.isEmpty()) { const c = box.getCenter(new THREE.Vector3()); obj.position.x -= c.x; obj.position.y -= c.y; obj.position.z -= box.min.z; }
+    const g = new THREE.Group(); g.add(obj); g.updateMatrixWorld(true);
+    setModel(g, 'Cleaned-up model', m.note, m);
+  };
+  const fail = () => { if (seq === showSeq) status('Could not read the model from Claude.'); };
+  if (m.mesh.format === 'stl') {
+    try {
+      const geo = new STLLoader().parse(buf);
+      if (!geo.attributes.normal) geo.computeVertexNormals();
+      place(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#3d8ef0', roughness: .55, metalness: .1, vertexColors: !!geo.hasColors })));
+    } catch (e) { fail(); }
+  } else {
+    try { new GLTFLoader().parse(buf, '', gl => place(gl.scene), fail); } catch (e) { fail(); }
+  }
+}
+// hidden fallback (not used): the old instant gray extrude of the raw sketch
+function showRawFallback(spec) { show(spec, '#9aa3ad', 'Raw sketch (gray)', null); }
+window.__napkinRawFallback = showRawFallback;
+
+// feature tree: read-only, upper left of the 3D pane; the header folds it (remembered on this device)
+const FT_KEY = 'napkin_ftree';
+const FT_ICON = { revolve: '\u27F3', extrude: '\u25AD', cut: '\u229F', hole: '\u25CE', fillet: '\u25DC', chamfer: '\u25FA', draft: '\u27CB', pattern: '\u2058', other: '\u2022' };
+let ftOpen = (() => { let v = null; try { v = store && store.getItem(FT_KEY); } catch (e) { /* ignore */ } return v ? v === 'open' : innerWidth >= 600; })();
+function ftApply() {
+  $('ftree').classList.toggle('shut', !ftOpen);
+  $('fthead').setAttribute('aria-expanded', ftOpen ? 'true' : 'false');
+  $('ftarrow').textContent = ftOpen ? '\u25BE' : '\u25B8';
+}
+function showFeatures(m) {
+  const list = N.modelFeatures(m), ol = $('ftlist');
+  ol.textContent = '';
+  for (const f of list) {
+    const li = document.createElement('li');
+    const i = document.createElement('span'); i.className = 'fi'; i.textContent = FT_ICON[f.type] || FT_ICON.other;
+    const d = document.createElement('span'); d.className = 'fd'; d.textContent = f.detail ? ' - ' + f.detail : '';
+    li.append(i, document.createTextNode(f.name), d); li.title = f.name + (f.detail ? ' - ' + f.detail : '');
+    ol.appendChild(li);
+  }
+  $('ftree').hidden = !list.length;
+  ftApply();
+}
+$('fthead').onclick = () => { ftOpen = !ftOpen; try { if (store) store.setItem(FT_KEY, ftOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } ftApply(); };
+ftApply();
+
 renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, cam); });
 
 // =====================================================================
@@ -701,15 +777,14 @@ $('go').onclick = async () => {
   const S = strokes();
   if (!S.length) { status('Draw something first.'); return; }
   const depth = +$('depth').value || 10;
-  const spec = N.sketchToSpec(S.map(s => s.pts), depth);
-  show(spec, '#9aa3ad', 'Raw sketch (gray)', null);
-  status('Raw shape shown. Sending for clean-up...');
+  const spec = N.sketchToSpec(S.map(s => s.pts), depth);   // goes along in the request; not shown (Claude builds the model)
+  status('Sending the sketch to Claude...');
   try {
     const shot = snapshot();
     const n = await room.makeIt3D({ png: shot.png, px_per_mm: PX_PER_MM, png_px_per_mm: shot.px_per_mm, depth,
       strokes: S.map(s => s.pts.map(p => [Math.round(p[0]), Math.round(p[1])])), stroke_colors: S.map(s => s.c),
       labels: labels().map(L => ({ text: L.text, x: L.x, y: L.y, size: L.size, c: L.c })), raw_spec: spec });
-    status(`Sent as sketch ${n}. Waiting for the cleaned-up model...`);
+    status(`Sent as sketch ${n}. Claude is building the model...`);
   } catch (e) { status('Could not send the sketch. Check the internet and try again.'); }
 };
 // "Freeze and draw": a still of the live 3D view becomes a temporary sheet on the left (the 3D stays live)
@@ -742,7 +817,8 @@ $('send').onclick = async () => {
 $('unfreeze').onclick = () => { if (room && room.canDraw()) room.unfreeze(); };
 $('stl').onclick = () => {
   if (!model.children.length) { status('Make it 3D first.'); return; }
-  const data = new STLExporter().parse(model, { binary: true });
+  model.updateMatrixWorld(true);
+  const data = new STLExporter().parse(model, { binary: true });   // whatever is shown: parts spec or mesh
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data])); a.download = 'sketch_part.stl'; a.click();
 };
 // full screen (Android, desktop, iPad). iPhone Safari has none: Add to Home Screen opens full screen instead.
@@ -805,7 +881,14 @@ if ('serviceWorker' in navigator && !FAKE && (location.protocol === 'https:' || 
 // for the checks: read-only peeks
 window.NAPKIN_DEBUG = {
   room: () => room, view: () => ({ s: v.s, x: v.x, y: v.y }),
-  modelParts: () => model.children.length, viewTag: () => $('viewtag').textContent, note: () => $('note').textContent,
+  modelParts: () => model.children.length,
+  building: () => $('building').hidden ? null : { text: $('btext').textContent, time: $('btime').textContent },
+  skew: ms => { clockSkew = +ms || 0; refreshBuilding(); },
+  features: () => $('ftree').hidden ? null : { open: !$('ftree').classList.contains('shut'), items: [...$('ftlist').children].map(li => li.textContent) },
+  meshInfo: () => { model.updateMatrixWorld(true); let tris = 0, meshes = 0, colors = [];
+    model.traverse(o => { if (o.isMesh) { meshes++; const g = o.geometry; tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
+      const mat = Array.isArray(o.material) ? o.material[0] : o.material; colors.push(mat && mat.color ? '#' + mat.color.getHexString() : null); } });
+    const b = new THREE.Box3().setFromObject(model); return { meshes, tris, colors, min: b.min.toArray(), max: b.max.toArray() }; }, viewTag: () => $('viewtag').textContent, note: () => $('note').textContent,
   status: () => $('status').textContent, layout: () => Object.assign({}, lay), mode: () => (erasing ? 'erase' : typing ? 'type' : moving ? 'move' : 'draw'), layer: () => layer(), color: () => penColor,
   bg: () => { const b = bgPic(); return b ? { x: b.x, y: b.y, s: b.s, w: b.w, h: b.h } : null; }, scaling: () => scaling && scaling.pts.map(p => p.slice())
 };

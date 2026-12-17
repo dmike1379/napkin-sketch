@@ -4,3 +4,7 @@ __pycache__/
 *.pyc
 _next/
 .secret/
+demo.glb
+demo.stl
+demo.glb.features.json
+demo.stl.features.json

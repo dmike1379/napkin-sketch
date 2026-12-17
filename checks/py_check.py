@@ -25,9 +25,14 @@ class Stub:
     """Firebase-REST-like: GET/PUT <path>.json on one JSON tree. mode: ok | 500 | badjson"""
     def __init__(self):
         self.tree, self.mode, self.hits = {}, 'ok', 0
+        self.secret = None          # when set, napkin/req can be read only with ?auth=<secret> (like the new rules)
+        self.seen = []              # (method, path, query) of every call
         stub = self
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a): pass
+            def query(self):
+                from urllib.parse import parse_qs
+                return {k: v[0] for k, v in parse_qs(self.path.split('?', 1)[1] if '?' in self.path else '').items()}
             def path_keys(self):
                 p = self.path.split('?')[0]
                 assert p.endswith('.json')
@@ -37,12 +42,30 @@ class Stub:
                 self.send_response(code); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
             def do_GET(self):
                 stub.hits += 1
+                q, ks = self.query(), self.path_keys()
+                stub.seen.append(('GET', '/'.join(ks), q))
                 if stub.mode == '500': return self.reply(500, '{"error":"boom"}')
                 if stub.mode == 'badjson': return self.reply(200, '{not json')
+                if ks[:2] == ['napkin', 'req'] and stub.secret is not None and q.get('auth') != stub.secret:
+                    return self.reply(401, '{"error":"Permission denied"}')
                 v = stub.tree
-                for k in self.path_keys():
+                for k in ks:
                     v = v.get(k) if isinstance(v, dict) else None
+                if q.get('shallow') == 'true' and isinstance(v, dict):
+                    v = {k: True for k in v}
                 self.reply(200, json.dumps(v))
+            def do_PATCH(self):
+                stub.hits += 1
+                ks = self.path_keys()
+                stub.seen.append(('PATCH', '/'.join(ks), self.query()))
+                if stub.mode == '500': return self.reply(500, '{"error":"boom"}')
+                data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                o = stub.tree
+                for k in ks: o = o.setdefault(k, {})
+                for k, val in data.items():
+                    if val is None: o.pop(k, None)
+                    else: o[k] = val
+                self.reply(200, json.dumps(data))
             def do_PUT(self):
                 stub.hits += 1
                 if stub.mode == '500': return self.reply(500, '{"error":"boom"}')
@@ -65,8 +88,17 @@ class Stub:
         self.tree['napkin'].setdefault('req', {})[code] = {'n': n, 'at': at}
 
 
+FAKE_SECRET = 'FAKEs3cretAbc123xyz'   # never the real one: every run points NAPKIN_SECRET_FILE at a temp file
+
+
+def base_env(inbox):
+    env = dict(os.environ, NAPKIN_INBOX=inbox, PYTHONIOENCODING='utf-8', NAPKIN_SECRET_FILE=SECRET_PATH)
+    env.pop('NAPKIN_DB_AUTH', None)
+    return env
+
+
 def run(args, inbox, env_extra=None, timeout=60):
-    env = dict(os.environ, NAPKIN_INBOX=inbox, PYTHONIOENCODING='utf-8')
+    env = base_env(inbox)
     env.update(env_extra or {})
     p = subprocess.run([sys.executable] + args, cwd=ROOT, env=env, capture_output=True, text=True, timeout=timeout)
     return p.returncode, p.stdout + p.stderr
@@ -75,6 +107,10 @@ def run(args, inbox, env_extra=None, timeout=60):
 stub = Stub()
 tmp = tempfile.mkdtemp(prefix='napkin_check_')
 inbox = os.path.join(tmp, 'inbox')
+SECRET_PATH = os.path.join(tmp, 'db_secret.txt')
+with open(SECRET_PATH, 'w', encoding='utf-8-sig') as f:   # with a BOM, as Notepad may save it
+    f.write(FAKE_SECRET + '\n')
+stub.secret = FAKE_SECRET
 try:
     log('1. post_model.py')
     spec_path = os.path.join(tmp, 'spec.json')
@@ -88,6 +124,27 @@ try:
     before = stub.hits
     rc, out = run(['post_model.py', 'TESTAB', bad_path, '--db', stub.url], inbox)
     check(rc == 1 and 'ERROR spec' in out and stub.hits == before, 'bad spec refused before sending')
+    check(stub.tree['napkin']['rooms']['TESTAB'].get('wait') is None, 'spec posted with one PATCH on the room')
+    stub.tree['napkin']['rooms']['TESTAB']['wait'] = {'n': 1, 'at': 1, 'by': 'Tester'}
+    sys.path.insert(0, ROOT)
+    import cad_kit
+    glb = cad_kit.export_glb(cad_kit.cylinder(10, 5, 32), os.path.join(tmp, 'puck.glb'))
+    stl = cad_kit.export_stl(cad_kit.box(10, 10, 10), os.path.join(tmp, 'cube.stl'))
+    rc, out = run(['post_model.py', 'TESTAB', '--mesh', glb, '--name', 'puck', '--note', 'a GLB test', '--db', stub.url], inbox)
+    room = stub.tree['napkin']['rooms']['TESTAB']; m = room.get('model') or {}
+    ok = rc == 0 and 'DONE' in out and m.get('name') == 'puck' and m.get('note') == 'a GLB test' and m.get('units') == 'mm'
+    check(ok and m.get('mesh', {}).get('format') == 'glb' and base64.b64decode(m['mesh']['data']) == open(glb, 'rb').read(), '--mesh .glb: mesh model node written (name, note, base64 bytes match)')
+    check('wait' not in room and 'parts' not in m, 'the "Claude is building" marker is cleared in the same write; no parts in a mesh model')
+    rc, out = run(['post_model.py', 'TESTAB', '--mesh', stl, '--db', stub.url], inbox)
+    m = stub.tree['napkin']['rooms']['TESTAB'].get('model') or {}
+    check(rc == 0 and m.get('mesh', {}).get('format') == 'stl' and m.get('name') == 'cube', '--mesh .stl: format stl, name from the file name')
+    big = os.path.join(tmp, 'big.stl')
+    with open(big, 'wb') as f: f.write(b'\0' * (3 * 1024 * 1024 + 10))
+    before = stub.hits
+    rc, out = run(['post_model.py', 'TESTAB', '--mesh', big, '--db', stub.url], inbox)
+    check(rc == 1 and 'ERROR mesh' in out and stub.hits == before, 'a mesh over 3 MB is refused before sending')
+    rc, out = run(['post_model.py', 'TESTAB', '--mesh', spec_path, '--db', stub.url], inbox)
+    check(rc == 1 and 'ERROR mesh' in out, 'a non-.glb/.stl file is refused')
     rc, out = run(['post_model.py', 'AB', spec_path, '--db', stub.url], inbox)
     check(rc == 2 and 'ERROR not a room code' in out, 'bad room code refused')
     stub.mode = '500'
@@ -111,8 +168,25 @@ try:
     check('DONE' in out, 'DONE printed')
     rc, out = run(['watch_rooms.py', '--once', '--db', stub.url], inbox)
     check(rc == 0 and 'SKETCH' not in out, 'restart: nothing downloaded twice')
-    rc, out = run(['watch_rooms.py', '--once', '--db', stub.url, 'testab'], inbox)
-    check(rc == 0 and 'TESTAB' in out and 'ERROR' not in out, 'room-code mode works (only the named room)')
+    auth_gets = [q for (mth, pth, q) in stub.seen if mth == 'GET' and pth == 'napkin/req']
+    check(auth_gets and all(q.get('auth') == FAKE_SECRET for q in auth_gets), 'all-rooms mode reads napkin/req with ?auth= (secret file with a BOM read right)')
+    check(FAKE_SECRET not in out, 'the secret is never printed')
+    del stub.seen[:]
+    stub.add_request('TESTAB', 9)
+    rc, out = run(['watch_rooms.py', '--once', '--db', stub.url, 'testab'], inbox, {'NAPKIN_SECRET_FILE': os.path.join(tmp, 'missing.txt')})
+    paths = [(pth, q) for (mth, pth, q) in stub.seen]
+    check(rc == 0 and 'SKETCH TESTAB 9 ' in out and 'ERROR' not in out and 'QWER' not in out.split('Watching', 1)[-1].split(')', 1)[-1], 'room-code mode works without the secret (only the named room, newest request): ' + out.strip().splitlines()[-1])
+    check(not any(p == 'napkin/req' or p.startswith('napkin/req/') for p, q in paths), 'room-code mode never reads the index napkin/req')
+    check(any(p == 'napkin/rooms/TESTAB/req' and q.get('shallow') == 'true' for p, q in paths) and not any(p == 'napkin/rooms/TESTAB/req' and q.get('shallow') != 'true' for p, q in paths),
+          'room-code mode lists napkin/rooms/<CODE>/req shallow (no pictures)')
+    rc, out = run(['watch_rooms.py', '--once', '--db', stub.url], inbox, {'NAPKIN_SECRET_FILE': os.path.join(tmp, 'missing.txt')})
+    check(rc == 2 and 'no database secret' in out and 'python watch_rooms.py ABCD' in out and 'DONE' in out, 'no secret file and no codes: clear message, DONE')
+    rc, out = run(['watch_rooms.py', '--once', '--db', 'notaurl'], inbox)
+    check('ERROR' in out and FAKE_SECRET not in out and 'auth=***' in out, 'secret masked in errors that show the address (auth=***)')
+    stub.secret = 'another-secret'
+    rc, out = run(['watch_rooms.py', '--once', '--db', stub.url], inbox)
+    check(rc == 0 and 'HTTP 401' in out and 'secret' in out and FAKE_SECRET not in out, 'wrong secret: HTTP 401 with a hint, secret not printed')
+    stub.secret = FAKE_SECRET
 
     stub.add_request('TESTAB', 2, kind='markup')
     rc, out = run(['watch_rooms.py', '--once', '--db', stub.url, '--recent', '1'], inbox)
@@ -131,7 +205,7 @@ try:
     stub.add_request('BADP', 1, png='data:image/png;base64,' + base64.b64encode(b'not a png').decode())
     rc, out = run(['watch_rooms.py', '--once', '--db', stub.url], inbox)
     check(rc == 0 and 'ERROR room BADP' in out and 'DONE' in out, 'bad picture: ERROR line, no crash')
-    env = dict(os.environ, NAPKIN_INBOX=inbox, PYTHONIOENCODING='utf-8')
+    env = base_env(inbox)
     proc = subprocess.Popen([sys.executable, 'watch_rooms.py', '--db', stub.url, '--interval', '0.2'], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     time.sleep(3.0); proc.terminate(); out = proc.communicate(timeout=10)[0]
     check(out.count('ERROR room BADP') == 3 and 'skipping request 1' in out, 'a broken request is tried 3 times, then skipped (%d ERROR lines)' % out.count('ERROR room BADP'))
@@ -142,7 +216,7 @@ try:
     check(rc == 0 and 'ERROR' in out and 'Traceback' not in out, 'garbled reply: ERROR line, no crash')
     # a long run: server fails for a while, then recovers and a new request arrives
     stub.mode = '500'
-    env = dict(os.environ, NAPKIN_INBOX=inbox, PYTHONIOENCODING='utf-8')
+    env = base_env(inbox)
     proc = subprocess.Popen([sys.executable, 'watch_rooms.py', '--db', stub.url, '--interval', '0.3'], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     time.sleep(2.0)
     stub.mode = 'ok'
@@ -156,6 +230,52 @@ try:
     proc.terminate()
     out = proc.communicate(timeout=10)[0]
     check(out.count('ERROR') >= 2 and got and 'SKETCH ZXCV 1' in out, 'server down then back: kept watching and caught the new request (%d ERROR lines)' % out.count('ERROR'))
+
+    log('4. cad_kit.py demo')
+    rc, out = run(['cad_kit.py', 'demo', tmp], inbox)
+    check(rc == 0 and out.strip().endswith('DONE') and '"closed": true' in out, 'demo runs, reports closed, prints DONE')
+    stl_b = open(os.path.join(tmp, 'demo.stl'), 'rb').read()
+    nt = struct.unpack('<I', stl_b[80:84])[0]
+    check(len(stl_b) == 84 + 50 * nt and nt > 100, 'demo.stl is a whole binary STL (%d triangles)' % nt)
+    verts, edges = {}, {}
+    for i in range(nt):
+        rec = stl_b[84 + 50 * i: 84 + 50 * i + 50]
+        ids = []
+        for k in range(3):
+            xyz = struct.unpack('<3f', rec[12 + 12 * k: 24 + 12 * k])
+            ids.append(verts.setdefault(tuple(round(c, 4) for c in xyz), len(verts)))
+        for a2, b2 in ((ids[0], ids[1]), (ids[1], ids[2]), (ids[2], ids[0])):
+            e = (min(a2, b2), max(a2, b2)); edges[e] = edges.get(e, 0) + 1
+    bad_e = sum(1 for c in edges.values() if c != 2)
+    check(bad_e == 0 and len(verts) - len(edges) + nt == 0, 'demo.stl is closed: every edge shared by exactly 2 triangles (%d bad; Euler %d = genus 1, the hole)' % (bad_e, len(verts) - len(edges) + nt))
+    zs = [z for (_, _, z) in verts]
+    check(abs(min(zs)) < 1e-3 and abs(max(zs) - 30) < 1e-3, 'Z up: post stands 0 to 30 mm')
+    glb_b = open(os.path.join(tmp, 'demo.glb'), 'rb').read()
+    magic, ver, total = struct.unpack('<4sII', glb_b[:12])
+    jl = struct.unpack('<I', glb_b[12:16])[0]
+    gj = json.loads(glb_b[20:20 + jl])
+    check(magic == b'glTF' and ver == 2 and total == len(glb_b) and gj['accessors'][2]['count'] == 3 * nt and gj['materials'][0]['pbrMetallicRoughness']['baseColorFactor'][2] > 0.8,
+          'demo.glb: valid GLB 2.0 header, same triangle count, one colored material')
+    import numpy as np
+    off = 20 + jl + 8; bv = gj['bufferViews'][1]
+    nrm = np.frombuffer(glb_b[off + bv['byteOffset']: off + bv['byteOffset'] + bv['byteLength']], dtype='<f4').reshape(-1, 3)
+    check(np.allclose(np.linalg.norm(nrm, axis=1), 1, atol=1e-3), 'GLB normals are unit length (not zero)')
+    feats = json.load(open(os.path.join(tmp, 'demo.glb.features.json'), encoding='utf-8'))
+    check([f['name'] for f in feats] == ['Revolve1', 'Draft1', 'Chamfer1', 'Fillet1', 'Hole1'] and feats[4]['detail'] == '\u00d86.4 THRU',
+          'features recorded and numbered: %s' % ', '.join(f['name'] + ' - ' + f['detail'] for f in feats))
+    import cad_kit as ck
+    ck.reset_features(); b = ck.box(20, 20, 5); c = ck.move(ck.cylinder(3, 10), 10, 10, -1); part = ck.difference(b, c)
+    check([f['name'] for f in ck.features()] == ['Extrude1', 'Cut1'] and abs(part.volume() - (2000 - 3.14159 * 9 * 5)) < 5, 'a moved cylinder used as a cutter is listed as Cut1; volume right')
+    fl = ck.fillet([(0, 0), (10, 0), (10, 10), (0, 10)], 2, 3)
+    check(all(abs(np.hypot(x - 7, y - 7) - 3) < 1e-6 for x, y in fl[2:-1]) and len(fl) > 5, 'profile fillet: the arc is R3 about the right center')
+    rc, out = run(['post_model.py', 'TESTAB', '--mesh', os.path.join(tmp, 'demo.glb'), '--db', stub.url], inbox)
+    m = stub.tree['napkin']['rooms']['TESTAB'].get('model') or {}
+    check(rc == 0 and [f['name'] for f in m.get('features', [])][:2] == ['Revolve1', 'Draft1'], 'post_model --mesh picks up <mesh>.features.json by itself')
+    ff = os.path.join(tmp, 'f.json')
+    with open(ff, 'w') as f: json.dump([{'type': 'weird', 'name': 'Thing1', 'detail': 'x'}], f)
+    rc, out = run(['post_model.py', 'TESTAB', spec_path, '--features', ff, '--db', stub.url], inbox)
+    m = stub.tree['napkin']['rooms']['TESTAB'].get('model') or {}
+    check(rc == 0 and m.get('parts') and m.get('features') == [{'type': 'other', 'name': 'Thing1', 'detail': 'x'}], '--features file works in spec mode (unknown type -> other)')
 finally:
     stub.srv.shutdown()
     shutil.rmtree(tmp, ignore_errors=True)

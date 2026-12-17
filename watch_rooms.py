@@ -7,17 +7,22 @@ downloads napkin/rooms/<CODE>/req/<n>, then saves
 and prints one line:  SKETCH <CODE> <n> <path to .png>
 A "Freeze and draw" request (marks drawn on a still of the 3D view; "type": "markup" in the .json) prints
                        MARKUP <CODE> <n> <path to .png>
+Marks over a background drawing (Make it 3D with a picture or PDF under the sketch) also print MARKUP;
+their .json has "over": "drawing", png_px_per_mm, origin_px and background {x, y, s, w, h, scale_set}.
 Errors print "ERROR ..." and it keeps going. Ctrl+C stops it (prints DONE).
 
+The index napkin/req is write-only for the public. To list it the watcher uses the database secret in
+.secret/db_secret.txt (gitignored; never printed). Without that file it can only watch rooms given by code.
+
 Usage:
-    python watch_rooms.py                 watch every room (needs the index napkin/req to be readable)
-    python watch_rooms.py ABCD WXYZ       watch only these room codes (works even if the index cannot be listed)
+    python watch_rooms.py                 watch every room (needs .secret/db_secret.txt)
+    python watch_rooms.py ABCD WXYZ       watch only these rooms: reads napkin/rooms/<CODE>/req (shallow), no index
 Options:
     --db URL        database address (default: the project database; env NAPKIN_DB also works)
     --interval S    seconds between checks (default 2)
     --recent M      at start, also fetch requests made in the last M minutes that are not in inbox yet (default 10)
     --once          check one time, then stop (for tests)
-Env NAPKIN_DB_AUTH: optional database secret or ID token, sent as ?auth=... (not needed with the proposed rules).
+Env NAPKIN_SECRET_FILE: another place for the secret file (tests). Env NAPKIN_DB_AUTH: the secret itself (overrides the file).
 """
 import base64, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 
@@ -25,6 +30,28 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 INBOX = os.environ.get('NAPKIN_INBOX') or os.path.join(HERE, 'inbox')   # NAPKIN_INBOX: tests use a temp folder
 DEFAULT_DB = 'https://family-games-c7db4-default-rtdb.firebaseio.com'
 CODE_RE = re.compile(r'^([A-Z]{4}|TEST[A-Z0-9]{2,12})$')
+SECRET_FILE = os.environ.get('NAPKIN_SECRET_FILE') or os.path.join(HERE, '.secret', 'db_secret.txt')
+
+
+def load_secret(path=None):
+    """The database secret, or None. Never printed."""
+    v = os.environ.get('NAPKIN_DB_AUTH')
+    if v:
+        return v.strip() or None
+    try:
+        with open(path or SECRET_FILE, encoding='utf-8-sig') as f:   # utf-8-sig: a Notepad BOM is dropped
+            return f.read().strip() or None
+    except OSError:
+        return None
+
+
+def mask(text, secret):
+    """Hide the secret (and its URL-encoded form) in any text that might be printed."""
+    text = str(text)
+    if secret:
+        for s in {secret, urllib.parse.quote(secret, safe=''), urllib.parse.quote_plus(secret)}:
+            text = text.replace(s, '***')
+    return re.sub(r'([?&]auth=)[^&\s\'"]+', r'\1***', text)
 
 
 def log(msg):
@@ -43,8 +70,10 @@ class Watcher:
         self.errors = 0
         self.fails = {}         # (code, n) -> failed tries
 
-    def get(self, path):
+    def get(self, path, shallow=False):
         q = {'auth': self.auth} if self.auth else {}
+        if shallow:
+            q['shallow'] = 'true'
         url = '%s/%s.json%s' % (self.db, path, ('?' + urllib.parse.urlencode(q)) if q else '')
         req = urllib.request.Request(url, headers={'User-Agent': 'napkin-sketch-watcher'})
         with urllib.request.urlopen(req, timeout=20) as r:
@@ -52,22 +81,26 @@ class Watcher:
 
     def index(self):
         if self.codes:
+            # single-room mode: the room's own request list (shallow = keys only, no pictures); no index needed
             out = {}
             for c in self.codes:
                 try:
-                    v = self.get('napkin/req/' + c)
+                    v = self.get('napkin/rooms/%s/req' % c, shallow=True)
                 except Exception as e:
-                    self.err('reading index for %s: %s' % (c, e))
+                    self.err('reading requests of room %s: %s' % (c, e))
                     continue
-                if v:
-                    out[c] = v
+                if isinstance(v, list):      # the REST API may give a list for number keys
+                    v = {str(i): True for i, x in enumerate(v) if x is not None}
+                nums = [int(k) for k in (v or {}) if str(k).isdigit()]
+                if nums:
+                    out[c] = {'n': max(nums), 'at': None}
             return out
         v = self.get('napkin/req')
         return v if isinstance(v, dict) else {}
 
     def err(self, msg):
         self.errors += 1
-        log('ERROR ' + msg)
+        log('ERROR ' + mask(msg, self.auth))
 
     def have(self, code, n):
         return os.path.exists(os.path.join(INBOX, '%s_%d.png' % (code, n)))
@@ -97,12 +130,19 @@ class Watcher:
         self.saved += 1
         log('%s %s %d %s' % (kind.upper(), code, n, base + '.png'))
 
+    def req_time(self, code, n):
+        try:
+            v = self.get('napkin/rooms/%s/req/%d/at' % (code, n))
+            return v if isinstance(v, (int, float)) else 0
+        except Exception:
+            return 0
+
     def poll(self):
         try:
             idx = self.index()
         except urllib.error.HTTPError as e:
             self.err('reading the index: HTTP %d %s%s' % (e.code, e.reason,
-                     ' (are the napkin rules added? or pass room codes)' if e.code in (401, 403) else ''))
+                     ' (is the secret in .secret/db_secret.txt right? or pass room codes)' if e.code in (401, 403) else ''))
             return
         except Exception as e:
             self.err('reading the index: %s' % e)
@@ -113,11 +153,13 @@ class Watcher:
                 if not CODE_RE.match(code) or not isinstance(v, dict):
                     continue
                 n = int(v.get('n') or 0)
-                at = v.get('at') or 0
+                at = v.get('at')
                 if n <= 0:
                     continue
                 if code not in self.seen:
                     # first look at this room: old requests are skipped, a recent one is fetched if missing
+                    if at is None and self.first:      # single-room mode has no time: look at the newest request
+                        at = self.req_time(code, n)
                     fresh = isinstance(at, (int, float)) and now_ms - at < self.recent_ms
                     if self.first and not fresh:
                         self.seen[code] = n
@@ -160,9 +202,15 @@ def main(argv):
                 log('ERROR not a room code: %s' % a); return 2
             codes.append(c)
         i += 1
-    w = Watcher(db, codes, recent, os.environ.get('NAPKIN_DB_AUTH'))
-    log('Watching %s for Napkin Sketch requests (%s), every %.1f s. Saving to %s' %
-        (w.db, ', '.join(codes) if codes else 'all rooms', interval, INBOX))
+    secret = load_secret()
+    if not codes and not secret:
+        log('NOTE no database secret (%s is missing), so the list of all rooms cannot be read.' % SECRET_FILE)
+        log('     Give the room code(s) instead:  python watch_rooms.py ABCD')
+        log('DONE (nothing watched)')
+        return 2
+    w = Watcher(db, codes, recent, secret)
+    log('Watching %s for Napkin Sketch requests (%s%s), every %.1f s. Saving to %s' %
+        (w.db, ', '.join(codes) if codes else 'all rooms', ', with secret' if secret else '', interval, INBOX))
     last_note = time.time()
     try:
         while True:

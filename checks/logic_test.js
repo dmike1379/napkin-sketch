@@ -103,7 +103,9 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   const rawSpec = N.sketchToSpec(rb.strokeList().map(s => s.pts), rb.depth);
   const n = await rb.makeIt3D({ png: 'data:image/png;base64,AAAA', px_per_mm: 4, depth: rb.depth, strokes: rb.strokeList(), labels: rb.labelList(), raw_spec: rawSpec });
   check(n === 1, 'first request is number 1');
-  check(ra.raw && ra.raw.spec.parts.length === rawSpec.parts.length && ra.raw.by === 'Ben', 'raw gray spec reaches everyone');
+  check(ra.raw === null && !store.get('napkin/rooms/' + ra.code + '/raw'), 'no instant gray raw shape is written any more');
+  check(ra.wait && ra.wait.n === 1 && ra.wait.by === 'Ben' && rb.wait && rb.wait.n === 1, '"Claude is building" marker (wait) reaches everyone');
+  check(JSON.parse(store.get('napkin/rooms/' + ra.code + '/req/1').j).raw_spec.parts.length === rawSpec.parts.length, 'the raw spec still goes to the home PC inside the request');
   const room = store.get('napkin/rooms/' + ra.code);
   check(room.req[1].png.startsWith('data:image/png') && JSON.parse(room.req[1].j).strokes.length === 2, 'picture and strokes saved under the room');
   check(store.get('napkin/req/' + ra.code).n === 1, 'index napkin/req/<CODE> says request 1');
@@ -120,6 +122,19 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   // the helper script writes the model straight into the database
   B.ref('napkin/rooms/' + ra.code + '/model').set({ name: 'spacer', note: 'read as 20 mm', parts: [{ type: 'extrude', circle: { cx: 0, cy: 0, r: 10 }, holes: [{ cx: 0, cy: 0, r: 3.2 }], depth: 30 }] });
   check(ra.model && ra.model.note === 'read as 20 mm' && rb.model.parts[0].holes[0].r === 3.2, 'posted model (with note) reaches everyone');
+  // a mesh model (post_model.py --mesh), posted the same way post_model.py does: model + wait cleared in one update
+  B.ref('napkin/rooms/' + ra.code).update({ model: { name: 'post', note: 'GLB from cad_kit', units: 'mm', mesh: { format: 'GLB', data: 'Z2xURg==' } }, wait: null });
+  check(ra.model && ra.model.mesh && ra.model.mesh.format === 'glb' && ra.model.note === 'GLB from cad_kit' && N.hasModel(rb.model), 'a mesh model (GLB) reaches everyone');
+  check(ra.wait === null && rb.wait === null, 'posting the model clears "Claude is building" everywhere');
+  check(N.normalizeModel({ mesh: { format: 'obj', data: 'AA' } }) === null && N.normalizeModel({ mesh: { format: 'stl', data: '' } }) === null, 'a bad mesh (format or no data) is ignored');
+  check(N.normalizeModel({ mesh: { format: 'stl', data: 'x'.repeat(N.MESH_MAX_CHARS + 1) } }) === null, 'a mesh over the size limit is ignored');
+  check(!N.hasModel(N.normalizeModel({ parts: [] })) && N.hasModel(N.normalizeModel({ parts: [{ circle: { cx: 0, cy: 0, r: 1 } }] })), 'hasModel: an empty spec is nothing, a part is something');
+  const fx = N.modelFeatures(N.normalizeModel({ parts: [{ circle: { cx: 0, cy: 0, r: 10 }, holes: [{ cx: 0, cy: 0, r: 3 }], depth: 30 }, { outline: [[0, 0], [1, 0], [1, 1]], depth: 2 }] }));
+  check(fx.length === 2 && fx[0].name === 'Extrude1' && fx[0].detail === 'circle \u00d820, 30 mm, 1 hole' && fx[1].name === 'Extrude2', 'old parts model: feature tree Extrude1..n from the parts');
+  const fy = N.modelFeatures(N.normalizeModel({ mesh: { format: 'glb', data: 'AA' }, features: [{ type: 'revolve', name: 'Revolve1', detail: 'profile, 360\u00b0' }, { type: 'bogus', detail: 'x' }, 7] }));
+  check(fy.length === 2 && fy[0].name === 'Revolve1' && fy[1].type === 'other' && fy[1].name === 'Other1' && !N.modelFeatures(null).length, 'mesh model features kept in order; unknown type -> other; junk dropped');
+  check(N.waitState(null, 5) === null && N.waitState({ n: 1, at: 1000 }, 13500).state === 'building' && N.waitState({ n: 1, at: 1000 }, 13500).secs === 12, 'waitState: building with elapsed seconds');
+  check(N.waitState({ n: 1, at: 0 }, N.WAIT_MS + 1).state === 'late' && N.waitState({ n: 1, at: 0 }, 7 * N.WAIT_MS) === null, 'waitState: late after 5 min; forgotten when very old');
 
   console.log('7b. Freeze and draw (marks on a still of the 3D view)');
   rb.addStroke(sq(0, 0, 100));
@@ -142,6 +157,7 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   const mreq = store.get('napkin/rooms/' + ra.code + '/req/' + nm);
   check(mreq.type === 'markup' && JSON.parse(mreq.j).type === 'markup' && JSON.parse(mreq.j).strokes.length === 1, 'Send makes a request of type "markup" with the marks');
   check(JSON.stringify(ra.raw) === rawBefore && store.get('napkin/req/' + ra.code).n === nm, 'markup does not change the gray shape; index updated');
+  check(ra.wait && ra.wait.n === nm, 'Send (markup) also shows "Claude is building" for everyone');
   await rb.unfreeze();
   check(ra.frozen === null && !Object.keys(ra.fStrokes).length && !store.get('napkin/rooms/' + ra.code + '/fs'), 'Close removes the still and its marks everywhere');
   check(JSON.stringify(ra.strokeList()) === sketchBefore, 'after Close the sketch is exactly as it was');
@@ -158,6 +174,7 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   const blank = store.get('napkin/rooms/' + ra.code);
   check(!Object.keys(ra.strokes).length && !Object.keys(ra.labels).length && !ra.frozen && !Object.keys(ra.fStrokes).length, 'Start over: sketch, labels, still and its marks gone for everyone');
   check(ra.raw === null && ra.model === null && !blank.model && !blank.raw, 'Start over: gray shape and model gone (3D pane empty)');
+  check(ra.wait === null && !blank.wait, 'Start over: "Claude is building" cleared too');
   check(ra.bg === null && rb.bg === null && !blank.bg, 'Start over: the background drawing is gone too');
   check(Object.keys(ra.people).length === 2 && rb.canDraw() && blank.reqn === reqnBefore && blank.req, 'same people, pen stays put, request history kept');
 

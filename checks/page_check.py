@@ -120,6 +120,23 @@ def make_fixtures():
 
 
 FIX = make_fixtures()
+
+
+def make_meshes():
+    """A GLB (the cad_kit demo post, 5 features) and an STL (a box) to post as mesh models."""
+    import base64, tempfile
+    sys.path.insert(0, ROOT)
+    import cad_kit
+    d = tempfile.mkdtemp(prefix='napkin_mesh_')
+    post = cad_kit.demo_part(); feats = cad_kit.features()
+    glb = cad_kit.export_glb(post, os.path.join(d, 'post.glb'))
+    cad_kit.reset_features(); cube = cad_kit.box(30, 20, 10)
+    stl = cad_kit.export_stl(cube, os.path.join(d, 'cube.stl'))
+    b64 = lambda f: base64.b64encode(open(f, 'rb').read()).decode()
+    return {'glb': b64(glb), 'glb_tris': post.num_tri(), 'glb_feats': feats, 'stl': b64(stl), 'stl_tris': cube.num_tri()}
+
+
+MESH = make_meshes()
 srv = subprocess.Popen([sys.executable, '-m', 'http.server', str(PORT), '--bind', '127.0.0.1'], cwd=ROOT,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(1.2)
@@ -201,17 +218,75 @@ try:
         draw_loop(pg, 0.35, 0.5, 0.25)
         draw_loop(pg, 0.35, 0.5, 0.08)
         pg.click('#go')
-        check(wait_until(pg, 'NAPKIN_DEBUG.modelParts() === 1 && NAPKIN_DEBUG.viewTag().startsWith("Raw")', 10), 'gray raw shape shows at once (1 part)')
+        check(wait_until(pg, 'NAPKIN_DEBUG.building() && NAPKIN_DEBUG.building().text === "Claude is building..."', 10), 'Make it 3D: "Claude is building..." shows in the 3D pane')
+        check(pg.evaluate('NAPKIN_DEBUG.modelParts()') == 0 and pg.evaluate('NAPKIN_DEBUG.viewTag()') == '3D' and pg.is_hidden('#ftree'), 'no instant gray shape; no feature tree without a model')
+        check(pg.evaluate('/^\\d+ s$/.test(NAPKIN_DEBUG.building().time)'), 'elapsed timer shown (%s)' % pg.evaluate('NAPKIN_DEBUG.building().time'))
+        bb, rb0 = pg.locator('#building').bounding_box(), pg.locator('#right').bounding_box()
+        check(abs(bb['x'] + bb['width'] / 2 - (rb0['x'] + rb0['width'] / 2)) < 3 and abs(bb['y'] + bb['height'] / 2 - (rb0['y'] + rb0['height'] / 2)) < 3, 'building status is centered in the 3D pane')
+        check(pg.evaluate('window.__remote.wait && window.__remote.wait.n') == 1, 'the other device gets the building marker too (wait n=1)')
+        shot(pg, 'desk_2a_building')
+        pg.evaluate('NAPKIN_DEBUG.skew(65000)')
+        check(pg.evaluate('NAPKIN_DEBUG.building().time').startswith('1 min'), 'after a minute the timer reads "1 min ..."')
+        pg.evaluate('NAPKIN_DEBUG.skew(5 * 60000 + 2000)')
+        check(pg.evaluate('NAPKIN_DEBUG.building().text') == "Claude didn't answer. Is the home PC running?", 'after 5 min: "Claude didn\'t answer. Is the home PC running?"')
+        shot(pg, 'desk_2b_late')
+        pg.evaluate('NAPKIN_DEBUG.skew(0)')
+        check(pg.evaluate('NAPKIN_DEBUG.building().text') == 'Claude is building...', 'clock back: building again')
         check(wait_until(pg, 'window.__napkinFakeStore.get("napkin/req/%s") && window.__napkinFakeStore.get("napkin/req/%s").n === 1' % (code, code), 10), 'index napkin/req/%s says request 1' % code)
         req = pg.evaluate('(() => { const r = window.__napkinFakeStore.get("napkin/rooms/%s/req/1"); return {png: r.png.slice(0, 22), len: r.png.length, j: JSON.parse(r.j), by: r.by}; })()' % code)
         check(req['png'] == 'data:image/png;base64,' and req['len'] > 1000, 'sketch picture stored (%d characters)' % req['len'])
         check(len(req['j']['strokes']) == 2 and req['j']['depth'] == 6 and req['j']['raw_spec']['parts'][0]['holes'], 'strokes, thickness and raw spec (with hole) stored')
         check(req['by'] == 'Tester One', 'request says who sent it')
-        check(pg.evaluate('window.__remote.raw && window.__remote.raw.spec.parts.length') == 1, 'the other device gets the raw shape too')
-        pg.evaluate('''(code) => window.__napkinFakeStore.client().ref('napkin/rooms/' + code + '/model').set({name: 'ring', note: 'Read as a 40 mm ring', parts: [{type: 'extrude', circle: {cx: 0, cy: 0, r: 20}, holes: [{cx: 0, cy: 0, r: 6}], depth: 6}]})''', code)
+        check(pg.evaluate('!window.__remote.raw'), 'no raw shape goes to the other device')
+        RING = '''(code) => window.__napkinFakeStore.client().ref('napkin/rooms/' + code).update({wait: null, model: {name: 'ring', note: 'Read as a 40 mm ring', parts: [{type: 'extrude', circle: {cx: 0, cy: 0, r: 20}, holes: [{cx: 0, cy: 0, r: 6}], depth: 6}]}})'''
+        pg.evaluate(RING, code)
         check(wait_until(pg, 'NAPKIN_DEBUG.viewTag().startsWith("Cleaned")', 10), 'posted model shows in blue')
+        check(wait_until(pg, 'NAPKIN_DEBUG.building() === null', 5), 'the model arrived: building status gone')
+        ft = pg.evaluate('NAPKIN_DEBUG.features()')
+        check(ft and ft['items'] == ['\u25adExtrude1 - circle \u00d840, 6 mm, 1 hole'], 'old parts model: feature tree derived from the parts: %s' % (ft and ft['items']))
         check(pg.evaluate('NAPKIN_DEBUG.note()') == 'Read as a 40 mm ring' and pg.is_visible('#note'), 'its note is shown on the 3D view')
         shot(pg, 'desk_2_model')
+
+        log('4a. mesh models (GLB, STL), feature tree, Save STL')
+        POST = '''([code, m]) => window.__napkinFakeStore.client().ref('napkin/rooms/' + code).update({wait: null, model: m})'''
+        pg.evaluate(POST, [code, {'name': 'post', 'note': 'GLB from cad_kit', 'units': 'mm', 'mesh': {'format': 'glb', 'data': MESH['glb']}, 'features': MESH['glb_feats']}])
+        check(wait_until(pg, 'NAPKIN_DEBUG.note() === "GLB from cad_kit" && NAPKIN_DEBUG.meshInfo().meshes === 1', 10), 'GLB mesh model shows (1 mesh)')
+        mi = pg.evaluate('NAPKIN_DEBUG.meshInfo()')
+        check(mi['tris'] == MESH['glb_tris'], 'all %d triangles shown (%d)' % (MESH['glb_tris'], mi['tris']))
+        check(abs(mi['min'][2]) < 0.01 and abs(mi['max'][2] - 30) < 0.01 and abs(mi['min'][0] + mi['max'][0]) < 0.01 and abs(mi['min'][1] + mi['max'][1]) < 0.01,
+              'Z up, sitting on the grid, centered: z %.2f..%.2f, x %.1f..%.1f' % (mi['min'][2], mi['max'][2], mi['min'][0], mi['max'][0]))
+        check(mi['colors'][0] not in (None, '3d8ef0', '#3d8ef0', '#9aa3ad'), 'GLB keeps its own material color (%s)' % mi['colors'][0])
+        ft = pg.evaluate('NAPKIN_DEBUG.features()')
+        want = ['Revolve1 - profile, 360\u00b0', 'Draft1 - 2\u00b0', 'Chamfer1 - 0.5 mm', 'Fillet1 - R2', 'Hole1 - \u00d86.4 THRU']
+        check(ft and ft['open'] and [t[1:] for t in ft['items']] == want, 'feature tree lists the cad_kit features in order, with icons: %s' % (ft and ft['items']))
+        fb, rb1 = pg.locator('#ftree').bounding_box(), pg.locator('#right').bounding_box()
+        check(fb['x'] - rb1['x'] < 20 and fb['y'] - rb1['y'] < 60 and fb['width'] < rb1['width'] / 2, 'feature tree sits in the upper left of the 3D pane')
+        check(pg.evaluate('''(() => { const li = document.querySelector('#ftlist li').getBoundingClientRect();
+            return document.elementFromPoint(li.x + li.width / 2, li.y + li.height / 2).tagName; })()''') == 'CANVAS', 'the list does not block turning the 3D view (touches go to the canvas)')
+        bg = pg.evaluate('getComputedStyle(document.getElementById("ftree")).backgroundColor')
+        check(bg.startswith('rgba(') and float(bg.rstrip(')').split(',')[-1]) < 0.8, 'see-through panel (%s)' % bg)
+        shot(pg, 'desk_2c_glb_features')
+        pg.click('#fthead')
+        check(not pg.evaluate('NAPKIN_DEBUG.features().open') and pg.is_hidden('#ftlist') and pg.evaluate('localStorage.getItem("napkin_ftree")') == 'shut', 'header folds the list (remembered on this device)')
+        pg.click('#fthead')
+        check(pg.evaluate('NAPKIN_DEBUG.features().open') and pg.evaluate('localStorage.getItem("napkin_ftree")') == 'open', 'and opens it again')
+        with pg.expect_download() as dl:
+            pg.click('#stl')
+        data = open(dl.value.path(), 'rb').read()
+        ntri = int.from_bytes(data[80:84], 'little')
+        check(ntri == MESH['glb_tris'] and len(data) == 84 + 50 * ntri, 'Save STL exports the shown GLB mesh (%d triangles)' % ntri)
+        pg.evaluate(POST, [code, {'name': 'cube', 'note': 'STL test', 'units': 'mm', 'mesh': {'format': 'stl', 'data': MESH['stl']}}])
+        check(wait_until(pg, 'NAPKIN_DEBUG.note() === "STL test" && NAPKIN_DEBUG.meshInfo().tris === %d' % MESH['stl_tris'], 10), 'STL mesh model shows (%d triangles)' % MESH['stl_tris'])
+        mi = pg.evaluate('NAPKIN_DEBUG.meshInfo()')
+        check(mi['colors'][0] == '#3d8ef0' and abs(mi['max'][2] - 10) < 0.01 and abs(mi['min'][2]) < 0.01 and abs(mi['max'][0] - 15) < 0.01, 'STL shows blue, centered, on the grid')
+        check(pg.is_hidden('#ftree'), 'a mesh with no features: no feature tree')
+        with pg.expect_download() as dl:
+            pg.click('#stl')
+        check(int.from_bytes(open(dl.value.path(), 'rb').read()[80:84], 'little') == MESH['stl_tris'], 'Save STL exports the STL model')
+        pg.evaluate(POST, [code, {'name': 'bad', 'note': 'bad', 'mesh': {'format': 'glb', 'data': 'bm90IGEgZ2xi'}}])
+        check(wait_until(pg, 'NAPKIN_DEBUG.status() === "Could not read the model from Claude."', 10), 'a broken GLB: a plain message, no crash')
+        pg.evaluate(RING, code)
+        check(wait_until(pg, 'NAPKIN_DEBUG.note() === "Read as a 40 mm ring" && NAPKIN_DEBUG.modelParts() === 1', 10), 'back to the ring model for the next checks')
 
         log('4b. red pen, Freeze and draw')
         pg.click('#red')
@@ -390,6 +465,7 @@ try:
         bx0, by0 = j['origin_px']; bgj = j['background']
         check(bx0 <= bgj['x'] and by0 <= bgj['y'] and bx0 + j['image_w'] >= bgj['x'] + bgj['w'] * bgj['s'] - 1, 'the picture frame holds the whole drawing (%d x %d px)' % (j['image_w'], j['image_h']))
         check(pg.evaluate('JSON.stringify(window.__remote.raw)') == raw0 and pg.evaluate('NAPKIN_DEBUG.viewTag()') == tag0, 'no gray 3D shape made from the redlines')
+        check(wait_until(pg, 'NAPKIN_DEBUG.building() && NAPKIN_DEBUG.building().text === "Claude is building..."', 5), 'markup over a drawing also shows "Claude is building..."')
         # a fitted (not scaled) drawing: the sheet is made at the drawing's own resolution, so its text stays readable
         old = bgsrc(); pick('#photo', FIX['noise']); wait_bg_change(old)
         pg.click('#go')
@@ -560,6 +636,13 @@ try:
         kb = pp.locator('#keys').bounding_box()
         check(kb['y'] >= lb['y'] + lb['height'] - 1, 'phone: the keypad covers the 3D view, not the sketch (keypad top %d, sketch bottom %d)' % (kb['y'], lb['y'] + lb['height']))
         pp.click('#keys button[data-k="close"]')
+        pp.evaluate('''(m) => window.__napkinRoom && window.__napkinFakeStore.client().ref('napkin/rooms/' + window.__napkinRoom.code + '/model').set(m)''',
+                    {'name': 'post', 'note': 'phone', 'mesh': {'format': 'glb', 'data': MESH['glb']}, 'features': MESH['glb_feats']})
+        check(wait_until(pp, 'NAPKIN_DEBUG.features() !== null', 10) and not pp.evaluate('NAPKIN_DEBUG.features().open') and pp.is_hidden('#ftlist'),
+              'phone: the feature tree starts folded to a small "Features" tab')
+        tb = pp.locator('#ftree').bounding_box()
+        check(tb['width'] < 150 and tb['height'] < 40, 'phone: the folded tab is small (%d x %d)' % (tb['width'], tb['height']))
+        shot(pp, 'phone_1c_features_tab')
         db = pp.locator('#divider').bounding_box()
         pp.mouse.move(db['x'] + db['width'] / 2, db['y'] + db['height'] / 2); pp.mouse.down(); pp.mouse.move(db['x'] + db['width'] / 2, db['y'] + 150, steps=4); pp.mouse.up()
         check(pp.locator('#left').bounding_box()['height'] > lb['height'] + 100, 'portrait divider drags up and down')
@@ -598,8 +681,8 @@ try:
         c2 = br.new_context(viewport={'width': 1000, 'height': 700})
         sp = c2.new_page(); watch(sp, 'sw')
         sp.goto('http://localhost:%d/index.html' % PORT, wait_until='load')
-        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v3")', 20)
-        check(ok, 'service worker cached the app as napkin-v3')
+        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v4")', 20)
+        check(ok, 'service worker cached the app as napkin-v4')
         check(sp.evaluate('fetch("manifest.webmanifest").then(r => r.json()).then(m => m.display)') == 'fullscreen', 'manifest asks for full screen')
 
         log('10. INFO: the real database before the rules are added')
