@@ -39,6 +39,8 @@ input { font-size: 18px; padding: 6px; border-radius: 6px; border: 0; }
   #bar .sep { display: none; }
   .thick { font-size: 14px; } .thick input { width: 52px; font-size: 15px; padding: 4px; }
 }
+/* phones: a little tighter, so the pen holder's bar (with Dim) stays at 4 rows on a 390 px phone */
+@media (max-width: 430px) { #bar { gap: 4px; } #bar button { padding: 6px 6px; } }
 #bar .sep { flex: none; width: 1px; height: 30px; background: #48505b; }
 .thick { flex: none; font-size: 16px; white-space: nowrap; }
 .thick input { width: 64px; }
@@ -74,7 +76,19 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 #khint { font-size: 14px; color: #9fd3ff; margin: 4px 2px; }
 #kpad { display: grid; gap: 5px; }
 #kpad button { font-size: 20px; padding: 9px 0; }
-#kpad button.wide { grid-column: span 2; }
+#kpad { grid-template-columns: repeat(20, 1fr); }
+#kpad button { padding-left: 0; padding-right: 0; min-width: 0; overflow: hidden; }
+#kpad button.kswitch { background: #3a5f8f; }
+/* grip (move), dock; the resize handle shows only while floating */
+#kgrip { touch-action: none; cursor: move; font-size: 22px; padding: 4px 10px; background: #3a414b; }
+#kresize { display: none; }
+#keys.float { right: auto; bottom: auto; margin: 0; max-width: none; display: flex; flex-direction: column; border: 2px solid #2f7de1;
+  border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.55); }
+#keys.float #kpad { flex: 1; min-height: 0; grid-template-rows: repeat(6, 1fr); }
+#keys.float #kpad button { font-size: var(--kfs, 20px); padding-top: 0; padding-bottom: 0; min-height: 0; }
+#keys.float #kresize { display: block; position: absolute; left: -2px; top: -2px; width: 30px; height: 30px; touch-action: none; cursor: nwse-resize;
+  background: linear-gradient(135deg, #2f7de1 0 50%, transparent 50%); border-top-left-radius: 10px; z-index: 1; }
+#keys.float #ktop { padding-left: 18px; }
 
 /* people / pass the pen */
 #people, #confirm, #pages { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 4; padding: 16px; }
@@ -168,3 +182,27 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 #btime { font-size: 14px; color: #b9c4d0; margin-top: 4px; }
 #bspin { width: 26px; height: 26px; margin: 0 auto 8px; border: 3px solid rgba(255,255,255,.25); border-top-color: #8fc1ff; border-radius: 50%; animation: bspin 1s linear infinite; }
 @keyframes bspin { to { transform: rotate(360deg); } }
+
+/* "Dim" fly-out: pulls out along the bottom of the sketch pane (same look as the keypad); wraps on narrow screens */
+#dimbar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; display: flex; flex-wrap: wrap; gap: 5px; padding: 6px;
+  background: #2a2f36ee; border-top: 2px solid #2f7de1; animation: dimout .15s ease-out; }
+#dimbar button { font-size: 16px; padding: 8px 10px; min-height: 44px; flex: 1 1 auto; }
+#dimbar .short { display: none; }
+#dimclose { flex: 0 0 auto !important; }
+@keyframes dimout { from { transform: translateY(100%); } to { transform: none; } }
+@media (max-width: 700px) { #dimbar .long { display: none; } #dimbar .short { display: inline; } #dimbar button { font-size: 15px; padding: 6px 6px; min-width: 44px; } }
+#main.pip .small #dimbar { display: none; }
+
+/* Make it 3D: a quick pulse on press; scrolling stripes + "Building..." while Claude builds; the 3D pane shimmers meanwhile */
+#go.pressed { animation: gopress .35s ease-out; }
+@keyframes gopress { 0% { transform: scale(.92); box-shadow: 0 0 0 0 rgba(143,193,255,.9); } 100% { transform: scale(1); box-shadow: 0 0 0 12px rgba(143,193,255,0); } }
+#go.building { background: repeating-linear-gradient(-45deg, #2f7de1 0 12px, #5b9cf0 12px 24px); background-size: 34px 34px; animation: gostripes .8s linear infinite; }
+#go.building.pressed { animation: gopress .35s ease-out, gostripes .8s linear infinite; }
+@keyframes gostripes { to { background-position: 34px 0; } }
+#right.waiting::after { content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 1;
+  background: linear-gradient(100deg, transparent 35%, rgba(143,193,255,.13) 50%, transparent 65%); background-size: 250% 100%; animation: shimmer 2.2s linear infinite; }
+@keyframes shimmer { from { background-position: 150% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  #go.pressed, #go.building, #go.building.pressed, #right.waiting::after { animation: none; }
+  #right.waiting::after { background: rgba(143,193,255,.06); }
+}

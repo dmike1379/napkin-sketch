@@ -277,5 +277,256 @@
     return N.snapBox(S, labels);
   };
 
+  // ---------- dimensions (engineering style: extension lines, dimension line with arrows, value) ----------
+  // A dim: {k, p: [[x, y], ...] (sketch px), q: [x, y] (where it sits), v: typed value text ('' = none), z: text size px}
+  //   k 'h' horizontal, 'v' vertical, 'a' aligned: p = [p1, p2]; q = a point the dimension line passes through
+  //   k 'r' radius, 'd' diameter: p = [center, a point on the circle]; q = where the value sits
+  //   k 'g' angle: p = [vertex, a point on arm 1, a point on arm 2]; q = a point on the arc (its distance = arc radius)
+  N.DIM_KINDS = { h: 'horizontal', v: 'vertical', a: 'aligned', r: 'radius', d: 'diameter', g: 'angle' };
+  N.DIM_NPTS = { h: 2, v: 2, a: 2, r: 2, d: 2, g: 3 };
+  N.DIM_SNAP_PX = 24;            // snap radius on screen (touch-friendly); divide by the zoom for sketch px
+  function dist(a, b) { return Math.hypot(b[0] - a[0], b[1] - a[1]); }
+  function unit(a, b) { var d = dist(a, b) || 1; return [(b[0] - a[0]) / d, (b[1] - a[1]) / d]; }
+  // "Smart": the drag direction picks the kind (mostly across = horizontal, mostly up/down = vertical, else aligned)
+  N.dimSmartKind = function (p1, p2) {
+    var dx = Math.abs(p2[0] - p1[0]), dy = Math.abs(p2[1] - p1[1]);
+    if (dx >= 2 * dy) return 'h';
+    if (dy >= 2 * dx) return 'v';
+    return 'a';
+  };
+  // the angle at vertex V between arms A and B, in degrees (0..180)
+  N.angleDeg = function (V, A, B) {
+    var a = Math.atan2(A[1] - V[1], A[0] - V[0]), b = Math.atan2(B[1] - V[1], B[0] - V[0]), d = Math.abs(b - a);
+    if (d > Math.PI) d = 2 * Math.PI - d;
+    return d * 180 / Math.PI;
+  };
+  // measured size: mm (grid units, 4 px = 1 mm) for lengths, radius and diameter; degrees for an angle
+  N.dimMeasure = function (d) {
+    var p = d.p, P = N.PX_PER_MM;
+    if (d.k === 'h') return Math.abs(p[1][0] - p[0][0]) / P;
+    if (d.k === 'v') return Math.abs(p[1][1] - p[0][1]) / P;
+    if (d.k === 'a') return dist(p[0], p[1]) / P;
+    if (d.k === 'r') return dist(p[0], p[1]) / P;
+    if (d.k === 'd') return 2 * dist(p[0], p[1]) / P;
+    if (d.k === 'g') return N.angleDeg(p[0], p[1], p[2]);
+    return NaN;
+  };
+  N.fmtNum = function (x) { var r = Math.round(x * 10) / 10; return String(Math.abs(r) < 1e-9 ? 0 : r); };
+  // the value shown: what was typed (exact), or the measured size (grey)
+  N.dimText = function (d) {
+    var v = String(d.v || '').trim();
+    if (v) {
+      if (d.k === 'r' && !/^R/i.test(v)) v = 'R' + v;
+      else if (d.k === 'd' && !/^[Ø⌀]/.test(v)) v = 'Ø' + v;
+      else if (d.k === 'g' && /^[\d.]+$/.test(v)) v = v + '°';
+      return { text: v, typed: true };
+    }
+    var m = N.fmtNum(N.dimMeasure(d));
+    return { text: d.k === 'r' ? 'R' + m : d.k === 'd' ? 'Ø' + m : d.k === 'g' ? m + '°' : m, typed: false };
+  };
+  // where a new dim sits: 10 mm off the shape (above / right for straight dims; outside the circle; inside the angle)
+  N.dimDefaultQ = function (k, p) {
+    var off = 10 * N.PX_PER_MM;
+    if (k === 'h') return [(p[0][0] + p[1][0]) / 2, Math.min(p[0][1], p[1][1]) - off];
+    if (k === 'v') return [Math.max(p[0][0], p[1][0]) + off, (p[0][1] + p[1][1]) / 2];
+    if (k === 'a') {
+      var u = unit(p[0], p[1]), n = [-u[1], u[0]];
+      if (n[1] > 0 || (n[1] === 0 && n[0] < 0)) n = [-n[0], -n[1]];   // the side that is up (or right)
+      return [(p[0][0] + p[1][0]) / 2 + n[0] * off, (p[0][1] + p[1][1]) / 2 + n[1] * off];
+    }
+    if (k === 'r' || k === 'd') { var w = unit(p[0], p[1]); return [p[1][0] + w[0] * off, p[1][1] + w[1] * off]; }
+    if (k === 'g') {
+      var R = Math.max(off, 0.6 * Math.min(dist(p[0], p[1]), dist(p[0], p[2])));
+      var a = Math.atan2(p[1][1] - p[0][1], p[1][0] - p[0][0]), b = Math.atan2(p[2][1] - p[0][1], p[2][0] - p[0][0]), dl = b - a;
+      while (dl > Math.PI) dl -= 2 * Math.PI;
+      while (dl <= -Math.PI) dl += 2 * Math.PI;
+      var m = a + dl / 2;
+      return [p[0][0] + R * Math.cos(m), p[0][1] + R * Math.sin(m)];
+    }
+    return [p[0][0], p[0][1]];
+  };
+  // the drawing: lines [[a, b]], arrows [{tip, dir}] (dir points the way the arrow points), arc {c, r, a0, a1},
+  // center mark, and the value box {x, y (center), w, h, text, typed}
+  N.dimGeom = function (d) {
+    var p = d.p, q = d.q, z = d.z || 20, gap = z * 0.15, ext = z * 0.35;
+    var g = { lines: [], arrows: [], arc: null, mark: null, text: null };
+    var t = N.dimText(d), tw = z * 0.6 * t.text.length + z * 0.4, th = z * 1.1;
+    function extLine(from, to) {          // from the shape point to just past the dimension line, with a small gap
+      var L = dist(from, to);
+      if (L < gap + 1) return;
+      var u = unit(from, to);
+      g.lines.push([[from[0] + u[0] * gap, from[1] + u[1] * gap], [to[0] + u[0] * ext, to[1] + u[1] * ext]]);
+    }
+    function dimLine(e1, e2) {
+      g.lines.push([e1, e2]);
+      var u = unit(e2, e1);
+      g.arrows.push({ tip: e1, dir: u }, { tip: e2, dir: [-u[0], -u[1]] });
+    }
+    if (d.k === 'h' || d.k === 'v' || d.k === 'a') {
+      var e1, e2;
+      if (d.k === 'h') { e1 = [p[0][0], q[1]]; e2 = [p[1][0], q[1]]; }
+      else if (d.k === 'v') { e1 = [q[0], p[0][1]]; e2 = [q[0], p[1][1]]; }
+      else {
+        var u = unit(p[0], p[1]), n = [-u[1], u[0]], o = (q[0] - p[0][0]) * n[0] + (q[1] - p[0][1]) * n[1];
+        e1 = [p[0][0] + n[0] * o, p[0][1] + n[1] * o]; e2 = [p[1][0] + n[0] * o, p[1][1] + n[1] * o];
+      }
+      extLine(p[0], e1); extLine(p[1], e2); dimLine(e1, e2);
+      g.text = { x: (e1[0] + e2[0]) / 2, y: (e1[1] + e2[1]) / 2 };
+    } else if (d.k === 'r' || d.k === 'd') {
+      var c = p[0], r = dist(p[0], p[1]), w = dist(c, q) > 0.5 ? unit(c, q) : unit(c, p[1]);
+      var tip = [c[0] + w[0] * r, c[1] + w[1] * r], m = z * 0.4;
+      g.mark = [[[c[0] - m, c[1]], [c[0] + m, c[1]]], [[c[0], c[1] - m], [c[0], c[1] + m]]];
+      if (d.k === 'r') { g.lines.push([c, tip]); g.arrows.push({ tip: tip, dir: w }); }
+      else dimLine([c[0] - w[0] * r, c[1] - w[1] * r], tip);
+      if (dist(c, q) > r) g.lines.push([tip, q]);
+      g.text = { x: q[0], y: q[1] };
+    } else if (d.k === 'g') {
+      var V = p[0], R = Math.max(4, dist(V, q));
+      var a0 = Math.atan2(p[1][1] - V[1], p[1][0] - V[0]), a1 = Math.atan2(p[2][1] - V[1], p[2][0] - V[0]), dl = a1 - a0;
+      while (dl > Math.PI) dl -= 2 * Math.PI;
+      while (dl <= -Math.PI) dl += 2 * Math.PI;
+      a1 = a0 + dl;
+      var s = dl >= 0 ? 1 : -1, P0 = [V[0] + R * Math.cos(a0), V[1] + R * Math.sin(a0)], P1 = [V[0] + R * Math.cos(a1), V[1] + R * Math.sin(a1)];
+      g.arc = { c: V, r: R, a0: a0, a1: a1 };
+      if (R > dist(V, p[1])) extLine(p[1], P0);
+      if (R > dist(V, p[2])) extLine(p[2], P1);
+      g.arrows.push({ tip: P0, dir: [s * Math.sin(a0), -s * Math.cos(a0)] }, { tip: P1, dir: [-s * Math.sin(a1), s * Math.cos(a1)] });
+      var am = a0 + dl / 2, tr = R + z * 0.9;
+      g.text = { x: V[0] + tr * Math.cos(am), y: V[1] + tr * Math.sin(am) };
+    }
+    if (g.text) { g.text.w = tw; g.text.h = th; g.text.text = t.text; g.text.typed = t.typed; }
+    return g;
+  };
+  // the arc as short segments (for hits and the picture frame)
+  N.arcPts = function (arc, n) {
+    n = n || 24;
+    var out = [];
+    for (var i = 0; i <= n; i++) { var a = arc.a0 + (arc.a1 - arc.a0) * i / n; out.push([arc.c[0] + arc.r * Math.cos(a), arc.c[1] + arc.r * Math.sin(a)]); }
+    return out;
+  };
+  // touched? 'text' (the value box), 'line' (any line, arrow or arc), or null. scale = current zoom
+  N.dimHit = function (d, p, scale) {
+    var g = N.dimGeom(d), tol = 14 / (scale || 1), T = g.text;
+    if (T && Math.abs(p[0] - T.x) <= T.w / 2 + 4 / (scale || 1) && Math.abs(p[1] - T.y) <= T.h / 2 + 4 / (scale || 1)) return 'text';
+    for (var i = 0; i < g.lines.length; i++) if (N.segDist(p, g.lines[i][0], g.lines[i][1]) < tol) return 'line';
+    if (g.arc) { var A = N.arcPts(g.arc); for (var j = 1; j < A.length; j++) if (N.segDist(p, A[j - 1], A[j]) < tol) return 'line'; }
+    return null;
+  };
+  // every point the dim covers (so a 1:1 picture frames it whole)
+  N.dimExtent = function (d) {
+    var g = N.dimGeom(d), out = [];
+    g.lines.forEach(function (l) { out.push(l[0], l[1]); });
+    if (g.arc) out = out.concat(N.arcPts(g.arc, 8));
+    if (g.text) out.push([g.text.x - g.text.w / 2, g.text.y - g.text.h / 2], [g.text.x + g.text.w / 2, g.text.y + g.text.h / 2]);
+    return out.length ? out : d.p.slice();
+  };
+  // a circle through a stroke (least squares). {cx, cy, r, rms, cover (radians of the circle the points go round)} or null
+  N.fitCircle = function (pts) {
+    var n = pts.length;
+    if (n < 5) return null;
+    var mx = 0, my = 0, i;
+    for (i = 0; i < n; i++) { mx += pts[i][0]; my += pts[i][1]; }
+    mx /= n; my /= n;
+    var Sxx = 0, Syy = 0, Sxy = 0, Sx = 0, Sy = 0, Sxz = 0, Syz = 0, Sz = 0;
+    for (i = 0; i < n; i++) {
+      var x = pts[i][0] - mx, y = pts[i][1] - my, zz = x * x + y * y;
+      Sxx += x * x; Syy += y * y; Sxy += x * y; Sx += x; Sy += y; Sxz += x * zz; Syz += y * zz; Sz += zz;
+    }
+    // [Sxx Sxy Sx][D]   [-Sxz]
+    // [Sxy Syy Sy][E] = [-Syz]
+    // [Sx  Sy  n ][F]   [-Sz ]
+    var det3 = function (a) { return a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]); };
+    var M = [[Sxx, Sxy, Sx], [Sxy, Syy, Sy], [Sx, Sy, n]], b = [-Sxz, -Syz, -Sz], D0 = det3(M);
+    if (Math.abs(D0) < 1e-9) return null;
+    var col = function (k) { return M.map(function (row, r) { return row.map(function (v, c) { return c === k ? b[r] : v; }); }); };
+    var D = det3(col(0)) / D0, E = det3(col(1)) / D0, F = det3(col(2)) / D0;
+    var cx = -D / 2, cy = -E / 2, r2 = cx * cx + cy * cy - F;
+    if (!(r2 > 0)) return null;
+    var r = Math.sqrt(r2), ss = 0, angs = [];
+    for (i = 0; i < n; i++) {
+      var dx = pts[i][0] - mx - cx, dy = pts[i][1] - my - cy, e = Math.hypot(dx, dy) - r;
+      ss += e * e; angs.push(Math.atan2(dy, dx));
+    }
+    angs.sort(function (a, c) { return a - c; });
+    var gapMax = angs[0] + 2 * Math.PI - angs[n - 1];
+    for (i = 1; i < n; i++) gapMax = Math.max(gapMax, angs[i] - angs[i - 1]);
+    return { cx: cx + mx, cy: cy + my, r: r, rms: Math.sqrt(ss / n), cover: 2 * Math.PI - gapMax };
+  };
+  // a stroke that is a circle or an arc (not a straight line or a box). Same fields as fitCircle, plus full (goes all round)
+  N.circleOf = function (pts) {
+    var c = N.fitCircle(pts);
+    if (!c || c.r < 4 || c.r > 8000 || c.rms > 0.1 * c.r || c.cover < 1.05) return null;
+    c.full = c.cover > 5.2;
+    return c;
+  };
+  // snap targets on the sketch: stroke ends, corners, centers of round strokes
+  N.snapPoints = function (strokes) {
+    var out = [];
+    strokes.forEach(function (s) {
+      if (!s || s.length < 2) return;
+      out.push({ p: s[0], k: 'end' }, { p: s[s.length - 1], k: 'end' });
+      var r = rdp(s, 6);
+      for (var i = 1; i < r.length - 1; i++) {
+        var a = unit(r[i - 1], r[i]), b = unit(r[i], r[i + 1]);
+        if (a[0] * b[0] + a[1] * b[1] < Math.cos(35 * Math.PI / 180)) out.push({ p: r[i], k: 'corner' });
+      }
+      var c = N.circleOf(s);
+      if (c) out.push({ p: [c.cx, c.cy], k: 'center' });
+    });
+    return out;
+  };
+  // the nearest snap target within rad (sketch px); else a 10 mm grid crossing within rad / 2; else the point itself
+  N.snapTo = function (p, targets, rad) {
+    var best = null, bd = rad;
+    for (var i = 0; i < targets.length; i++) {
+      var t = targets[i], d0 = dist(p, t.p) * (t.k === 'corner' ? 1.15 : 1);
+      if (d0 <= bd) { bd = d0; best = t; }
+    }
+    if (best) return { p: [best.p[0], best.p[1]], k: best.k };
+    var G = 10 * N.PX_PER_MM, gp = [Math.round(p[0] / G) * G, Math.round(p[1] / G) * G];
+    if (dist(p, gp) <= rad / 2) return { p: gp, k: 'grid' };
+    return { p: [p[0], p[1]], k: null };
+  };
+  // the straight piece of a stroke nearest p: [a, b] (sketch px)
+  N.segmentAt = function (pts, p) {
+    var r = rdp(pts, 6), best = null, bd = Infinity;
+    for (var i = 1; i < r.length; i++) { var d0 = N.segDist(p, r[i - 1], r[i]); if (d0 < bd) { bd = d0; best = [r[i - 1], r[i]]; } }
+    return best;
+  };
+  // an angle from two straight lines: seg [a, b] tapped at t. The arms go toward the taps. {p: [V, A, B]} or null (parallel)
+  N.angleFromLines = function (s1, t1, s2, t2) {
+    var d1 = [s1[1][0] - s1[0][0], s1[1][1] - s1[0][1]], d2 = [s2[1][0] - s2[0][0], s2[1][1] - s2[0][1]];
+    var L1 = Math.hypot(d1[0], d1[1]), L2 = Math.hypot(d2[0], d2[1]), cr = d1[0] * d2[1] - d1[1] * d2[0];
+    if (!L1 || !L2 || Math.abs(cr) / (L1 * L2) < Math.sin(2 * Math.PI / 180)) return null;
+    var w = [s2[0][0] - s1[0][0], s2[0][1] - s1[0][1]], tt = (w[0] * d2[1] - w[1] * d2[0]) / cr;
+    var V = [s1[0][0] + d1[0] * tt, s1[0][1] + d1[1] * tt];
+    function arm(s, d, L, tap) {
+      var k = ((tap[0] - V[0]) * d[0] + (tap[1] - V[1]) * d[1]) / (L * L), A = [V[0] + d[0] * k, V[1] + d[1] * k];
+      if (dist(A, V) >= 6) return A;
+      return dist(s[0], V) > dist(s[1], V) ? s[0].slice() : s[1].slice();
+    }
+    return { p: [V, arm(s1, d1, L1, t1), arm(s2, d2, L2, t2)] };
+  };
+  // what goes to Claude with Make it 3D: every dim as plain data (points in sketch px, like the strokes; 4 px = 1 mm)
+  N.dimsPayload = function (dims) {
+    var R = function (pt) { return [Math.round(pt[0]), Math.round(pt[1])]; }, r2 = function (x) { return Math.round(x * 100) / 100; };
+    return (dims || []).map(function (d) {
+      var typed = String(d.v || '').trim(), num = typed ? N.parseMM(typed) : NaN, o = { type: N.DIM_KINDS[d.k] || d.k, value_typed: typed || null,
+        value: isFinite(num) ? num : null, shown: N.dimText(d).text };
+      if (d.k === 'g') { o.measured_deg = r2(N.dimMeasure(d)); o.measured_mm = null; o.vertex = R(d.p[0]); o.p1 = R(d.p[1]); o.p2 = R(d.p[2]); }
+      else { o.measured_mm = r2(N.dimMeasure(d)); o.p1 = R(d.p[0]); o.p2 = R(d.p[1]); if (d.k === 'r' || d.k === 'd') o.center = R(d.p[0]); }
+      o.text_at = R(d.q);
+      return o;
+    });
+  };
+
+  // ---------- the floating keyboard: keep it on screen and at least a usable size ----------
+  N.KB_MIN_W = 240; N.KB_MIN_H = 220;
+  N.kbClamp = function (b, vw, vh) {
+    var w = Math.min(Math.max(N.KB_MIN_W, +b.w || 0), Math.max(N.KB_MIN_W, vw)), h = Math.min(Math.max(N.KB_MIN_H, +b.h || 0), Math.max(N.KB_MIN_H, vh));
+    var x = Math.min(Math.max(0, +b.x || 0), Math.max(0, vw - w)), y = Math.min(Math.max(0, +b.y || 0), Math.max(0, vh - h));
+    return { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
+  };
+
   if (typeof module !== 'undefined' && module.exports) module.exports = N;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

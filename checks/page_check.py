@@ -69,7 +69,7 @@ BAR_JS = '''() => { const b = document.getElementById('bar');
            iw: innerWidth, ih: innerHeight, rows, h: Math.round(b.getBoundingClientRect().height), mainH: Math.round(m.height), mainB: m.bottom,
            ids: vis.map(e => e.id || e.className) }; }'''
 VIEWER = ['roomChip', 'penChip', 'reqPen', 'fit', 'stl', 'layout', 'fs', 'leave']
-HOLDER_ONLY = ['startOver', 'photo', 'open', 'paste', 'draw', 'erase', 'type', 'move', 'black', 'red', 'undo', 'clear', 'thick', 'go', 'freeze']
+HOLDER_ONLY = ['startOver', 'photo', 'open', 'paste', 'draw', 'erase', 'type', 'move', 'dim', 'black', 'red', 'undo', 'clear', 'thick', 'go', 'freeze']
 
 
 def bar_fits(pg, tag):
@@ -79,6 +79,35 @@ def bar_fits(pg, tag):
     check(b['mainB'] <= b['ih'] + 1 and b['mainH'] > 150 and pg.evaluate('document.documentElement.scrollHeight <= innerHeight + 1'),
           '%s: panes resize to fit below the bar (%d rows, bar %d px, panes %d px)' % (tag, b['rows'], b['h'], b['mainH']))
     return b
+
+
+def wxy(pg, x, y):
+    s = pg.evaluate('NAPKIN_DEBUG.toScreen(%f, %f)' % (x, y))
+    return s['x'], s['y']
+
+
+def wdrag(pg, a, b, steps=10):
+    x0, y0 = wxy(pg, *a); x1, y1 = wxy(pg, *b)
+    pg.mouse.move(x0, y0); pg.mouse.down(); pg.mouse.move(x1, y1, steps=steps); pg.mouse.up()
+
+
+def wtap(pg, x, y):
+    pg.mouse.click(*wxy(pg, x, y))
+
+
+def wpoly(pg, pts, n=12):
+    x, y = wxy(pg, *pts[0]); pg.mouse.move(x, y); pg.mouse.down()
+    for a, b in zip(pts, pts[1:]):
+        for i in range(1, n + 1):
+            pg.mouse.move(*wxy(pg, a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n))
+    pg.mouse.up()
+
+
+SWITCH_JS = '''() => { const s = document.querySelector('#kpad .kswitch').getBoundingClientRect(), k = document.getElementById('kpad').getBoundingClientRect();
+  return {x: s.x, y: s.y, w: s.width, h: s.height, dr: k.right - s.right, db: k.bottom - s.bottom, t: document.querySelector('#kpad .kswitch').textContent}; }'''
+BLUE_JS = '''(src) => new Promise(ok => { const im = new Image(); im.onload = () => { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+  const x = c.getContext('2d', {willReadFrequently: true}); x.drawImage(im, 0, 0); const d = x.getImageData(0, 0, c.width, c.height).data; let n = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i] < 60 && d[i + 1] > 80 && d[i + 1] < 140 && d[i + 2] > 220) n++; ok(n); }; im.src = src; })'''
 
 
 def bar_ids(b):
@@ -218,8 +247,20 @@ try:
         pg.click('#draw')
         draw_loop(pg, 0.35, 0.5, 0.25)
         draw_loop(pg, 0.35, 0.5, 0.08)
+        check(pg.evaluate('NAPKIN_DEBUG.working()')['text'] == 'Make it 3D', 'Make it 3D button at rest')
         pg.click('#go')
+        wk = pg.evaluate('NAPKIN_DEBUG.working()')
+        check(wk['pressed'] and 'gopress' in wk['anim'], 'pressing Make it 3D gives an instant pulse (%s)' % wk['anim'])
         check(wait_until(pg, 'NAPKIN_DEBUG.building() && NAPKIN_DEBUG.building().text === "Claude is building..."', 10), 'Make it 3D: "Claude is building..." shows in the 3D pane')
+        pg.wait_for_timeout(500)
+        wk = pg.evaluate('NAPKIN_DEBUG.working()')
+        check(wk['go'] and wk['text'] == 'Building...' and wk['anim'] == 'gostripes' and not wk['pressed'], 'while building the button reads "Building..." with scrolling stripes')
+        check(wk['pane'] and wk['paneAnim'] == 'shimmer', 'the 3D pane shimmers while waiting')
+        shot(pg, 'desk_2a0_go_building')
+        pg.emulate_media(reduced_motion='reduce')
+        wk = pg.evaluate('NAPKIN_DEBUG.working()')
+        check(wk['go'] and wk['text'] == 'Building...' and wk['anim'] == 'none' and wk['paneAnim'] == 'none', 'reduced motion: still says "Building...", but nothing moves')
+        pg.emulate_media(reduced_motion='no-preference')
         check(pg.evaluate('NAPKIN_DEBUG.modelParts()') == 0 and pg.evaluate('NAPKIN_DEBUG.viewTag()') == '3D' and pg.is_hidden('#ftree'), 'no instant gray shape; no feature tree without a model')
         check(pg.evaluate('/^\\d+ s$/.test(NAPKIN_DEBUG.building().time)'), 'elapsed timer shown (%s)' % pg.evaluate('NAPKIN_DEBUG.building().time'))
         bb, rb0 = pg.locator('#building').bounding_box(), pg.locator('#right').bounding_box()
@@ -230,6 +271,7 @@ try:
         check(pg.evaluate('NAPKIN_DEBUG.building().time').startswith('1 min'), 'after a minute the timer reads "1 min ..."')
         pg.evaluate('NAPKIN_DEBUG.skew(5 * 60000 + 2000)')
         check(pg.evaluate('NAPKIN_DEBUG.building().text') == "Claude didn't answer. Is the home PC running?", 'after 5 min: "Claude didn\'t answer. Is the home PC running?"')
+        check(not pg.evaluate('NAPKIN_DEBUG.working()')['go'], 'after 5 min the button stops showing progress')
         shot(pg, 'desk_2b_late')
         pg.evaluate('NAPKIN_DEBUG.skew(0)')
         check(pg.evaluate('NAPKIN_DEBUG.building().text') == 'Claude is building...', 'clock back: building again')
@@ -243,6 +285,8 @@ try:
         pg.evaluate(RING, code)
         check(wait_until(pg, 'NAPKIN_DEBUG.viewTag().startsWith("Cleaned")', 10), 'posted model shows in blue')
         check(wait_until(pg, 'NAPKIN_DEBUG.building() === null', 5), 'the model arrived: building status gone')
+        wk = pg.evaluate('NAPKIN_DEBUG.working()')
+        check(not wk['go'] and wk['text'] == 'Make it 3D' and not wk['pane'], 'the model arrived: button back to "Make it 3D", shimmer stops')
         ft = pg.evaluate('NAPKIN_DEBUG.features()')
         check(ft and ft['items'] == ['\u25adExtrude1 - circle \u00d840, 6 mm, 1 hole'], 'old parts model: feature tree derived from the parts: %s' % (ft and ft['items']))
         check(pg.evaluate('NAPKIN_DEBUG.note()') == 'Read as a 40 mm ring' and pg.is_visible('#note'), 'its note is shown on the 3D view')
@@ -474,6 +518,157 @@ try:
         check(pg.text_content('#lefttag') == 'Sketch' and pg.is_visible('#go'), 'back on the blank sketch, Make it 3D shown')
         check(pg.evaluate('Object.keys(window.__remote.people).length') == 2 and pg.evaluate(R + '.canDraw()') and room_now.get('reqn', 0) >= 2, 'same people, pen stays put, request count kept')
         check(len(dialogs) == nd, 'no browser alert or confirm used')
+
+        log('4c2. dimensions (Dim): snap, keypad value, Smart, radius, diameter, angle, edit, move, erase, sync, Make it 3D')
+        pg.click('#fit'); pg.click('#draw')
+        wpoly(pg, [(100, 200), (300, 200), (300, 400)])
+        import math
+        wpoly(pg, [(480 + 60 * math.cos(i / 40 * 2 * math.pi), 450 + 60 * math.sin(i / 40 * 2 * math.pi)) for i in range(41)], n=2)
+        check(pg.evaluate('window.__remote.strokeList().length') == 2, 'an L and a circle drawn')
+        pg.click('#dim')
+        check(pg.is_visible('#dimbar') and pg.evaluate('NAPKIN_DEBUG.mode()') == 'dim' and 'go' in pg.get_attribute('#dim', 'class'), 'Dim opens the fly-out bar; Dim button lit')
+        labs = pg.evaluate('[...document.querySelectorAll("#dimbar button")].map(b => b.innerText.trim())')
+        check(labs[:7] == ['Smart', 'Horizontal', 'Vertical', 'Aligned', 'Radius', 'Diameter', 'Angle'] and len(labs) == 8, 'fly-out options: %s' % labs)
+        check(pg.evaluate('NAPKIN_DEBUG.dimKind()') == 's' and 'go' in pg.get_attribute('#dimbar button[data-dk="s"]', 'class'), 'Smart is the default')
+        hs = pg.evaluate('[...document.querySelectorAll("#dimbar button")].map(b => b.getBoundingClientRect().height)')
+        check(min(hs) >= 40, 'fly-out buttons are finger-sized (min %d px tall)' % min(hs))
+        pg.wait_for_timeout(400)   # the fly-out slides out
+        lb0, db0 = pg.locator('#left').bounding_box(), pg.locator('#dimbar').bounding_box()
+        check(abs(db0['y'] + db0['height'] - (lb0['y'] + lb0['height'])) < 2 and db0['x'] >= lb0['x'] - 1 and db0['x'] + db0['width'] <= lb0['x'] + lb0['width'] + 1, 'the fly-out sits along the bottom of the sketch pane')
+        shot(pg, 'desk_3a_dimbar')
+        wdrag(pg, (107, 206), (294, 195))      # near both ends of the top line: snaps onto them
+        D = pg.evaluate('NAPKIN_DEBUG.dims()')
+        check(len(D) == 1 and D[0]['k'] == 'h' and D[0]['p'] == [[100, 200], [300, 200]], 'Smart drag across: a horizontal dim snapped onto the line ends: %s' % (D and D[0]['p']))
+        check(D[0]['text'] == '50' and not D[0]['typed'], 'no value yet: the measured 50 mm shows, grey')
+        check(pg.is_visible('#keys') and pg.is_visible('#kok') and pg.evaluate('NAPKIN_DEBUG.dimEdit()') == D[0]['id'], 'the keypad pops up for its value')
+        pg.click('#kpad button[data-k="3"]'); pg.click('#kok')
+        check(pg.is_hidden('#keys') and pg.evaluate('Object.values(window.__remote.dims)[0].v') == '3', 'typed 3 + OK: the value reaches the other device')
+        check(pg.evaluate('NAPKIN_DEBUG.dims()[0].text') == '3' and pg.evaluate('NAPKIN_DEBUG.dims()[0].typed'), 'the dim now shows 3 (typed, blue)')
+        px = pg.evaluate('''(() => { const s = NAPKIN_DEBUG.toScreen(150, 160), r = document.getElementById('pad').getBoundingClientRect(), d = devicePixelRatio || 1;
+            const c = document.getElementById('pad').getContext('2d').getImageData(Math.round((s.x - r.left) * d), Math.round((s.y - r.top) * d), 1, 1).data; return [c[0], c[1], c[2]]; })()''')
+        check(px[2] > 200 and px[0] < 80, 'the dimension line is drawn in blue (pixel %s)' % px)
+        wdrag(pg, (304, 204), (297, 393))
+        D = pg.evaluate('NAPKIN_DEBUG.dims()')
+        check(len(D) == 2 and D[1]['k'] == 'v' and D[1]['p'] == [[300, 200], [300, 400]], 'Smart drag down: a vertical dim, snapped (corner and end)')
+        pg.click('#keys button[data-k="close"]')
+        check(pg.is_hidden('#keys') and pg.evaluate('NAPKIN_DEBUG.mode()') == 'dim' and pg.evaluate('NAPKIN_DEBUG.dims()[1].text') == '50' and not pg.evaluate('NAPKIN_DEBUG.dims()[1].typed'),
+              'Close: no value typed, it stays grey (50), Dim mode stays on')
+        pg.click('#dimbar button[data-dk="r"]')
+        wtap(pg, 480 + 60 * math.cos(0.3), 450 + 60 * math.sin(0.3))
+        D = pg.evaluate('NAPKIN_DEBUG.dims()')
+        check(len(D) == 3 and D[2]['k'] == 'r' and D[2]['text'] in ('R15', 'R15.1', 'R14.9'), 'Radius: tap the circle: %s' % (D[2]['text'] if len(D) > 2 else D))
+        pg.click('#keys button[data-k="close"]')
+        pg.click('#dimbar button[data-dk="s"]')
+        wtap(pg, 480 - 60, 450)
+        D = pg.evaluate('NAPKIN_DEBUG.dims()')
+        check(len(D) == 4 and D[3]['k'] == 'd' and D[3]['text'].startswith('Ø30') or (len(D) == 4 and D[3]['text'] in ('Ø29.9', 'Ø30.1')), 'Smart tap on a full circle: a diameter (%s)' % (D[-1]['text']))
+        pg.click('#kpad button[data-k="3"]'); pg.click('#kpad button[data-k="0"]'); pg.click('#kok')
+        check(pg.evaluate('NAPKIN_DEBUG.dims()[3].text') == 'Ø30', 'diameter typed 30 shows Ø30')
+        pg.click('#dimbar button[data-dk="d"]')
+        wdrag(pg, (482, 447), (540, 450))
+        D = pg.evaluate('NAPKIN_DEBUG.dims()')
+        check(len(D) == 5 and D[4]['k'] == 'd' and D[4]['p'][0] == [round(D[4]['p'][0][0]), round(D[4]['p'][0][1])] and abs(D[4]['p'][0][0] - 480) <= 2, 'Diameter: drag from the center (snaps to it) to the edge')
+        pg.click('#keys button[data-k="close"]')
+        pg.click('#dimbar button[data-dk="g"]')
+        wtap(pg, 200, 200); wtap(pg, 300, 330)
+        D = pg.evaluate('NAPKIN_DEBUG.dims()')
+        check(len(D) == 6 and D[5]['k'] == 'g' and D[5]['text'] == '90°', 'Angle: tap 2 lines: %s' % (D[-1]['text']))
+        pg.click('#keys button[data-k="close"]')
+        wtap(pg, 303, 197); wtap(pg, 104, 203); wtap(pg, 297, 404)
+        D = pg.evaluate('NAPKIN_DEBUG.dims()')
+        check(len(D) == 7 and D[6]['k'] == 'g' and D[6]['text'] == '90°' and D[6]['p'] == [[300, 200], [100, 200], [300, 400]], 'Angle: 3 points (corner first), snapped to the corner and ends: %s' % (D[-1]['p']))
+        pg.click('#keys button[data-k="close"]')
+        shot(pg, 'desk_3b_dims')
+        # edit: tap the value of the first dim (at 200, 160)
+        pg.click('#dimbar button[data-dk="s"]')
+        wtap(pg, 200, 160)
+        check(pg.is_visible('#keys') and pg.evaluate('NAPKIN_DEBUG.dimEdit()') == D[0]['id'] and pg.text_content('#kshow').strip() == '3', 'tap a value: the keypad opens with it (3)')
+        pg.click('#kpad button[data-k="⌫"]'); pg.click('#kpad button[data-k="5"]'); pg.press('body', 'Enter')
+        check(pg.evaluate('window.__remote.dims[%s].v' % json.dumps(D[0]['id'])) == '5' and pg.is_hidden('#keys'), 'changed to 5 (Enter works too); the other device has 5')
+        check(len(pg.evaluate('NAPKIN_DEBUG.dims()')) == 7, 'editing made no new dim')
+        # move with the Move tool
+        pg.click('#move')
+        check(pg.is_hidden('#dimbar') and pg.evaluate('NAPKIN_DEBUG.mode()') == 'move', 'another tool puts the fly-out away')
+        wdrag(pg, (200, 160), (200, 110))
+        q = pg.evaluate('window.__remote.dims[%s].q' % json.dumps(D[0]['id'])); pp0 = pg.evaluate('window.__remote.dims[%s].p' % json.dumps(D[0]['id']))
+        check(abs(q[1] - 110) <= 2 and pp0 == [[100, 200], [300, 200]], 'Move drags a dim to a new place (y %d); its points stay on the shape' % q[1])
+        check(pg.evaluate('window.__remote.strokeList()[0].pts[0]') == [100, 200], 'moving the dim did not move the line under it')
+        # tapping a value in Move mode edits it too
+        wtap(pg, 200, 110)
+        check(pg.is_visible('#keys') and pg.evaluate('NAPKIN_DEBUG.dimEdit()') == D[0]['id'], 'Move: a tap (no drag) on a value opens it for editing')
+        pg.click('#keys button[data-k="close"]')
+        # erase
+        pg.click('#erase')
+        wtap(pg, 200, 110)
+        check(not pg.evaluate('window.__remote.dims[%s]' % json.dumps(D[0]['id'])) and len(pg.evaluate('window.__remote.dimList()')) == 6
+              and pg.evaluate('window.__remote.strokeList().length') == 2, 'the eraser removes that whole dim (only it), lines stay')
+        # pen rule
+        pg.evaluate('window.__napkinRoom.passPen("dRemote")')
+        check(pg.is_hidden('#dim') and pg.is_hidden('#dimbar'), 'without the pen there is no Dim button')
+        check(len(pg.evaluate('NAPKIN_DEBUG.dims()')) == 6, 'a viewer still sees the dims')
+        pg.evaluate('window.__remote.addDim({k: "a", p: [[100, 400], [300, 200]], q: [150, 250], z: 22})')
+        check(wait_until(pg, 'NAPKIN_DEBUG.dims().length === 7', 5), "the other pen holder's new dim shows here live")
+        pg.evaluate('window.__remote.passPen(window.__napkinRoom.me.id)')
+        check(pg.is_visible('#dim'), 'Dim is back with the pen')
+        # Make it 3D carries the dims (and they are in the picture)
+        n0 = pg.evaluate('window.__napkinFakeStore.get("napkin/rooms/%s/reqn")' % code) or 0
+        pg.click('#go')
+        check(wait_until(pg, 'window.__napkinFakeStore.get("napkin/rooms/%s/reqn") === %d' % (code, n0 + 1), 10), 'Make it 3D sends request %d' % (n0 + 1))
+        rq = pg.evaluate('(() => { const r = window.__napkinFakeStore.get("napkin/rooms/%s/req/%d"); return {png: r.png, j: JSON.parse(r.j)}; })()' % (code, n0 + 1))
+        dj = rq['j'].get('dims') or []
+        types = sorted(x['type'] for x in dj)
+        check(len(dj) == 7 and types == ['aligned', 'angle', 'angle', 'diameter', 'diameter', 'radius', 'vertical'], 'the request lists every dim: %s' % types)
+        dd = [x for x in dj if x['type'] == 'diameter' and x['value_typed']]
+        check(dd and dd[0]['value_typed'] == '30' and dd[0]['value'] == 30 and abs(dd[0]['measured_mm'] - 30) < 0.6 and dd[0]['center'] and dd[0]['p1'], 'typed diameter: value_typed 30, measured %s mm, center, p1/p2' % (dd and dd[0]['measured_mm']))
+        vv = [x for x in dj if x['type'] == 'vertical'][0]
+        check(vv['value_typed'] is None and vv['measured_mm'] == 50 and vv['p1'] == [300, 200] and vv['p2'] == [300, 400], 'untyped vertical: measured 50 mm, p1/p2 in sketch px')
+        ag = [x for x in dj if x['type'] == 'angle'][0]
+        check(ag['measured_deg'] == 90 and ag['vertex'] and ag['p1'] and ag['p2'], 'angle: vertex, p1, p2, 90 degrees')
+        nb = pg.evaluate(BLUE_JS, rq['png'])
+        check(nb > 100, 'the dims are drawn in the request picture (%d blue pixels)' % nb)
+        pg.click('#startOver'); pg.click('#cyes')
+        check(wait_until(pg, '!window.__remote.dimList().length && !NAPKIN_DEBUG.dims().length', 5), 'Start over removes the dims for everyone')
+
+        log('4c3. keyboard: switch key always lower right; undock, move, resize, dock')
+        pg.click('#type')
+        s1 = pg.evaluate(SWITCH_JS)
+        check(s1['t'] == 'ABC' and abs(s1['dr']) < 1 and abs(s1['db']) < 1, 'number pad: the ABC key is in the lower-right corner')
+        pg.click('#kpad .kswitch')
+        s2 = pg.evaluate(SWITCH_JS)
+        check(s2['t'] == '123' and abs(s2['dr']) < 1 and abs(s2['db']) < 1, 'full keyboard: the 123 key is in the lower-right corner')
+        check(all(abs(s1[k] - s2[k]) < 1.5 for k in ('x', 'y', 'w', 'h')), 'the switch key is in exactly the same spot on both (%s vs %s)' % ((round(s1['x']), round(s1['y']), round(s1['w'])), (round(s2['x']), round(s2['y']), round(s2['w']))))
+        check(pg.is_visible('#kgrip') and pg.is_hidden('#kdock') and pg.is_hidden('#kresize'), 'docked: a grip to pull it out; no Dock button or resize handle')
+        gb = pg.locator('#kgrip').bounding_box()
+        pg.mouse.move(gb['x'] + gb['width'] / 2, gb['y'] + gb['height'] / 2); pg.mouse.down()
+        pg.mouse.move(gb['x'] - 300, gb['y'] - 250, steps=8); pg.mouse.up()
+        kbs = pg.evaluate('NAPKIN_DEBUG.keyboard()')
+        kbb = pg.locator('#keys').bounding_box()
+        check(kbs['float'] and 'float' in pg.get_attribute('#keys', 'class') and abs(kbb['x'] - kbs['x']) < 2 and abs(kbb['y'] - kbs['y']) < 2, 'dragging the grip undocks it and moves it (%d, %d)' % (kbs['x'], kbs['y']))
+        check(pg.is_visible('#kdock') and pg.is_visible('#kresize') and pg.is_visible('#keys button[data-k="close"]'), 'floating: Dock button, resize handle and Close shown')
+        saved = pg.evaluate('JSON.parse(localStorage.getItem("napkin_keys"))')
+        check(saved['float'] and saved['x'] == kbs['x'] and saved['y'] == kbs['y'], 'its place is remembered on this device')
+        s3 = pg.evaluate(SWITCH_JS)
+        check(s3['t'] == '123' and abs(s3['dr']) < 1 and abs(s3['db']) < 1, 'floating: switch key still in the lower-right corner')
+        fs0 = float(kbs['fs'].replace('px', '') or 0)
+        rb = pg.locator('#kresize').bounding_box(); br0 = (kbb['x'] + kbb['width'], kbb['y'] + kbb['height'])
+        pg.mouse.move(rb['x'] + 10, rb['y'] + 10); pg.mouse.down(); pg.mouse.move(rb['x'] - 110, rb['y'] - 90, steps=8); pg.mouse.up()
+        k2 = pg.evaluate('NAPKIN_DEBUG.keyboard()'); kbb2 = pg.locator('#keys').bounding_box()
+        fs1 = float(k2['fs'].replace('px', '') or 0)
+        check(k2['w'] > kbs['w'] + 100 and k2['h'] > kbs['h'] + 80, 'the corner handle stretches it (%dx%d -> %dx%d)' % (kbs['w'], kbs['h'], k2['w'], k2['h']))
+        check(abs(kbb2['x'] + kbb2['width'] - br0[0]) < 2 and abs(kbb2['y'] + kbb2['height'] - br0[1]) < 2, 'resizing keeps the lower-right corner (and the switch key) in place')
+        check(fs1 > fs0 > 0, 'the keys grow with it (font %s -> %s)' % (fs0, fs1))
+        rb = pg.locator('#kresize').bounding_box()
+        pg.mouse.move(rb['x'] + 10, rb['y'] + 10); pg.mouse.down(); pg.mouse.move(rb['x'] + 900, rb['y'] + 900, steps=8); pg.mouse.up()
+        k3 = pg.evaluate('NAPKIN_DEBUG.keyboard()')
+        check(k3['w'] >= 240 and k3['h'] >= 220 and float(k3['fs'].replace('px', '')) < fs1, 'shrinks too, but not below a usable size (%dx%d)' % (k3['w'], k3['h']))
+        shot(pg, 'desk_3c_keyboard_float')
+        pg.click('#kpad button[data-k="Q"]')
+        check(pg.text_content('#kshow').strip().endswith('Q'), 'floating keys still type')
+        pg.click('#kdock')
+        check('float' not in (pg.get_attribute('#keys', 'class') or '') and pg.is_hidden('#kdock') and not pg.evaluate('JSON.parse(localStorage.getItem("napkin_keys")).float'), 'Dock snaps it back (and remembers that)')
+        s4 = pg.evaluate(SWITCH_JS)
+        check(all(abs(s4[k] - s2[k]) < 1.5 for k in ('x', 'y', 'w', 'h')), 'docked again: switch key back in its usual spot')
+        pg.click('#kpad .kswitch'); pg.click('#keys button[data-k="close"]')
 
         log('4d. background drawing: Photo, Open (picture, PDF), Paste, Set scale, Make it 3D, Remove, Start over')
         BGPX = '''async (pts) => { const im = new Image(); im.src = window.__remote.bg.src; await im.decode();
@@ -760,6 +955,11 @@ try:
         pp.click('#type')
         kb = pp.locator('#keys').bounding_box()
         check(kb['y'] >= lb['y'] + lb['height'] - 1, 'phone: the keypad covers the 3D view, not the sketch (keypad top %d, sketch bottom %d)' % (kb['y'], lb['y'] + lb['height']))
+        s5 = pp.evaluate(SWITCH_JS)
+        check(s5['t'] == 'ABC' and abs(s5['dr']) < 1 and abs(s5['db']) < 1, 'phone: the ABC key is in the lower-right corner')
+        pp.click('#kpad .kswitch'); s6 = pp.evaluate(SWITCH_JS)
+        check(all(abs(s5[k] - s6[k]) < 1.5 for k in ('x', 'y', 'w', 'h')), 'phone: the 123 key is in the same spot')
+        pp.click('#kpad .kswitch')
         pp.click('#keys button[data-k="close"]')
         pp.evaluate('''(m) => window.__napkinRoom && window.__napkinFakeStore.client().ref('napkin/rooms/' + window.__napkinRoom.code + '/model').set(m)''',
                     {'name': 'post', 'note': 'phone', 'mesh': {'format': 'glb', 'data': MESH['glb']}, 'features': MESH['glb_feats']})
@@ -795,11 +995,35 @@ try:
             pp.wait_for_timeout(600)
             cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
             pr = pp.evaluate('NAPKIN_DEBUG.prop()')
-            check(pr and pr['name'] in ('Fillet1', 'Revolve1') and pr['surface'], 'phone: long-press on the model picks the face (%s, %s)' % (pr and pr['name'], pr and pr['surface']))
+            check(pr and pr['name'] in ('Fillet1', 'Revolve1') and pr['surface'], 'phone: long-press on the model picks the face (%s, %s)' % (pr and pr['name'], pr and pr['surface']) + ('' if pr else ' status: ' + pp.evaluate('NAPKIN_DEBUG.status()')))
             shot(pp, 'phone_1e_longpress')
             pp.click('#fpclose')
         else:
             check(False, 'phone: no visible face to long-press')
+        # dims on the phone: finger-sized fly-out, a one-finger drag makes a dim, a two-finger pinch zooms and makes none
+        pp.click('#dim')
+        hs = pp.evaluate('[...document.querySelectorAll("#dimbar button")].map(b => { const r = b.getBoundingClientRect(); return [r.height, r.width, r.right]; })')
+        lbp = pp.locator('#left').bounding_box()
+        check(min(h for h, w, r in hs) >= 40 and min(w for h, w, r in hs) >= 40 and max(r for h, w, r in hs) <= lbp['x'] + lbp['width'] + 1, 'phone: Dim fly-out buttons at least 40 px, all inside the sketch pane')
+        shot(pp, 'phone_1a_dimbar')
+        cdp0 = ph.new_cdp_session(pp)
+        def touch(kind, pts): cdp0.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': [{'x': x, 'y': y, 'id': i + 1} for i, (x, y) in enumerate(pts)]})
+        lb1 = pp.locator('#left').bounding_box()
+        ax, ay = lb1['x'] + 60, lb1['y'] + 120
+        touch('touchStart', [(ax, ay)])
+        for i in range(1, 9): touch('touchMove', [(ax + 25 * i, ay + 2)])
+        touch('touchEnd', [])
+        check(wait_until(pp, 'NAPKIN_DEBUG.dims().length === 1', 5) and pp.evaluate('NAPKIN_DEBUG.dims()[0].k') == 'h' and pp.is_visible('#keys'), 'phone: a finger drag makes a horizontal dim and opens the keypad')
+        pp.click('#keys button[data-k="close"]')
+        s0 = pp.evaluate('NAPKIN_DEBUG.view().s')
+        cx, cy = lb1['x'] + lb1['width'] / 2, lb1['y'] + lb1['height'] / 2
+        touch('touchStart', [(cx - 30, cy), (cx + 30, cy)])
+        for i in range(1, 9): touch('touchMove', [(cx - 30 - 10 * i, cy), (cx + 30 + 10 * i, cy)])
+        touch('touchEnd', [])
+        check(pp.evaluate('NAPKIN_DEBUG.view().s') > s0 * 1.5 and len(pp.evaluate('NAPKIN_DEBUG.dims()')) == 1 and pp.is_hidden('#keys'), 'phone: pinch in Dim mode zooms and makes no dim')
+        pp.click('#fit'); pp.click('#dim')
+        check(pp.is_hidden('#dimbar'), 'phone: Dim again puts the fly-out away')
+        pp.evaluate('window.__napkinRoom.clear("s")')
         db = pp.locator('#divider').bounding_box()
         pp.mouse.move(db['x'] + db['width'] / 2, db['y'] + db['height'] / 2); pp.mouse.down(); pp.mouse.move(db['x'] + db['width'] / 2, db['y'] + 150, steps=4); pp.mouse.up()
         check(pp.locator('#left').bounding_box()['height'] > lb['height'] + 100, 'portrait divider drags up and down')
@@ -838,8 +1062,8 @@ try:
         c2 = br.new_context(viewport={'width': 1000, 'height': 700})
         sp = c2.new_page(); watch(sp, 'sw')
         sp.goto('http://localhost:%d/index.html' % PORT, wait_until='load')
-        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v6")', 20)
-        check(ok, 'service worker cached the app as napkin-v6')
+        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v8")', 20)
+        check(ok, 'service worker cached the app as napkin-v8')
         check(sp.evaluate('fetch("manifest.webmanifest").then(r => r.json()).then(m => m.display)') == 'fullscreen', 'manifest asks for full screen')
 
         log('10. INFO: the real database before the rules are added')

@@ -394,6 +394,53 @@ const N = require(process.argv[1] + '/js/logic.js'); require(process.argv[1] + '
         check(j1.get('changes') == {'depth': {'old': 4, 'new': 6}} and j1.get('feature', {}).get('name') == 'Extrude1' and j1.get('by') == 'Ann' and j1.get('model', {}).get('name') == 'post',
               'page edit .json: changes, feature, who, model name')
         check(j2.get('text') == 'Thicker?' and j2.get('surface', {}).get('point') == [1, 2, 4], 'page ask .json: question text and surface point')
+
+    log('8. watch_rooms.py: dimensions in a page-written request reach the inbox .json')
+    node_js = r'''
+const N = require(process.argv[1] + '/js/logic.js'); require(process.argv[1] + '/js/room.js'); require(process.argv[1] + '/js/fakedb.js');
+(async () => {
+  const st = new N.FakeStore(), a = await N.openRoom(st.client(), { mode: 'start', code: 'TESTDM', me: { id: 'dA', name: 'Ann' }, TS: N.FAKE_TS });
+  a.addStroke([[0, 0], [100, 0], [100, 100]], 'k');
+  const h = a.addDim({ k: 'h', p: [[0, 0], [100, 0]], q: [50, -40], z: 22 });
+  a.setDimValue(h, '3');
+  a.addDim({ k: 'd', p: [[200, 200], [260, 200]], q: [300, 200], z: 22 });
+  a.addDim({ k: 'g', p: [[100, 0], [0, 0], [100, 100]], q: [70, 30], z: 22, v: '90' });
+  const png = 'data:image/png;base64,' + process.argv[2];
+  await a.makeIt3D({ png, px_per_mm: 4, depth: 6, strokes: [[[0, 0], [100, 0], [100, 100]]], labels: [], raw_spec: { parts: [] }, dims: N.dimsPayload(a.dimList()) });
+  await a.makeIt3D({ type: 'markup', over: 'drawing', png, image_w: 1, image_h: 1, px_per_mm: 4, png_px_per_mm: 4, origin_px: [0, 0], depth: 6, strokes: [], labels: [], dims: N.dimsPayload(a.dimList()), background: { x: 0, y: 0, s: 1, w: 1, h: 1, scale_set: false } });
+  console.log(JSON.stringify({ req: st.get('napkin/rooms/TESTDM/req') }));
+  await a.leave(); process.exit(0);
+})();'''
+    p = subprocess.run(['node', '-e', node_js, ROOT, base64.b64encode(tiny_png()).decode()], capture_output=True, text=True, timeout=60)
+    try:
+        dm = json.loads(p.stdout.strip().splitlines()[-1])
+    except Exception:
+        dm = None
+        log('    node said: ' + (p.stdout + p.stderr)[-400:])
+    check(dm and len(dm['req']) == 2, 'page (room.js) wrote a sketch and a drawing-markup request with dims')
+    if dm:
+        stub.tree['napkin']['rooms'].setdefault('TESTDM', {})['req'] = dm['req']
+        req2 = stub.tree['napkin']['rooms']['TESTDM']['req'].pop('2')         # one at a time: a new watcher only takes the newest
+        stub.tree['napkin']['req']['TESTDM'] = {'n': 1, 'at': int(time.time() * 1000)}
+        rc, out = run(['watch_rooms.py', '--once', '--db', stub.url, 'TESTDM', '--recent', '5'], inbox)
+        stub.tree['napkin']['rooms']['TESTDM']['req']['2'] = req2
+        stub.tree['napkin']['req']['TESTDM'] = {'n': 2, 'at': int(time.time() * 1000)}
+        rc, out2 = run(['watch_rooms.py', '--once', '--db', stub.url, 'TESTDM', '--recent', '5'], inbox)
+        out += out2
+        jp1, jp2 = os.path.join(inbox, 'TESTDM_1.json'), os.path.join(inbox, 'TESTDM_2.json')
+        j1 = json.load(open(jp1, encoding='utf-8')) if os.path.exists(jp1) else {}
+        j2 = json.load(open(jp2, encoding='utf-8')) if os.path.exists(jp2) else {}
+        check('SKETCH TESTDM 1 ' in out and 'MARKUP TESTDM 2 ' in out, 'watcher prints SKETCH and MARKUP for them')
+        d1 = j1.get('dims') or []
+        check(len(d1) == 3 and [d['type'] for d in d1] == ['horizontal', 'diameter', 'angle'], 'inbox .json has the dims list (horizontal, diameter, angle)')
+        h = d1[0] if d1 else {}
+        check(h.get('value_typed') == '3' and h.get('value') == 3 and h.get('measured_mm') == 25 and h.get('p1') == [0, 0] and h.get('p2') == [100, 0] and h.get('text_at') == [50, -40],
+              'horizontal: value_typed 3, measured_mm 25, p1/p2 and text position in sketch px')
+        dd = d1[1] if len(d1) > 1 else {}
+        check(dd.get('value_typed') is None and dd.get('measured_mm') == 30 and dd.get('center') == [200, 200], 'diameter without a typed value: measured 30 mm, center')
+        ga = d1[2] if len(d1) > 2 else {}
+        check(ga.get('measured_deg') == 90 and ga.get('vertex') == [100, 0] and ga.get('value') == 90, 'angle: vertex, measured 90 degrees, typed 90')
+        check(len(j2.get('dims') or []) == 3 and j2.get('over') == 'drawing', 'marks over a drawing: dims in the .json too')
 finally:
     stub.srv.shutdown()
     shutil.rmtree(tmp, ignore_errors=True)

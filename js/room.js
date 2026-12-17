@@ -11,6 +11,9 @@
      d        number           thickness in mm
      s/<id>   {p:"x,y,...",t,c} strokes, whole sketch px (4 px = 1 mm); c = 'r' for a red (redline) stroke
      l/<id>   {x,y,z,w,t,c}    typed labels: position, size, text, color
+     dm/<id>  {k,p,q,z,t,v}    dimensions on the hand sketch: k = h|v|a|r|d|g (horizontal, vertical, aligned, radius,
+                               diameter, angle), p = "x,y,..." defining points, q = "x,y" where it sits, z = text size,
+                               v = the typed value (text; missing = show the measured size, grey)
      bg       {src,x,y,s,w,h,sc,at}  background drawing (JPEG data URL, long side <= 1600 px, w x h picture px) placed at
                                x,y in sketch px; s = sketch px per picture px; sc = 1 once "Set scale" made it true to the grid
      raw      {j, by, at}      old rooms only: a raw 3D spec (JSON text). No longer written or shown (the raw spec is in each request)
@@ -88,7 +91,7 @@
     var ref = db.ref(ROOT + code), listeners = [], beat = null;
     var R = {
       code: code, me: me, strokes: {}, labels: {}, people: {}, pen: null, depth: 10,
-      raw: null, model: null, wait: null, bg: null, chat: {}, requests: {}, fStrokes: {}, fLabels: {}, frozen: null, modelSeen: false, rawSeen: false, closed: false, online: true
+      dims: {}, raw: null, model: null, wait: null, bg: null, chat: {}, requests: {}, fStrokes: {}, fLabels: {}, frozen: null, modelSeen: false, rawSeen: false, closed: false, online: true
     };
     function on(path, type, fn) {
       var r = ref.child(path);
@@ -111,6 +114,13 @@
       if (!v || typeof v.w !== 'string' || !v.w) return null;
       return { x: +v.x || 0, y: +v.y || 0, size: Math.max(4, +v.z || 24), text: String(v.w).slice(0, 40), t: +v.t || 0, c: v.c === 'r' ? 'r' : 'k' };
     }
+    function convDim(v) {
+      if (!v || typeof v.p !== 'string' || typeof v.q !== 'string' || !N.DIM_NPTS[v.k]) return null;
+      var p = N.unpackPts(v.p), q = N.unpackPts(v.q);
+      if (p.length !== N.DIM_NPTS[v.k] || q.length !== 1) return null;
+      return { k: v.k, p: p, q: q[0], z: Math.max(4, +v.z || 20), t: +v.t || 0, v: typeof v.v === 'string' ? v.v.slice(0, 20) : '' };
+    }
+    keyed('dm', R.dims, convDim, 'dims');
     keyed('s', R.strokes, convStroke, 'strokes');
     keyed('l', R.labels, convLabel, 'labels');
     // the frozen 3D still and the marks on it (a separate layer: the hand sketch is never touched)
@@ -191,6 +201,8 @@
     function LS(layer) { return layer === 'f' ? R.fLabels : R.labels; }
     R.strokeList = function (layer) { return R.list(SS(layer)); };
     R.labelList = function (layer) { return R.list(LS(layer)); };
+    // dimensions live on the hand sketch only (not on a frozen still)
+    R.dimList = function () { return R.list(R.dims); };
 
     function guard() { if (!R.canDraw()) throw new Error('nopen'); }
     R.addStroke = function (pts, color, layer) {
@@ -215,9 +227,29 @@
       return k;
     };
     R.moveLabel = function (id, x, y, layer) { guard(); if (LS(layer)[id]) return ref.child(LP(layer) + '/' + id).update({ x: Math.round(x), y: Math.round(y) }); };
-    R.erase = function (sIds, lIds, layer) {
+    // "Dim": add one (d = {k, p, q, z, v}); move it (its q); set or clear its typed value
+    R.addDim = function (d) {
+      guard();
+      if (!N.DIM_NPTS[d.k] || !d.p || d.p.length !== N.DIM_NPTS[d.k] || !d.q) return null;
+      var k = ref.child('dm').push().key;
+      var o = { k: d.k, p: N.packPts(d.p), q: N.packPts([d.q]), z: Math.max(4, Math.round(+d.z || 20)), t: Date.now() };
+      var v = String(d.v || '').trim().slice(0, 20);
+      if (v) o.v = v;
+      ref.child('dm/' + k).set(o);
+      return k;
+    };
+    R.moveDim = function (id, q) { guard(); if (R.dims[id]) return ref.child('dm/' + id + '/q').set(N.packPts([q])); };
+    R.setDimValue = function (id, text) {
+      guard();
+      if (!R.dims[id]) return;
+      var v = String(text || '').trim().slice(0, 20);
+      return v ? ref.child('dm/' + id + '/v').set(v) : ref.child('dm/' + id + '/v').remove();
+    };
+    // dIds: dimensions to remove (hand sketch only)
+    R.erase = function (sIds, lIds, layer, dIds) {
       guard();
       var u = {}, n = 0;
+      if (layer !== 'f') (dIds || []).forEach(function (id) { if (R.dims[id]) { u['dm/' + id] = null; n++; } });
       (sIds || []).forEach(function (id) { if (SS(layer)[id]) { u[SP(layer) + '/' + id] = null; n++; } });
       (lIds || []).forEach(function (id) { if (LS(layer)[id]) { u[LP(layer) + '/' + id] = null; n++; } });
       if (n) ref.update(u);
@@ -226,19 +258,20 @@
     R.undo = function (layer) {
       guard();
       var all = R.strokeList(layer).map(function (s) { return [SP(layer), s]; }).concat(R.labelList(layer).map(function (l) { return [LP(layer), l]; }));
+      if (layer !== 'f') all = all.concat(R.dimList().map(function (d) { return ['dm', d]; }));
       if (!all.length) return false;
       all.sort(function (a, b) { return (a[1].t - b[1].t) || (a[1].id < b[1].id ? -1 : 1); });
       var last = all[all.length - 1];
       ref.child(last[0] + '/' + last[1].id).remove();
       return true;
     };
-    R.clear = function (layer) { guard(); var u = {}; u[SP(layer)] = null; u[LP(layer)] = null; return ref.update(u); };
+    R.clear = function (layer) { guard(); var u = {}; u[SP(layer)] = null; u[LP(layer)] = null; if (layer !== 'f') u.dm = null; return ref.update(u); };
     // "Freeze and draw": a still of the 3D view becomes a temporary sheet for marks; Close removes it and its marks
     R.freeze = function (src, w, h) { guard(); return ref.update({ fz: { src: src, w: Math.round(w), h: Math.round(h), by: me.name, at: TS }, fs: null, fl: null }); };
     R.unfreeze = function () { guard(); return ref.update({ fz: null, fs: null, fl: null }); };
     // "Start over": the whole room back to blank for everyone (sketch, still and marks, background, gray shape, model).
     // People, the pen, thickness and the request history for the home PC stay.
-    R.startOver = function () { guard(); return ref.update({ s: null, l: null, fz: null, fs: null, fl: null, bg: null, raw: null, model: null, wait: null, chat: null }); };
+    R.startOver = function () { guard(); return ref.update({ s: null, l: null, dm: null, fz: null, fs: null, fl: null, bg: null, raw: null, model: null, wait: null, chat: null }); };
     // background layer (not erasable): set, rescale/move, remove
     // w, h = picture size in its own px; sc = 1 once "Set scale" made it true to the grid
     R.setBg = function (bg) {
@@ -302,6 +335,8 @@
           ? { type: type, image_w: req.image_w, image_h: req.image_h, strokes: req.strokes, labels: req.labels, model: req.model || null }
           : { type: type, px_per_mm: req.px_per_mm, png_px_per_mm: req.png_px_per_mm || req.px_per_mm, depth: req.depth,
             strokes: req.strokes, stroke_colors: req.stroke_colors || null, labels: req.labels, raw_spec: req.raw_spec };
+        // dimensions (hand sketch and marks over a drawing; not marks on a frozen still): typed values are exact
+        if (type === 'sketch' || req.over === 'drawing') body.dims = req.dims || [];
         // "markup over drawing": marks on a background drawing (picture or PDF) in the sketch frame, not on a 3D still
         if (type === 'markup' && req.over === 'drawing') {
           body.over = 'drawing';

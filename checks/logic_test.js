@@ -324,6 +324,120 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   check(!ec.chatList().length, 'Start over clears the chat too');
   await ea.leave(); await eb.leave(); await ec.leave();
 
+  console.log('8d. dimensions: measure, snap, smart pick, circle fit, angle, drawing, payload');
+  check(N.dimSmartKind([0, 0], [100, 10]) === 'h' && N.dimSmartKind([0, 0], [10, -100]) === 'v' && N.dimSmartKind([0, 0], [80, 70]) === 'a', 'Smart: across = horizontal, up/down = vertical, slanted = aligned');
+  const dH = { k: 'h', p: [[0, 0], [100, 30]], q: [50, -40], z: 20, v: '' };
+  check(near(N.dimMeasure(dH), 25) && near(N.dimMeasure({ k: 'v', p: [[0, 0], [100, 30]] }), 7.5) && near(N.dimMeasure({ k: 'a', p: [[0, 0], [120, 160]] }), 50), 'measured mm: horizontal 25, vertical 7.5, aligned 50 (4 px = 1 mm)');
+  check(near(N.dimMeasure({ k: 'r', p: [[0, 0], [40, 0]] }), 10) && near(N.dimMeasure({ k: 'd', p: [[0, 0], [0, 40]] }), 20), 'radius 10 mm, diameter 20 mm from center to edge');
+  check(near(N.dimMeasure({ k: 'g', p: [[0, 0], [100, 0], [0, -100]] }), 90) && near(N.dimMeasure({ k: 'g', p: [[0, 0], [100, 0], [-100, 100]] }), 135), 'angle 90 and 135 degrees (the smaller side)');
+  check(N.dimText(dH).text === '25' && !N.dimText(dH).typed, 'no typed value: shows the measured size, grey');
+  check(N.dimText(Object.assign({}, dH, { v: '3' })).text === '3' && N.dimText(Object.assign({}, dH, { v: '3' })).typed, 'typed 3: shows 3, typed');
+  check(N.dimText({ k: 'd', p: [[0, 0], [40, 0]], v: '12' }).text === '\u00d812' && N.dimText({ k: 'd', p: [[0, 0], [40, 0]], v: '\u00d812' }).text === '\u00d812'
+    && N.dimText({ k: 'r', p: [[0, 0], [40, 0]], v: '' }).text === 'R10' && N.dimText({ k: 'g', p: [[0, 0], [100, 0], [0, -100]], v: '45' }).text === '45\u00b0', 'prefixes: \u00d8 for diameter (not doubled), R for radius, \u00b0 for angle');
+  const gH = N.dimGeom(dH);
+  check(gH.lines.length === 3 && gH.arrows.length === 2 && near(gH.text.y, -40) && near(gH.text.x, 50), 'horizontal dim: 2 extension lines + dimension line, 2 arrows, value on the line');
+  check(near(gH.lines[2][0][1], -40) && near(gH.lines[2][0][0], 0) && near(gH.lines[2][1][0], 100), 'dimension line runs x 0..100 at the placement height');
+  check(gH.arrows[0].dir[0] < 0 && gH.arrows[1].dir[0] > 0, 'arrows point outward to the extension lines');
+  const gA = N.dimGeom({ k: 'a', p: [[0, 0], [120, 160]], q: N.dimDefaultQ('a', [[0, 0], [120, 160]]), z: 20 });
+  check(near(Math.hypot(gA.lines[2][1][0] - gA.lines[2][0][0], gA.lines[2][1][1] - gA.lines[2][0][1]), 200, 0.01), 'aligned dim line is as long as the points are apart');
+  const gR = N.dimGeom({ k: 'r', p: [[0, 0], [40, 0]], q: [80, 0], z: 20 }), gD = N.dimGeom({ k: 'd', p: [[0, 0], [40, 0]], q: [80, 0], z: 20 });
+  check(gR.arrows.length === 1 && near(gR.arrows[0].tip[0], 40) && gR.mark && gD.arrows.length === 2 && near(gD.arrows[0].tip[0], -40), 'radius: one arrow on the circle and a center mark; diameter: arrows on both sides');
+  const gG = N.dimGeom({ k: 'g', p: [[0, 0], [100, 0], [0, -100]], q: [50, -50], z: 20 });
+  check(gG.arc && near(gG.arc.r, Math.hypot(50, 50)) && near(Math.abs(gG.arc.a1 - gG.arc.a0), Math.PI / 2), 'angle: an arc of 90 degrees at the placement radius');
+  check(N.dimHit(dH, [50, -40], 1) === 'text' && N.dimHit(dH, [5, -40], 1) === 'line' && N.dimHit(dH, [0, -20], 1) === 'line' && N.dimHit(dH, [300, 300], 1) === null, 'hits: value box = text, lines = line, far away = none');
+  check(N.dimHit(dH, [-20, -10], 1) === null && N.dimHit(dH, [-20, -10], 0.2) === 'line', 'hit tolerance grows when zoomed out');
+  // snapping
+  const lineS = [[0, 0], [50, 0], [100, 0], [100, 50], [100, 100]];   // an L: ends and a corner
+  const circ = []; for (let i = 0; i <= 64; i++) circ.push([300 + 60 * Math.cos(i / 64 * 2 * Math.PI), 300 + 60 * Math.sin(i / 64 * 2 * Math.PI)]);
+  const T = N.snapPoints([lineS, circ]);
+  check(T.some(t => t.k === 'end' && t.p[0] === 0) && T.some(t => t.k === 'corner' && t.p[0] === 100 && t.p[1] === 0) && T.some(t => t.k === 'center' && near(t.p[0], 300, 0.5) && near(t.p[1], 300, 0.5)),
+    'snap targets: line ends, the corner, the circle center');
+  let sn = N.snapTo([8, 7], T, 24);
+  check(sn.k === 'end' && sn.p[0] === 0 && sn.p[1] === 0, 'a point 11 px from a line end snaps onto it');
+  sn = N.snapTo([95, -6], T, 24);
+  check(sn.k === 'corner' && sn.p[0] === 100, 'near the corner: snaps to the corner');
+  sn = N.snapTo([203, 197], T, 24);
+  check(sn.k === 'grid' && sn.p[0] === 200 && sn.p[1] === 200, 'nothing near: snaps to a 10 mm grid crossing within half the radius');
+  sn = N.snapTo([220, 180], T, 24);
+  check(sn.k === null && sn.p[0] === 220, 'far from everything: stays where it is');
+  // circles
+  const cf = N.circleOf(circ);
+  check(cf && near(cf.r, 60, 0.5) && cf.full, 'circle fit: r 60 px, goes all round (diameter on Smart)');
+  const arc = circ.slice(0, 20), af = N.circleOf(arc);
+  check(af && near(af.r, 60, 0.5) && !af.full, 'an arc fits too (not all round: radius on Smart)');
+  check(N.circleOf([[0, 0], [20, 1], [40, 0], [60, 1], [80, 0], [100, 1]]) === null && N.circleOf(lineS) === null, 'a straight line or an L is not a circle');
+  // angle from two lines
+  const ang = N.angleFromLines([[0, 0], [100, 0]], [80, 2], [[0, 0], [0, -100]], [1, -70]);
+  check(ang && near(ang.p[0][0], 0) && near(ang.p[0][1], 0) && near(N.dimMeasure({ k: 'g', p: ang.p }), 90), 'two lines meeting: vertex at the corner, 90 degrees');
+  const ang2 = N.angleFromLines([[10, 10], [110, 10]], [60, 10], [[200, 200], [300, 100]], [250, 150]);
+  check(ang2 && near(N.dimMeasure({ k: 'g', p: ang2.p }), 45, 0.01), 'lines that do not touch: extended to meet, 45 degrees');
+  check(N.angleFromLines([[0, 0], [100, 0]], [50, 0], [[0, 50], [100, 50]], [50, 50]) === null, 'parallel lines: no angle');
+  check(JSON.stringify(N.segmentAt(lineS, [100, 70])) === '[[100,0],[100,100]]', 'the straight piece of an L nearest a tap');
+  // payload
+  const pl = N.dimsPayload([Object.assign({}, dH, { v: '3' }), { k: 'd', p: [[0, 0], [40, 0]], q: [80, 0], z: 20, v: '' }, { k: 'g', p: [[0, 0], [100, 0], [0, -100]], q: [50, -50], z: 20, v: '45' }]);
+  check(pl[0].type === 'horizontal' && pl[0].value_typed === '3' && pl[0].value === 3 && pl[0].measured_mm === 25 && JSON.stringify(pl[0].p1) === '[0,0]' && JSON.stringify(pl[0].p2) === '[100,30]', 'payload: horizontal, typed 3, measured 25 mm, p1/p2');
+  check(pl[1].type === 'diameter' && pl[1].value_typed === null && pl[1].value === null && pl[1].measured_mm === 20 && JSON.stringify(pl[1].center) === '[0,0]', 'payload: diameter without typed value, center');
+  check(pl[2].type === 'angle' && pl[2].measured_deg === 90 && pl[2].measured_mm === null && JSON.stringify(pl[2].vertex) === '[0,0]' && pl[2].value === 45, 'payload: angle with vertex and measured degrees');
+  const ex = N.dimExtent(dH), ys = ex.map(p => p[1]);
+  check(Math.min(...ys) < -40 - 5, 'the dimension (with its value) is inside the 1:1 picture frame');
+
+  console.log('8f. floating keyboard: stays on screen, usable size');
+  let kc = N.kbClamp({ x: -50, y: 900, w: 100, h: 50 }, 390, 844);
+  check(kc.x === 0 && kc.w === N.KB_MIN_W && kc.h === N.KB_MIN_H && kc.y === 844 - N.KB_MIN_H, 'dragged off the edge and too small: pulled back on screen at the minimum size');
+  kc = N.kbClamp({ x: 100, y: 100, w: 2000, h: 2000 }, 1280, 800);
+  check(kc.w === 1280 && kc.h === 800 && kc.x === 0 && kc.y === 0, 'bigger than the screen: fits the screen');
+  kc = N.kbClamp({ x: 300, y: 200, w: 400, h: 300 }, 1280, 800);
+  check(kc.x === 300 && kc.y === 200 && kc.w === 400 && kc.h === 300, 'a sensible place and size is kept');
+  kc = N.kbClamp({}, 1280, 800);
+  check(kc.w === N.KB_MIN_W && kc.x === 0, 'missing values (old saved data): safe defaults');
+
+  console.log('8e. dimensions in the shared room');
+  const f = new N.FakeStore();
+  const fa = await N.openRoom(f.client(), { mode: 'start', me: { id: 'dA', name: 'Ann' }, TS: N.FAKE_TS });
+  const fb = await N.openRoom(f.client(), { mode: 'join', code: fa.code, me: { id: 'dB', name: 'Ben' }, TS: N.FAKE_TS });
+  fa.addStroke([[0, 0], [100, 0], [100, 100]], 'k');
+  const did = fa.addDim({ k: 'h', p: [[0, 0], [100.4, 0]], q: [50, -40], z: 22.6 });
+  check(did && fb.dimList().length === 1 && fb.dimList()[0].k === 'h' && fb.dimList()[0].p[1][0] === 100 && fb.dimList()[0].z === 23, 'a new dim reaches the other device (whole px)');
+  const raw = f.get('napkin/rooms/' + fa.code + '/dm/' + did);
+  check(raw.p === '0,0,100,0' && raw.q === '50,-40' && !('v' in raw), 'stored small: k, p and q as text, no value until typed');
+  let derr = null; try { fb.addDim({ k: 'v', p: [[0, 0], [0, 50]], q: [10, 25] }); } catch (x) { derr = x.message; }
+  check(derr === 'nopen', 'without the pen no dims can be added');
+  derr = null; try { fb.setDimValue(did, '9'); } catch (x) { derr = x.message; }
+  check(derr === 'nopen', 'without the pen a value cannot be typed');
+  fa.setDimValue(did, ' 3 ');
+  check(fb.dims[did].v === '3' && N.dimText(fb.dims[did]).text === '3', 'typed value 3 reaches the other device');
+  fa.moveDim(did, [50, -80]);
+  check(fb.dims[did].q[1] === -80 && fb.dims[did].p[0][0] === 0, 'moving a dim moves where it sits; its points stay');
+  fa.setDimValue(did, '');
+  check(fb.dims[did].v === '' && !('v' in f.get('napkin/rooms/' + fa.code + '/dm/' + did)), 'clearing the value goes back to the measured size');
+  check(fa.addDim({ k: 'g', p: [[0, 0], [1, 1]], q: [0, 0] }) === null, 'an angle needs 3 points');
+  f.client().ref('napkin/rooms/' + fa.code + '/dm/junk').set({ k: 'zz', p: '1,2', q: '3,4' });
+  check(!fb.dims.junk, 'a bad dim record is ignored');
+  const g2 = fa.addDim({ k: 'g', p: [[0, 0], [100, 0], [0, -100]], q: [40, -40], z: 20, v: '90' });
+  check(fb.dims[g2] && fb.dims[g2].v === '90' && fb.dims[g2].p.length === 3, 'an angle dim with a value syncs');
+  fa.erase([], [], 's', [g2]);
+  check(!fb.dims[g2] && fb.dims[did], 'the eraser removes a whole dim (just that one)');
+  check(fa.erase([], [], 'f', [did]) === 0 && fb.dims[did], 'erasing on the frozen still does not touch the sketch dims');
+  await tick();
+  const d3 = fa.addDim({ k: 'v', p: [[100, 0], [100, 100]], q: [140, 50], z: 20 });
+  fa.undo('s');
+  check(!fb.dims[d3] && fb.dims[did] && fb.strokeList().length === 1, 'Undo removes the newest dim first');
+  const nreq = await fa.makeIt3D({ png: 'data:image/png;base64,xx', px_per_mm: 4, depth: 5, strokes: [[[0, 0], [100, 0]]], labels: [], raw_spec: {}, dims: N.dimsPayload(fa.dimList()) });
+  const jr = JSON.parse(f.get('napkin/rooms/' + fa.code + '/req/' + nreq).j);
+  check(Array.isArray(jr.dims) && jr.dims.length === 1 && jr.dims[0].type === 'horizontal' && jr.dims[0].measured_mm === 25, 'Make it 3D request carries the dims');
+  const nreq2 = await fa.makeIt3D({ type: 'markup', png: 'data:image/png;base64,xx', image_w: 10, image_h: 10, strokes: [], labels: [], dims: [{ type: 'x' }] });
+  check(!('dims' in JSON.parse(f.get('napkin/rooms/' + fa.code + '/req/' + nreq2).j)), 'marks on a frozen still: no dims in the request');
+  const nreq3 = await fa.makeIt3D({ type: 'markup', over: 'drawing', png: 'data:image/png;base64,xx', image_w: 10, image_h: 10, strokes: [], labels: [], dims: N.dimsPayload(fa.dimList()) });
+  check(JSON.parse(f.get('napkin/rooms/' + fa.code + '/req/' + nreq3).j).dims.length === 1, 'marks over a drawing: dims in the request');
+  fa.clear('f');
+  check(fb.dims[did], 'clearing the still keeps the sketch dims');
+  fa.clear('s');
+  check(!fb.dimList().length && !fb.strokeList().length, 'Clear (sketch) removes the dims too');
+  fa.addDim({ k: 'h', p: [[0, 0], [40, 0]], q: [20, -40] });
+  await fa.startOver();
+  check(!fb.dimList().length && !f.get('napkin/rooms/' + fa.code + '/dm'), 'Start over removes every dim for everyone');
+  await fa.leave(); await fb.leave();
+
   if (process.argv.includes('--next') && fs.existsSync(NEXT)) {
     require(NEXT);
     console.log('9. engineering 3-view drawing (pure math)');

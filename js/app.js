@@ -118,7 +118,7 @@ function onChange(kind, extra) {
   if (!room && kind !== 'joined') return;
   const r = room || window.__napkinRoom;
   if (!r) return;
-  if (kind === 'strokes' || kind === 'labels') redraw();
+  if (kind === 'strokes' || kind === 'labels' || kind === 'dims') redraw();
   else if (kind === 'frozen') frozenChanged();
   else if (kind === 'bg') { refreshPen(); redraw(); }
   else if (kind === 'people' || kind === 'pen' || kind === 'requests') { refreshPen(); if (kind === 'pen') propAccess(); }
@@ -151,9 +151,18 @@ function refreshBuilding() {
   if (st) st.k = w.k;
   showBuilding(st);
 }
+// the Make it 3D button shows progress (scrolling stripes, "Building...") and the 3D pane shimmers while Claude builds
+function showWorking(on) {
+  const g = $('go');
+  if (g.classList.contains('building') !== on) { g.classList.toggle('building', on); g.textContent = on ? 'Building...' : 'Make it 3D'; }
+  right.classList.toggle('waiting', on);
+}
+// an instant press response (a quick pulse), even before the request is written
+function pressFlash(el) { el.classList.remove('pressed'); void el.offsetWidth; el.classList.add('pressed'); clearTimeout(el._pt); el._pt = setTimeout(() => el.classList.remove('pressed'), 450); }
 function showBuilding(st) {
   const el = $('building');
   el.hidden = !st;
+  showWorking(!!st && st.state === 'building');
   if (!st) { clearInterval(buildTimer); buildTimer = null; return; }
   el.classList.toggle('late', st.state === 'late');
   $('btext').textContent = st.state === 'late' ? "Claude didn't answer. Is the home PC running?" : st.k === 'ask' ? 'Claude is thinking...' : 'Claude is building...';
@@ -190,19 +199,21 @@ function refreshPen() {
   const fr = !!room.frozen;
   $('go').hidden = fr; $('freeze').hidden = fr; $('send').hidden = !fr; $('unfreeze').hidden = !fr;
   // background drawing: add one any time on the sketch; Set scale and Remove only when there is one
-  for (const id of ['photo', 'open', 'paste']) $(id).hidden = fr;
+  for (const id of ['photo', 'open', 'paste', 'dim']) $(id).hidden = fr;   // dimensions belong to the hand sketch
+  if (fr && dimming) setMode('draw', true);
   $('setScale').hidden = $('removeBg').hidden = fr || !room.bg;
   if (scaling && (!mine || !room.bg || fr)) setMode('draw', true);
   if (lastPen !== null && lastPen !== room.pen) {
     if (mine) status('You have the pen now. Draw, type, move or erase.');
     else status((who || 'Nobody') + ' has the pen.');
   }
-  if (!mine && (erasing || typing || moving)) setMode('draw', true);
+  if (!mine && (erasing || typing || moving || dimming)) setMode('draw', true);
   if (!mine) { cur = null; drag = null; $('confirm').hidden = true; $('pages').hidden = true; }
   lastPen = room.pen;
   if (!$('people').hidden) fillPeople();
   pad.style.cursor = !mine ? 'grab' : erasing ? 'cell' : typing ? 'text' : moving ? 'move' : 'crosshair';
 }
+
 
 // people list: everyone by name; the pen holder taps a name to pass the pen
 function fillPeople() {
@@ -273,6 +284,10 @@ const pad = $('pad'), ctx = pad.getContext('2d');
 let drag = null, moving = false, cur = null, erasing = false, typing = false, typed = '';
 let scaling = null;                                 // "Set scale": {pts: [[x, y], ...]} while picking 2 points
 let penColor = 'k';                                // 'k' black, 'r' red (redline: "change this")
+// "Dim": dimension mode. dimKind: 's' Smart, 'h', 'v', 'a', 'r', 'd', 'g' (see logic.js). dimDraft: the drag being made;
+// dimPick: angle picks so far; dimEdit: the id of the dim whose value the keypad is typing
+let dimming = false, dimKind = 's', dimDraft = null, dimPick = null, dimEdit = null;
+const DIM_INK = '#0a6cff', DIM_GREY = '#8a96a3';
 const v = { s: 1, x: 0, y: 0 };                    // screen = world * s + (x, y). World px: 4 px = 1 mm
 // which layer the left pane shows: 's' the hand sketch, or 'f' marks on a frozen still of the 3D view
 const layer = () => (room && room.frozen ? 'f' : 's');
@@ -284,6 +299,10 @@ function strokes() {
 function labels() {
   if (!room) return [];
   return room.labelList(layer()).map(L => (drag && drag.kind === 'l' && drag.id === L.id) ? Object.assign({}, L, { x: drag.x, y: drag.y }) : L);
+}
+function dims() {
+  if (!room || layer() !== 's') return [];
+  return room.dimList().map(d => (drag && drag.kind === 'd' && drag.id === d.id) ? Object.assign({}, d, { q: drag.q }) : d);
 }
 // the frozen still as a picture (loaded once per still)
 let stillImg = null, stillSrc = null;
@@ -305,8 +324,8 @@ function sizePad() {
   const r = pad.getBoundingClientRect(), d = devicePixelRatio || 1;
   pad.width = Math.max(1, r.width * d); pad.height = Math.max(1, r.height * d); redraw();
 }
-// bgp: the background drawing (under the grid and the marks), or null
-function paint(c, view, w, h, dpr, S, L, pic, bgp) {
+// bgp: the background drawing (under the grid and the marks), or null; D: dimensions (hand sketch only)
+function paint(c, view, w, h, dpr, S, L, pic, bgp, D) {
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   c.fillStyle = pic ? '#e9edf2' : '#fff'; c.fillRect(0, 0, w, h);
   c.setTransform(dpr * view.s, 0, 0, dpr * view.s, dpr * view.x, dpr * view.y);
@@ -324,18 +343,44 @@ function paint(c, view, w, h, dpr, S, L, pic, bgp) {
   for (let x = Math.floor(x0 / step) * step; x < x1; x += step) { c.strokeStyle = Math.round(x / step) % 5 ? '#e8eef5' : '#c9d6e6'; c.beginPath(); c.moveTo(x, y0); c.lineTo(x, y1); c.stroke(); }
   for (let y = Math.floor(y0 / step) * step; y < y1; y += step) { c.strokeStyle = Math.round(y / step) % 5 ? '#e8eef5' : '#c9d6e6'; c.beginPath(); c.moveTo(x0, y); c.lineTo(x1, y); c.stroke(); }
   c.globalAlpha = 1;
-  paintMarks(c, view, S, L);
+  paintMarks(c, view, S, L, D);
+}
+// one dimension, engineering style: extension lines, dimension line with arrows, the value in a white box.
+// Blue when a value was typed (exact); the measured size in grey when not.
+function paintDim(c, view, d, alpha) {
+  const g = N.dimGeom(d), z = d.z || 20, ink = DIM_INK;
+  c.save(); c.globalAlpha = alpha || 1;
+  c.strokeStyle = ink; c.fillStyle = ink; c.lineWidth = Math.max(1.2 / Math.max(view.s, 0.01), z * 0.06); c.lineCap = 'butt';
+  c.beginPath();
+  for (const [a, b] of g.lines) { c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); }
+  if (g.mark) for (const [a, b] of g.mark) { c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); }
+  c.stroke();
+  if (g.arc) { c.beginPath(); c.arc(g.arc.c[0], g.arc.c[1], g.arc.r, g.arc.a0, g.arc.a1, g.arc.a1 < g.arc.a0); c.stroke(); }
+  const AL = z * 0.6, AW = z * 0.2;
+  for (const { tip, dir } of g.arrows) {
+    const bx = tip[0] - dir[0] * AL, by = tip[1] - dir[1] * AL;
+    c.beginPath(); c.moveTo(tip[0], tip[1]); c.lineTo(bx - dir[1] * AW, by + dir[0] * AW); c.lineTo(bx + dir[1] * AW, by - dir[0] * AW); c.closePath(); c.fill();
+  }
+  const T = g.text;
+  if (T) {
+    c.fillStyle = 'rgba(255,255,255,.92)'; c.fillRect(T.x - T.w / 2, T.y - T.h / 2, T.w, T.h);
+    c.fillStyle = T.typed ? ink : DIM_GREY; c.font = `600 ${z}px Consolas, monospace`; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(T.text, T.x, T.y);
+  }
+  c.restore();
 }
 // S: [{pts, c}], L: labels with c. Black or red.
-function paintMarks(c, view, S, L) {
+function paintMarks(c, view, S, L, D) {
   c.lineWidth = 3 / Math.max(1, view.s); c.lineCap = c.lineJoin = 'round';
   for (const st of S) { c.strokeStyle = INK[st.c] || INK.k; c.beginPath(); st.pts.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.stroke(); }
+  for (const d of D || []) paintDim(c, view, d);
   c.textBaseline = 'middle';
   for (const lb of L) { c.fillStyle = TEXT[lb.c] || TEXT.k; c.font = `600 ${lb.size}px Consolas, monospace`; c.fillText(lb.text, lb.x, lb.y); }
 }
 function redraw() {
   const S = strokes().map(s => ({ pts: s.pts, c: s.c })); if (cur) S.push({ pts: cur, c: penColor });
-  paint(ctx, v, pad.clientWidth, pad.clientHeight, devicePixelRatio || 1, S, labels(), still(), layer() === 's' ? bgPic() : null);
+  paint(ctx, v, pad.clientWidth, pad.clientHeight, devicePixelRatio || 1, S, labels(), still(), layer() === 's' ? bgPic() : null, dims());
+  if (dimming) paintDimDraft();
   if (scaling && scaling.pts.length) {   // the points picked for "Set scale"
     const d = devicePixelRatio || 1, r = 10 / v.s, P = scaling.pts;
     ctx.setTransform(d * v.s, 0, 0, d * v.s, d * v.x, d * v.y);
@@ -346,12 +391,12 @@ function redraw() {
 }
 // whole drawing at 1:1 scale, for the clean-up request (same scale whatever the zoom)
 function snapshot() {
-  const S = strokes().map(s => ({ pts: s.pts, c: s.c })), L = labels(), box = N.snapBox(S.map(s => s.pts), L);
+  const S = strokes().map(s => ({ pts: s.pts, c: s.c })), L = labels(), D = dims(), box = N.snapBox(S.map(s => s.pts).concat(D.map(N.dimExtent)), L);
   if (!box) return { png: pad.toDataURL('image/png'), px_per_mm: PX_PER_MM };
   let k = 1;
   const big = Math.max(box.w, box.h); if (big > 4000) k = 4000 / big;   // very large drawings: shrink, and say so
   const off = document.createElement('canvas'); off.width = Math.ceil(box.w * k); off.height = Math.ceil(box.h * k);
-  paint(off.getContext('2d'), { s: k, x: -box.x0 * k, y: -box.y0 * k }, off.width, off.height, 1, S, L);
+  paint(off.getContext('2d'), { s: k, x: -box.x0 * k, y: -box.y0 * k }, off.width, off.height, 1, S, L, null, null, D);
   return { png: off.toDataURL('image/png'), px_per_mm: PX_PER_MM * k, origin_px: [box.x0, box.y0] };
 }
 const toWorld = e => { const r = pad.getBoundingClientRect(); return [(e.clientX - r.left - v.x) / v.s, (e.clientY - r.top - v.y) / v.s]; };
@@ -359,11 +404,14 @@ function zoomAt(sx, sy, f) { const ns = Math.min(20, Math.max(0.2, v.s * f)); f 
   v.x = sx - (sx - v.x) * f; v.y = sy - (sy - v.y) * f; v.s = ns; redraw(); }
 const hitLabel = p => labels().slice().reverse().find(L => N.labelHit(L, p));
 const hitStroke = p => strokes().slice().reverse().find(s => N.strokeHit(s.pts, p, v.s));
+// a dimension touched at p: only on its value box (textOnly), or anywhere on it
+const hitDim = (p, textOnly) => dims().slice().reverse().find(d => { const h = N.dimHit(d, p, v.s); return textOnly ? h === 'text' : !!h; });
 function eraseAt(p) {
   if (!room || !room.canDraw()) return;
   const sIds = strokes().filter(s => N.strokeHit(s.pts, p, v.s)).map(s => s.id);
   const lIds = labels().filter(L => N.labelHit(L, p)).map(L => L.id);
-  if (sIds.length || lIds.length) room.erase(sIds, lIds, layer());
+  const dIds = dims().filter(d => N.dimHit(d, p, v.s)).map(d => d.id);   // a whole dimension goes at once
+  if (sIds.length || lIds.length || dIds.length) room.erase(sIds, lIds, layer(), dIds);
 }
 // one finger / pen / mouse = draw or erase (pen holder) or look around (others); two fingers = pinch zoom + pan; wheel = zoom
 const ptrs = new Map(); let pinch = null, pan = null;
@@ -373,13 +421,16 @@ pad.addEventListener('pointerdown', e => {
   if (!room) return;
   try { pad.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ }
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (ptrs.size === 2) { cur = null; drag = null; pan = null; if (scaling) scaling.down = null; pinch = pinchState(); redraw(); return; }
+  if (ptrs.size === 2) { cur = null; drag = null; pan = null; dimDraft = null; if (scaling) scaling.down = null; pinch = pinchState(); redraw(); return; }
   if (ptrs.size > 2 || e.button === 2) return;
   if (!room.canDraw() || e.button === 1) { pan = { x: e.clientX, y: e.clientY }; return; }
   // "Set scale": 2 taps on the drawing, then the keypad for the real distance.
   // A tap counts when the finger lifts, so a two-finger pinch to zoom in first does not leave a point.
   if (scaling) { if (scaling.pts.length < 2) scaling.down = { id: e.pointerId, p: toWorld(e) }; return; }
-  { const p = toWorld(e), L = (typing || moving) && hitLabel(p), S = moving && !L && hitStroke(p);
+  if (dimming) { const p = toWorld(e); dimDraft = { id: e.pointerId, p0: p, sx: e.clientX, sy: e.clientY, moved: false, a: snapAt(p), b: null, hit: hitDim(p, true) }; redraw(); return; }
+  { const p = toWorld(e), DT = moving && hitDim(p, true), L = !DT && (typing || moving) && hitLabel(p), S = moving && !DT && !L && hitStroke(p);
+    const DL = moving && !DT && !L && !S && hitDim(p);
+    if (DT || DL) { const d = DT || DL; drag = { kind: 'd', id: d.id, q: d.q.slice(), last: p, sx: e.clientX, sy: e.clientY, moved: false, text: !!DT, layer: layer() }; return; }
     if (L) { drag = { kind: 'l', id: L.id, x: L.x, y: L.y, last: p, layer: layer() }; return; }
     if (S) { drag = { kind: 's', id: S.id, pts: S.pts.map(q => [q[0], q[1]]), last: p, layer: layer() }; return; } }
   if (moving) return;
@@ -395,8 +446,11 @@ pad.addEventListener('pointermove', e => {
   if (ptrs.size === 2 && pinch) { const n = pinchState();
     v.x += n.cx - pinch.cx; v.y += n.cy - pinch.cy; zoomAt(n.cx, n.cy, n.d / (pinch.d || 1)); pinch = n; return; }
   if (ptrs.size === 1 && pan) { v.x += e.clientX - pan.x; v.y += e.clientY - pan.y; pan = { x: e.clientX, y: e.clientY }; redraw(); return; }
+  if (ptrs.size === 1 && dimDraft && dimDraft.id === e.pointerId) { dimMove(e); return; }
   if (ptrs.size === 1 && drag) { const p = toWorld(e), dx = p[0] - drag.last[0], dy = p[1] - drag.last[1]; drag.last = p;
-    if (drag.kind === 'l') { drag.x += dx; drag.y += dy; } else for (const q of drag.pts) { q[0] += dx; q[1] += dy; }
+    if (drag.kind === 'l') { drag.x += dx; drag.y += dy; }
+    else if (drag.kind === 'd') { drag.q[0] += dx; drag.q[1] += dy; if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 6) drag.moved = true; }
+    else for (const q of drag.pts) { q[0] += dx; q[1] += dy; }
     redraw(); return; }
   if (ptrs.size !== 1 || typing || moving) return;
   if (erasing) { eraseAt(toWorld(e)); return; }
@@ -412,9 +466,14 @@ function scaleTap(p) {
 const end = e => {
   if (scaling && scaling.down && scaling.down.id === e.pointerId) { const d = scaling.down; scaling.down = null; if (e.type === 'pointerup' && scaling.pts.length < 2) scaleTap(d.p); }
   ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = null; pan = null;
+  if (dimDraft && dimDraft.id === e.pointerId) { const dd = dimDraft; dimDraft = null; if (e.type === 'pointerup' && room && room.canDraw()) dimUp(dd, toWorld(e)); }
   if (drag && room && room.canDraw()) {
     const d = drag; drag = null;
-    try { if (d.kind === 'l') room.moveLabel(d.id, d.x, d.y, d.layer); else room.moveStroke(d.id, d.pts, d.layer); } catch (err) { /* lost the pen mid-drag */ }
+    try {
+      if (d.kind === 'l') room.moveLabel(d.id, d.x, d.y, d.layer);
+      else if (d.kind === 'd') { if (d.moved) room.moveDim(d.id, d.q); else if (d.text && e.type === 'pointerup') openDimEdit(d.id); }
+      else room.moveStroke(d.id, d.pts, d.layer);
+    } catch (err) { /* lost the pen mid-drag */ }
   }
   drag = null;
   if (cur && cur.length > 2 && room && room.canDraw()) { try { room.addStroke(cur, penColor, layer()); } catch (err) { /* lost the pen */ } }
@@ -427,6 +486,8 @@ pad.addEventListener('contextmenu', e => e.preventDefault());
 
 function setMode(m, quiet) {
   erasing = m === 'erase'; typing = m === 'type'; moving = m === 'move';
+  dimming = m === 'dim'; dimDraft = null; dimPick = null; dimEdit = null;
+  $('dimbar').hidden = !dimming; $('dim').classList.toggle('go', dimming);
   const wasScaling = !!scaling;
   scaling = m === 'scale' ? { pts: [] } : null;
   for (const k of ['draw', 'erase', 'type', 'move']) $(k).classList.toggle('go', k === m);
@@ -436,39 +497,218 @@ function setMode(m, quiet) {
   $('khint').textContent = scaling ? 'Type the real distance between the 2 points in mm, then OK.' : 'Type, then tap the sketch where it goes.';
   if (scaling || wasScaling) { typed = ''; showTyped(); redraw(); }
   pad.style.cursor = room && !room.canDraw() ? 'grab' : erasing ? 'cell' : typing ? 'text' : moving ? 'move' : 'crosshair';
+  if (dimming) { refreshDimBar(); if (!quiet) status(DIM_HINT[dimKind]); return; }
   if (!quiet) status(scaling ? 'Set scale: tap 2 points on the drawing whose real distance you know.' : erasing ? 'Eraser: touch any line or text to remove it.' : typing ? 'Type: enter text, tap the sketch to place it. Drag any text to move it.' : moving ? 'Move: drag any line or text.' : 'Draw mode.');
 }
 $('draw').onclick = () => setMode('draw');
 $('erase').onclick = () => setMode('erase');
 $('move').onclick = () => setMode('move');
 $('type').onclick = () => setMode(typing ? 'draw' : 'type');
+$('dim').onclick = () => setMode(dimming ? 'draw' : 'dim');
 
-// on-screen keypad (numbers first, ABC for letters); a physical keyboard also works
-const NUM = ['7','8','9','Ø','4','5','6','R','1','2','3','M','.','0','-','x','±','°','"','mm','ABC:wide','space:wide','⌫:wide'];
-const ABC = 'QWERTYUIOP ASDFGHJKL ZXCVBNM'.split(' ').flatMap(r => r.split('')).concat(['/','123:wide','space:wide','⌫:wide']);
+// =====================================================================
+// "Dim": dimensions on the hand sketch. Drag between 2 points (snaps to line ends, corners, circle centers, then the
+// 10 mm grid); Radius/Diameter: tap a round line or drag center to edge; Angle: tap 2 lines, or 3 points (vertex first).
+// Then the keypad asks for the size: typed = exact (blue), none = the measured size (grey). Tap a value to change it.
+// =====================================================================
+const DIM_HINT = {
+  s: 'Dim (Smart): drag from one point to another; the direction picks horizontal, vertical or aligned. Tap a circle for its size.',
+  h: 'Dim (Horizontal): drag between 2 points.', v: 'Dim (Vertical): drag between 2 points.', a: 'Dim (Aligned): drag between 2 points.',
+  r: 'Dim (Radius): tap a circle or arc, or drag from the center to the edge.', d: 'Dim (Diameter): tap a circle, or drag from the center to the edge.',
+  g: 'Dim (Angle): tap 2 lines, or tap 3 points (the corner first).'
+};
+function refreshDimBar() { for (const b of $('dimbar').querySelectorAll('button[data-dk]')) b.classList.toggle('go', b.dataset.dk === dimKind); }
+$('dimbar').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.dk) { dimKind = b.dataset.dk; dimPick = null; refreshDimBar(); status(DIM_HINT[dimKind]); redraw(); }
+  else if (b.id === 'dimclose') setMode('draw');
+});
+let snapCache = null;
+function snapAt(p) {
+  const S = strokes();
+  if (!snapCache || snapCache.S !== S.length || snapCache.key !== S.map(s => s.id + s.pts.length).join()) snapCache = { S: S.length, key: S.map(s => s.id + s.pts.length).join(), t: N.snapPoints(S.map(s => s.pts)) };
+  return N.snapTo(p, snapCache.t, N.DIM_SNAP_PX / v.s);
+}
+function draftKind(a, b) { return dimKind === 's' ? N.dimSmartKind(a, b) : dimKind; }
+function dimMove(e) {
+  const dd = dimDraft;
+  if (!dd.moved && Math.hypot(e.clientX - dd.sx, e.clientY - dd.sy) > 8) dd.moved = true;
+  if (dd.moved && dimKind !== 'g') dd.b = snapAt(toWorld(e));
+  redraw();
+}
+function newDim(k, p) {
+  const z = Math.min(120, Math.max(6, 22 / v.s)), q = N.dimDefaultQ(k, p);
+  let id = null;
+  try { id = room.addDim({ k, p, q, z }); } catch (err) { return; }
+  dimPick = null;
+  if (id) openDimEdit(id);
+}
+function dimUp(dd, pUp) {
+  if (dd.moved && dimKind !== 'g' && dd.b) {
+    const a = dd.a.p, b = dd.b.p;
+    if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 2) { status('Those 2 points are the same. Drag farther.'); redraw(); return; }
+    return newDim(draftKind(a, b), [a, b]);
+  }
+  // a tap
+  if (dd.hit && !dimPick) return openDimEdit(dd.hit.id);
+  const p = dd.p0;
+  if (dimKind === 'g') return angleTap(p);
+  if (dimKind === 'r' || dimKind === 'd' || dimKind === 's') {
+    const S = hitStroke(p), c = S && N.circleOf(S.pts);
+    if (c) {
+      const k = dimKind === 's' ? (c.full ? 'd' : 'r') : dimKind, dx = p[0] - c.cx, dy = p[1] - c.cy, L = Math.hypot(dx, dy) || 1;
+      return newDim(k, [[c.cx, c.cy], [c.cx + dx / L * c.r, c.cy + dy / L * c.r]]);
+    }
+    status(dimKind === 's' ? 'Drag from one point to another (or tap a circle).' : 'That is not a round line. Tap a circle or arc, or drag from the center to the edge.');
+  } else status('Drag from one point to the other.');
+  redraw();
+}
+function angleTap(p) {
+  if (!dimPick) {
+    const S = hitStroke(p), sn = snapAt(p);
+    if (S && sn.k !== 'end' && sn.k !== 'corner') { dimPick = { mode: 'lines', segs: [N.segmentAt(S.pts, p)], taps: [p] }; status('Angle: now tap the second line.'); }
+    else { dimPick = { mode: 'pts', pts: [sn.p] }; status('Angle: corner picked. Tap a point on the first arm.'); }
+  } else if (dimPick.mode === 'lines') {
+    const S = hitStroke(p);
+    if (!S) { status('Angle: tap the second line.'); return redraw(); }
+    const r = N.angleFromLines(dimPick.segs[0], dimPick.taps[0], N.segmentAt(S.pts, p), p);
+    if (!r) { dimPick = null; status('Those lines are parallel: no angle. Tap 2 lines that meet.'); return redraw(); }
+    return newDim('g', r.p);
+  } else {
+    dimPick.pts.push(snapAt(p).p);
+    if (dimPick.pts.length === 3) return newDim('g', dimPick.pts);
+    status('Angle: tap a point on the second arm.');
+  }
+  redraw();
+}
+// the dimension being dragged (lighter), snap rings, and angle picks
+function paintDimDraft() {
+  const d = devicePixelRatio || 1, ring = 9 / v.s;
+  ctx.save(); ctx.setTransform(d * v.s, 0, 0, d * v.s, d * v.x, d * v.y);
+  const dd = dimDraft;
+  if (dd && dd.b) {
+    const k = draftKind(dd.a.p, dd.b.p), p = [dd.a.p, dd.b.p];
+    if (Math.hypot(p[1][0] - p[0][0], p[1][1] - p[0][1]) >= 2) paintDim(ctx, v, { k, p, q: N.dimDefaultQ(k, p), z: Math.min(120, Math.max(6, 22 / v.s)), v: '' }, 0.55);
+  }
+  ctx.strokeStyle = '#e0119d'; ctx.lineWidth = 2 / v.s;
+  const rings = [];
+  if (dd && dd.a.k) rings.push(dd.a.p);
+  if (dd && dd.b && dd.b.k) rings.push(dd.b.p);
+  if (dimPick && dimPick.mode === 'pts') rings.push(...dimPick.pts);
+  for (const r of rings) { ctx.beginPath(); ctx.arc(r[0], r[1], ring, 0, 2 * Math.PI); ctx.stroke(); }
+  if (dimPick && dimPick.mode === 'lines') for (const [a, b] of dimPick.segs) { ctx.lineWidth = 5 / v.s; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); }
+  ctx.restore();
+}
+// the keypad types the size of one dimension (OK saves it; Close leaves it as it is)
+function openDimEdit(id) {
+  if (!room || !room.canDraw() || !room.dims[id]) return;
+  dimEdit = id; typed = room.dims[id].v || ''; showTyped(); keyset = NUM; buildKeys();
+  $('keys').hidden = false; $('kok').hidden = false;
+  $('khint').textContent = 'Type the size (e.g. 3), then OK. Close keeps it as it is.';
+  status('Type the size for this dimension, then OK. Without a number it shows the measured size in grey.');
+  redraw();
+}
+function closeDimEdit() {
+  dimEdit = null;
+  if (!typing) $('keys').hidden = true;
+  $('kok').hidden = !scaling;
+  $('khint').textContent = scaling ? 'Type the real distance between the 2 points in mm, then OK.' : 'Type, then tap the sketch where it goes.';
+}
+function applyDimValue() {
+  const id = dimEdit;
+  if (!id || !room || !room.canDraw()) return closeDimEdit();
+  try { room.setDimValue(id, typed); } catch (err) { /* lost the pen */ }
+  status(typed.trim() ? 'Dimension set to ' + typed.trim() + '. Claude takes typed sizes as exact.' : 'Dimension shows the measured size (grey).');
+  typed = ''; showTyped(); closeDimEdit();
+}
+
+// the floating keyboard's place on this device (see kbApply)
+const KB_KEY = 'napkin_keys';
+let kb = { float: false, x: 0, y: 0, w: 420, h: 360 };
+try { kb = Object.assign(kb, JSON.parse((store && store.getItem(KB_KEY)) || '{}')); } catch (e) { /* ignore */ }
+// on-screen keypad (numbers first, ABC for the full keyboard); a physical keyboard also works.
+// Both sets are 6 rows on a 20-column grid ("key:span"), and the switch key (ABC / 123) is the last key of the last row
+// with the same width in both, so it is always in the same spot: the far lower-right corner of the keyboard.
+const NUM = ['7','8','9','Ø','4','5','6','R','1','2','3','M','.','0','-','x','±','°','"','mm','space:10','⌫:5','ABC:5'].map(k => k.includes(':') ? k : k + ':5');
+const ABC = ['1234567890', 'QWERTYUIOP', 'ASDFGHJKL:', 'ZXCVBNM.-/', 'Ø°"±()+=#*'].flatMap(r => r.split('')).map(k => k + ':2').concat(['space:9', '⌫:6', '123:5']);
 let keyset = NUM;
 function buildKeys() {
-  $('kpad').style.gridTemplateColumns = keyset === NUM ? 'repeat(4, 1fr)' : 'repeat(10, 1fr)';
-  $('kpad').innerHTML = keyset.map(k => { const [t, w] = k.split(':'); return `<button data-k="${t}" class="${w || ''}">${t}</button>`; }).join('');
+  $('kpad').innerHTML = keyset.map(k => { const i = k.lastIndexOf(':'), t = k.slice(0, i), n = k.slice(i + 1);
+    return `<button data-k="${t.replace(/"/g, '&quot;')}" style="grid-column: span ${n}"${t === 'ABC' || t === '123' ? ' class="kswitch"' : ''}>${t}</button>`; }).join('');
+  kbFit();
 }
 function showTyped() { $('kshow').textContent = typed || ' '; }
 function key(k) {
-  if (k === 'close') return setMode('draw');
-  if (k === 'ok') return applyScale();
+  if (k === 'close') return dimEdit ? closeDimEdit() : setMode('draw');
+  if (k === 'ok') return dimEdit ? applyDimValue() : applyScale();
   if (k === 'ABC') { keyset = ABC; return buildKeys(); }
   if (k === '123') { keyset = NUM; return buildKeys(); }
   if (k === '⌫') typed = typed.slice(0, -1); else if (typed.length < 40) typed += k === 'space' ? ' ' : k;
   showTyped();
 }
-$('keys').addEventListener('click', e => { const b = e.target.closest('button'); if (b) key(b.dataset.k); });
+$('keys').addEventListener('click', e => { const b = e.target.closest('button'); if (b && b.dataset.k) key(b.dataset.k); });
+
+// the keyboard can float: drag the grip to move it anywhere (dragging it while docked pulls it out), drag the corner
+// handle (upper left, so the lower-right switch key stays put) to resize it; the keys grow and shrink with it.
+// Dock puts it back. Where it floats is remembered on this device.
+function kbSave() { try { if (store) store.setItem(KB_KEY, JSON.stringify(kb)); } catch (e) { /* ignore */ } }
+function kbApply() {
+  const el = $('keys');
+  el.classList.toggle('float', !!kb.float);
+  $('kdock').hidden = !kb.float;
+  if (kb.float) {
+    Object.assign(kb, N.kbClamp(kb, innerWidth, innerHeight));
+    Object.assign(el.style, { left: kb.x + 'px', top: kb.y + 'px', width: kb.w + 'px', height: kb.h + 'px' });
+  } else Object.assign(el.style, { left: '', top: '', width: '', height: '' });
+  kbFit();
+}
+// floating: the key font follows the keyboard size (6 rows of keys)
+function kbFit() {
+  const pad = $('kpad');
+  if (!kb.float || $('keys').hidden) { pad.style.removeProperty('--kfs'); return; }
+  const r = pad.getBoundingClientRect(), keyH = (r.height - 5 * 5) / 6, colW = r.width / (keyset === NUM ? 4 : 10);
+  pad.style.setProperty('--kfs', Math.round(Math.max(10, Math.min(44, keyH * 0.5, colW * 0.5))) + 'px');
+}
+new ResizeObserver(() => kbFit()).observe($('keys'));
+function kbDrag(handle, mode) {
+  let st = null;
+  handle.addEventListener('pointerdown', e => {
+    e.preventDefault(); e.stopPropagation();
+    try { handle.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    if (!kb.float) {   // pull it out where it is now
+      const r = $('keys').getBoundingClientRect();
+      kb = { float: true, x: r.left, y: r.top, w: Math.min(r.width, 560), h: r.height };
+      kbApply();
+    }
+    st = { id: e.pointerId, x: e.clientX, y: e.clientY, b: { x: kb.x, y: kb.y, w: kb.w, h: kb.h } };
+  });
+  handle.addEventListener('pointermove', e => {
+    if (!st || st.id !== e.pointerId) return;
+    const dx = e.clientX - st.x, dy = e.clientY - st.y, b = st.b;
+    if (mode === 'move') { kb.x = b.x + dx; kb.y = b.y + dy; }
+    else {             // upper-left corner: the lower-right corner stays where it is
+      const w = Math.max(N.KB_MIN_W, b.w - dx), h = Math.max(N.KB_MIN_H, b.h - dy);
+      kb.x = b.x + b.w - w; kb.y = b.y + b.h - h; kb.w = w; kb.h = h;
+    }
+    kbApply();
+  });
+  const done = e => { if (st && st.id === e.pointerId) { st = null; kbSave(); } };
+  handle.addEventListener('pointerup', done); handle.addEventListener('pointercancel', done);
+}
+kbDrag($('kgrip'), 'move'); kbDrag($('kresize'), 'size');
+$('kdock').onclick = () => { kb.float = false; kbSave(); kbApply(); };
+addEventListener('resize', () => { if (kb.float) kbApply(); });
+new MutationObserver(() => kbFit()).observe($('keys'), { attributes: true, attributeFilter: ['hidden'] });
+kbApply();
 addEventListener('keydown', e => {
   const scaleKeys = scaling && scaling.pts.length === 2;
   const ae = document.activeElement;
-  if (!(typing || scaleKeys) || (ae && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName))) return;
+  if (!(typing || scaleKeys || dimEdit) || (ae && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName))) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;   // Ctrl+V and other shortcuts are not typing
-  if (e.key === 'Enter' && scaleKeys) { applyScale(); e.preventDefault(); }
+  if (e.key === 'Enter' && dimEdit) { applyDimValue(); e.preventDefault(); }
+  else if (e.key === 'Enter' && scaleKeys) { applyScale(); e.preventDefault(); }
   else if (e.key === 'Backspace') { key('⌫'); e.preventDefault(); }
-  else if (e.key === 'Escape') setMode('draw');
+  else if (e.key === 'Escape') { if (dimEdit) closeDimEdit(); else setMode('draw'); }
   else if (e.key.length === 1) key(e.key === ' ' ? 'space' : e.key.toUpperCase()); });
 buildKeys(); showTyped();
 $('fit').onclick = () => { v.s = 1; v.x = 0; v.y = 0; redraw(); };
@@ -634,13 +874,14 @@ $('removeBg').onclick = () => {
 // "Make it 3D" with a drawing under the marks: the whole sheet (drawing + marks) in the sketch frame, at least 1:1
 // (4 px = 1 mm). When the drawing is shown smaller than its own pixels, the sheet is made bigger (up to 4000 px)
 // so its text stays readable; smaller only if the picture would pass the database limit. png_px_per_mm says which.
-function drawingShot(b, S, L) {
-  const box = N.compositeBox({ x: b.x, y: b.y, s: b.s, w: b.w, h: b.h }, S.map(s => s.pts), L);
+function drawingShot(b, S, L, D) {
+  D = D || [];
+  const box = N.compositeBox({ x: b.x, y: b.y, s: b.s, w: b.w, h: b.h }, S.map(s => s.pts).concat(D.map(N.dimExtent)), L);
   let k = Math.min(4000 / Math.max(box.w, box.h), Math.max(1, 1 / b.s));
   for (let i = 0; i < 8; i++) {
     const W = Math.max(1, Math.ceil(box.w * k)), H = Math.max(1, Math.ceil(box.h * k));
     const off = document.createElement('canvas'); off.width = W; off.height = H;
-    paint(off.getContext('2d'), { s: k, x: -box.x0 * k, y: -box.y0 * k }, W, H, 1, S.map(s => ({ pts: s.pts, c: s.c })), L, null, b);
+    paint(off.getContext('2d'), { s: k, x: -box.x0 * k, y: -box.y0 * k }, W, H, 1, S.map(s => ({ pts: s.pts, c: s.c })), L, null, b, D);
     const png = off.toDataURL('image/png');
     if (png.length < N.REQ_MAX_CHARS) return { png, w: W, h: H, k, box };
     k *= Math.min(0.8, Math.sqrt(N.REQ_MAX_CHARS / png.length) * 0.9);
@@ -650,13 +891,13 @@ function drawingShot(b, S, L) {
 async function sendDrawingMarkup() {
   const b = bgPic();
   if (!b) { status('The drawing is still loading. Try again in a moment.'); return; }
-  const S = strokes(), L = labels();   // no marks is fine too: "make this drawing"
+  const S = strokes(), L = labels(), D = dims();   // no marks is fine too: "make this drawing"
   try {
-    const shot = drawingShot(b, S, L);
+    const shot = drawingShot(b, S, L, D);
     const n = await room.makeIt3D({ type: 'markup', over: 'drawing', png: shot.png, image_w: shot.w, image_h: shot.h,
       px_per_mm: PX_PER_MM, png_px_per_mm: PX_PER_MM * shot.k, origin_px: [shot.box.x0, shot.box.y0], depth: +$('depth').value || 10,
       strokes: S.map(s => ({ c: s.c, pts: s.pts.map(p => [Math.round(p[0]), Math.round(p[1])]) })),
-      labels: L.map(lb => ({ text: lb.text, x: lb.x, y: lb.y, size: lb.size, c: lb.c })),
+      labels: L.map(lb => ({ text: lb.text, x: lb.x, y: lb.y, size: lb.size, c: lb.c })), dims: N.dimsPayload(D),
       background: { x: b.x, y: b.y, s: b.s, w: b.w, h: b.h, scale_set: !!room.bg.sc },
       model: room.model ? { name: room.model.name || '', note: room.model.note || '' } : null });
     status('Marked-up drawing sent as request ' + n + '. Waiting for the model...');
@@ -1027,6 +1268,7 @@ renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, cam)
 // buttons
 // =====================================================================
 $('go').onclick = async () => {
+  pressFlash($('go'));
   if (!room || !room.canDraw()) return;
   if (room.bg) return sendDrawingMarkup();   // marks over a drawing: no gray shape from redlines
   const S = strokes();
@@ -1038,7 +1280,7 @@ $('go').onclick = async () => {
     const shot = snapshot();
     const n = await room.makeIt3D({ png: shot.png, px_per_mm: PX_PER_MM, png_px_per_mm: shot.px_per_mm, depth,
       strokes: S.map(s => s.pts.map(p => [Math.round(p[0]), Math.round(p[1])])), stroke_colors: S.map(s => s.c),
-      labels: labels().map(L => ({ text: L.text, x: L.x, y: L.y, size: L.size, c: L.c })), raw_spec: spec });
+      labels: labels().map(L => ({ text: L.text, x: L.x, y: L.y, size: L.size, c: L.c })), dims: N.dimsPayload(dims()), raw_spec: spec });
     status(`Sent as sketch ${n}. Claude is building the model...`);
   } catch (e) { status('Could not send the sketch. Check the internet and try again.'); }
 };
@@ -1139,6 +1381,8 @@ if ('serviceWorker' in navigator && !FAKE && (location.protocol === 'https:' || 
 window.NAPKIN_DEBUG = {
   room: () => room, view: () => ({ s: v.s, x: v.x, y: v.y }),
   modelParts: () => model.children.length,
+  working: () => ({ go: $('go').classList.contains('building'), text: $('go').textContent, pressed: $('go').classList.contains('pressed'), pane: right.classList.contains('waiting'),
+    anim: getComputedStyle($('go')).animationName, paneAnim: getComputedStyle(right, '::after').animationName }),
   building: () => $('building').hidden ? null : { text: $('btext').textContent, time: $('btime').textContent },
   skew: ms => { clockSkew = +ms || 0; refreshBuilding(); },
   features: () => $('ftree').hidden ? null : { open: !$('ftree').classList.contains('shut'), items: [...$('ftlist').children].map(li => li.textContent) },
@@ -1178,6 +1422,10 @@ window.NAPKIN_DEBUG = {
     model.traverse(o => { if (o.isMesh) { meshes++; const g = o.geometry; tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
       const mat = Array.isArray(o.material) ? o.material[0] : o.material; colors.push(mat && mat.color ? '#' + mat.color.getHexString() : null); } });
     const b = new THREE.Box3().setFromObject(model); return { meshes, tris, colors, min: b.min.toArray(), max: b.max.toArray() }; }, viewTag: () => $('viewtag').textContent, note: () => $('note').textContent,
-  status: () => $('status').textContent, layout: () => Object.assign({}, lay), mode: () => (erasing ? 'erase' : typing ? 'type' : moving ? 'move' : 'draw'), layer: () => layer(), color: () => penColor,
+  keyboard: () => ({ float: kb.float, x: kb.x, y: kb.y, w: kb.w, h: kb.h, fs: $('kpad').style.getPropertyValue('--kfs') }),
+  status: () => $('status').textContent, layout: () => Object.assign({}, lay), mode: () => (erasing ? 'erase' : typing ? 'type' : moving ? 'move' : dimming ? 'dim' : 'draw'),
+  dimKind: () => dimKind, dimEdit: () => dimEdit, dims: () => dims().map(d => ({ id: d.id, k: d.k, p: d.p, q: d.q, v: d.v, text: N.dimText(d).text, typed: N.dimText(d).typed })),
+  // a world (sketch px) point -> page px, for the checks
+  toScreen: (x, y) => { const r = pad.getBoundingClientRect(); return { x: r.left + x * v.s + v.x, y: r.top + y * v.s + v.y }; }, layer: () => layer(), color: () => penColor,
   bg: () => { const b = bgPic(); return b ? { x: b.x, y: b.y, s: b.s, w: b.w, h: b.h } : null; }, scaling: () => scaling && scaling.pts.map(p => p.slice())
 };

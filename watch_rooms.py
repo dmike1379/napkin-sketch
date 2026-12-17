@@ -9,6 +9,9 @@ A "Freeze and draw" request (marks drawn on a still of the 3D view; "type": "mar
                        MARKUP <CODE> <n> <path to .png>
 Marks over a background drawing (Make it 3D with a picture or PDF under the sketch) also print MARKUP;
 their .json has "over": "drawing", png_px_per_mm, origin_px and background {x, y, s, w, h, scale_set}.
+Sketch and over-drawing .json files also carry "dims": [{type (horizontal|vertical|aligned|radius|diameter|angle),
+value_typed (text or null; typed values are exact), value (its number), measured_mm (measured_deg for an angle), p1, p2,
+center (radius/diameter), vertex (angle), text_at, shown}], points in sketch px like the strokes.
 From the feature property panel (no picture; only inbox/<CODE>_<n>.json is saved):
     EDIT <CODE> <n> <path to .json>   "Ask Claude to apply": feature {id, name, type, params}, changes {key: {old, new}}, text
     ASK <CODE> <n> <path to .json>    a question about a feature: feature, text, surface (face point/normal) if picked
