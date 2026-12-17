@@ -16,7 +16,10 @@
      l/<id>   {x,y,z,w,t,c}    typed labels: position, size, text, color
      dm/<id>  {k,p,q,z,t,v}    dimensions on the hand sketch: k = h|v|a|r|d|g (horizontal, vertical, aligned, radius,
                                diameter, angle), p = "x,y,..." defining points, q = "x,y" where it sits, z = text size,
-                               v = the typed value (text; missing = show the measured size, grey)
+                               v = the typed value (text; missing = show the measured size, grey), u = 'in' when it was
+                               typed with the in | mm toggle on inches (missing = mm)
+     sh/<id>  {k,p,c,t}        basic shapes (hand sketch only): k = l|r|c (line, rectangle, circle), p = "x,y,x,y"
+                               (line ends; opposite rectangle corners; circle center + a point on it), c = 'r' for red
      ho/<id>  {k,s,f,d,x,y,g,t} holes (the Hole tool, hand sketch only): k = t|c|w (tapped, clearance, dowel), s = size
                                ('M5', or '5' for a dowel), f = dowel fit p|s, d = depth text ('' = THRU), x,y = center,
                                g = group (identical holes placed in one go share one callout: "4X M5x0.8 THRU")
@@ -104,7 +107,7 @@
     var loaded = { p: false, pen: false, pn: false }, joined = false, reclaiming = false;
     var R = {
       code: code, me: me, strokes: {}, labels: {}, people: {}, pen: null, penHolderName: null, depth: 10,
-      dims: {}, holes: {}, raw: null, model: null, wait: null, bg: null, chat: {}, requests: {}, fStrokes: {}, fLabels: {}, frozen: null, modelSeen: false, rawSeen: false, closed: false, online: true
+      dims: {}, holes: {}, shapes: {}, raw: null, model: null, wait: null, bg: null, chat: {}, requests: {}, fStrokes: {}, fLabels: {}, frozen: null, modelSeen: false, rawSeen: false, closed: false, online: true
     };
     function on(path, type, fn) {
       var r = ref.child(path);
@@ -131,10 +134,11 @@
       if (!v || typeof v.p !== 'string' || typeof v.q !== 'string' || !N.DIM_NPTS[v.k]) return null;
       var p = N.unpackPts(v.p), q = N.unpackPts(v.q);
       if (p.length !== N.DIM_NPTS[v.k] || q.length !== 1) return null;
-      return { k: v.k, p: p, q: q[0], z: Math.max(4, +v.z || 20), t: +v.t || 0, v: typeof v.v === 'string' ? v.v.slice(0, 20) : '' };
+      return { k: v.k, p: p, q: q[0], z: Math.max(4, +v.z || 20), t: +v.t || 0, v: typeof v.v === 'string' ? v.v.slice(0, 20) : '', u: v.u === 'in' ? 'in' : 'mm' };
     }
     keyed('dm', R.dims, convDim, 'dims');
     keyed('ho', R.holes, function (v) { return N.holeOk(v); }, 'holes');
+    keyed('sh', R.shapes, function (v) { return N.shapeOk(v); }, 'shapes');
     keyed('s', R.strokes, convStroke, 'strokes');
     keyed('l', R.labels, convLabel, 'labels');
     // the frozen 3D still and the marks on it (a separate layer: the hand sketch is never touched)
@@ -310,6 +314,18 @@
       if (n) ref.update(u);
       return n;
     };
+    // basic shapes (N-66): add one (sh = {k, p: [a, b], c}); move it (its 2 points)
+    R.shapeList = function () { return R.list(R.shapes); };
+    R.addShape = function (sh) {
+      guard();
+      var o = N.shapeOk(sh);
+      if (!o) return null;
+      var k = ref.child('sh').push().key, rec = { k: o.k, p: N.packPts(o.p), t: Date.now() };
+      if (o.c === 'r') rec.c = 'r';
+      ref.child('sh/' + k).set(rec);
+      return k;
+    };
+    R.moveShape = function (id, p) { guard(); if (R.shapes[id]) return ref.child('sh/' + id + '/p').set(N.packPts(p)); };
     R.moveLabel = function (id, x, y, layer) { guard(); if (LS(layer)[id]) return ref.child(LP(layer) + '/' + id).update({ x: Math.round(x), y: Math.round(y) }); };
     // "Dim": add one (d = {k, p, q, z, v}); move it (its q); set or clear its typed value
     R.addDim = function (d) {
@@ -323,16 +339,20 @@
       return k;
     };
     R.moveDim = function (id, q) { guard(); if (R.dims[id]) return ref.child('dm/' + id + '/q').set(N.packPts([q])); };
-    R.setDimValue = function (id, text) {
+    // unit: the in | mm toggle when it was typed ('in' is kept as u; mm is the default)
+    R.setDimValue = function (id, text, unit) {
       guard();
       if (!R.dims[id]) return;
-      var v = String(text || '').trim().slice(0, 20);
-      return v ? ref.child('dm/' + id + '/v').set(v) : ref.child('dm/' + id + '/v').remove();
+      var v = String(text || '').trim().slice(0, 20), u = {};
+      u['dm/' + id + '/v'] = v || null;
+      u['dm/' + id + '/u'] = v && unit === 'in' && R.dims[id].k !== 'g' ? 'in' : null;
+      return ref.update(u);
     };
     // dIds: dimensions to remove (hand sketch only)
-    R.erase = function (sIds, lIds, layer, dIds, hIds) {
+    R.erase = function (sIds, lIds, layer, dIds, hIds, shIds) {
       guard();
       var u = {}, n = 0;
+      if (layer !== 'f') (shIds || []).forEach(function (id) { if (R.shapes[id]) { u['sh/' + id] = null; n++; } });
       if (layer !== 'f') (dIds || []).forEach(function (id) { if (R.dims[id]) { u['dm/' + id] = null; n++; } });
       if (layer !== 'f') (hIds || []).forEach(function (id) { if (R.holes[id]) { u['ho/' + id] = null; n++; } });
       (sIds || []).forEach(function (id) { if (SS(layer)[id]) { u[SP(layer) + '/' + id] = null; n++; } });
@@ -343,20 +363,21 @@
     R.undo = function (layer) {
       guard();
       var all = R.strokeList(layer).map(function (s) { return [SP(layer), s]; }).concat(R.labelList(layer).map(function (l) { return [LP(layer), l]; }));
-      if (layer !== 'f') all = all.concat(R.dimList().map(function (d) { return ['dm', d]; })).concat(R.holeList().map(function (h) { return ['ho', h]; }));
+      if (layer !== 'f') all = all.concat(R.dimList().map(function (d) { return ['dm', d]; })).concat(R.holeList().map(function (h) { return ['ho', h]; }))
+        .concat(R.shapeList().map(function (x) { return ['sh', x]; }));
       if (!all.length) return false;
       all.sort(function (a, b) { return (a[1].t - b[1].t) || (a[1].id < b[1].id ? -1 : 1); });
       var last = all[all.length - 1];
       ref.child(last[0] + '/' + last[1].id).remove();
       return true;
     };
-    R.clear = function (layer) { guard(); var u = {}; u[SP(layer)] = null; u[LP(layer)] = null; if (layer !== 'f') { u.dm = null; u.ho = null; } return ref.update(u); };
+    R.clear = function (layer) { guard(); var u = {}; u[SP(layer)] = null; u[LP(layer)] = null; if (layer !== 'f') { u.dm = null; u.ho = null; u.sh = null; } return ref.update(u); };
     // "Freeze and draw": a still of the 3D view becomes a temporary sheet for marks; Close removes it and its marks
     R.freeze = function (src, w, h) { guard(); return ref.update({ fz: { src: src, w: Math.round(w), h: Math.round(h), by: me.name, at: TS }, fs: null, fl: null }); };
     R.unfreeze = function () { guard(); return ref.update({ fz: null, fs: null, fl: null }); };
     // "Start over": the whole room back to blank for everyone (sketch, still and marks, background, gray shape, model).
     // People, the pen, thickness and the request history for the home PC stay.
-    R.startOver = function () { guard(); return ref.update({ s: null, l: null, dm: null, ho: null, fz: null, fs: null, fl: null, bg: null, raw: null, model: null, wait: null, chat: null }); };
+    R.startOver = function () { guard(); return ref.update({ s: null, l: null, dm: null, ho: null, sh: null, fz: null, fs: null, fl: null, bg: null, raw: null, model: null, wait: null, chat: null }); };
     // background layer (not erasable): set, rescale/move, remove
     // w, h = picture size in its own px; sc = 1 once "Set scale" made it true to the grid
     R.setBg = function (bg) {
@@ -373,7 +394,7 @@
       return ref.child('bg').update(u);
     };
     R.clearBg = function () { guard(); return ref.child('bg').remove(); };
-    R.setDepth = function (d) { guard(); d = Math.round(+d * 10) / 10; if (d > 0) return ref.child('d').set(d); };
+    R.setDepth = function (d) { guard(); d = Math.round(+d * 1000) / 1000; if (d > 0) return ref.child('d').set(d); };
     // passing the pen clears every pen request (they were asks of the old holder)
     R.passPen = function (id) { guard(); if (!R.people[id] || id === me.id) throw new Error('nobody'); return ref.update({ pen: id, pn: R.people[id].n, rq: null }); };
     // "Request pen": anyone without the pen asks the holder; the entry goes away by itself if they drop out
@@ -421,7 +442,8 @@
           : { type: type, px_per_mm: req.px_per_mm, png_px_per_mm: req.png_px_per_mm || req.px_per_mm, depth: req.depth,
             strokes: req.strokes, stroke_colors: req.stroke_colors || null, labels: req.labels, raw_spec: req.raw_spec };
         // dimensions (hand sketch and marks over a drawing; not marks on a frozen still): typed values are exact
-        if (type === 'sketch' || req.over === 'drawing') { body.dims = req.dims || []; body.holes = req.holes || []; }   // holes: exact (Hole tool)
+        if (type === 'sketch' || req.over === 'drawing') { body.dims = req.dims || []; body.holes = req.holes || []; body.shapes = req.shapes || []; }   // holes, shapes: exact
+        if (req.unit) body.unit = req.unit === 'in' ? 'in' : 'mm';   // the in | mm toggle of the sender (lengths are still mm)
         // "markup over drawing": marks on a background drawing (picture or PDF) in the sketch frame, not on a 3D still
         if (type === 'markup' && req.over === 'drawing') {
           body.over = 'drawing';
@@ -468,6 +490,7 @@
         if (kind === 'edit') body.changes = req.changes;
         if (req.surface) body.surface = req.surface;
         if (answers) body.answers = answers;
+        if (req.unit) body.unit = req.unit === 'in' ? 'in' : 'mm';   // the panel's in | mm toggle (changes are in mm, each with its entered value)
         var line = { who: me.name, text: (kind === 'edit' ? req.summary || text : text).slice(0, 1000) || '(edit)', at: TS, k: kind };
         if (feature) line.feature = feature.id;
         if (answers) line.answers = answers;

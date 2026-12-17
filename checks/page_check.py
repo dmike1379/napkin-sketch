@@ -80,8 +80,8 @@ BAR_JS = '''() => { const b = document.getElementById('bar');
   return { sw: b.scrollWidth, cw: b.clientWidth, right: Math.max(...rs.map(r => r.right)), left: Math.min(...rs.map(r => r.left)),
            iw: innerWidth, ih: innerHeight, rows, h: Math.round(b.getBoundingClientRect().height), mainH: Math.round(m.height), mainB: m.bottom,
            ids: vis.map(e => e.id || e.className) }; }'''
-VIEWER = ['roomChip', 'penChip', 'reqPen', 'fit', 'stl', 'layout', 'fs', 'leave']
-HOLDER_ONLY = ['startOver', 'photo', 'open', 'paste', 'draw', 'erase', 'type', 'move', 'dim', 'hole', 'black', 'red', 'undo', 'clear', 'thick', 'go', 'freeze']
+VIEWER = ['roomChip', 'penChip', 'reqPen', 'fileBtn', 'viewBtn', 'moreBtn']
+HOLDER_ONLY = ['erase', 'type', 'move', 'dim', 'hole', 'thick', 'go', 'freeze']
 
 
 def bar_fits(pg, tag):
@@ -120,6 +120,36 @@ SWITCH_JS = '''() => { const s = document.querySelector('#kpad .kswitch').getBou
 BLUE_JS = '''(src) => new Promise(ok => { const im = new Image(); im.onload = () => { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
   const x = c.getContext('2d', {willReadFrequently: true}); x.drawImage(im, 0, 0); const d = x.getImageData(0, 0, c.width, c.height).data; let n = 0;
   for (let i = 0; i < d.length; i += 4) if (d[i] < 60 && d[i + 1] > 80 && d[i + 1] < 140 && d[i + 2] > 220) n++; ok(n); }; im.src = src; })'''
+
+
+def pen(pg):
+    """Back to drawing: tap the pencil of the current color (N-67: the pencils are the Draw button)."""
+    pg.click('#red' if pg.evaluate('NAPKIN_DEBUG.color()') == 'r' else '#black')
+
+
+MENU_OF = {'fit': 'viewBtn', 'layout': 'viewBtn', 'swap': 'viewBtn', 'fs': 'viewBtn', 'stl': 'fileBtn', 'photo': 'fileBtn', 'open': 'fileBtn',
+           'paste': 'fileBtn', 'setScale': 'fileBtn', 'removeBg': 'fileBtn', 'clear': 'moreBtn', 'startOver': 'moreBtn', 'leave': 'moreBtn'}
+
+
+def mclick(pg, sel, tap=False):
+    """Click an item in one of the bar's menus (File, View, ...): open its menu first (N-67)."""
+    btn = MENU_OF.get(sel.lstrip('#'))
+    if btn and pg.evaluate('document.querySelector(%s).closest(".menu").hidden' % json.dumps(sel)):
+        (pg.tap if tap else pg.click)('#' + btn)
+    (pg.tap if tap else pg.click)(sel)
+
+
+def sign_in(pg, name, pin='4321', t=10):
+    """Accounts are required (N-56): sign in with name + PIN; the signed-in start page shows."""
+    pg.fill('#siName', name); pg.fill('#siPin', pin); pg.click('#siBtn')
+    return wait_until(pg, '!document.getElementById("home").hidden', t)
+
+
+def new_room(pg, name, pin='4321'):
+    """Sign in, then Start new drawing; True once the sketch screen is up."""
+    if pg.evaluate('document.getElementById("home").hidden'): sign_in(pg, name, pin)
+    pg.click('#newBtn')
+    return wait_until(pg, 'window.__napkinRoom && !document.getElementById("app").hidden', 15)
 
 
 def bar_ids(b):
@@ -187,26 +217,30 @@ try:
     with sync_playwright() as p:
         br = p.chromium.launch(headless=True, args=['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'])
 
-        log('1. start screen: a name is required')
+        log('1. start screen: an account is required (sign in to Start or Join)')
         ctx = no_live_db(br.new_context(viewport={'width': 1280, 'height': 800}))
         pg = ctx.new_page(); watch(pg, 'desk')
         dialogs = []
         pg.on('dialog', lambda d: (dialogs.append(d.message), d.accept()))
         pg.goto(BASE + 'index.html?fake=1', wait_until='load')
-        check(pg.is_disabled('#startBtn') and pg.is_disabled('#joinBtn'), 'Start and Join are off with no name')
-        pg.fill('#name', '   ')
-        check(pg.is_disabled('#startBtn'), 'spaces only do not count as a name')
-        pg.fill('#name', 'Tester One')
-        check(pg.is_enabled('#startBtn') and pg.is_disabled('#joinBtn'), 'name typed: Start on; Join waits for a code')
+        check(pg.evaluate('!document.getElementById("name") && !document.getElementById("startBtn")') and pg.is_visible('#siBtn') and pg.is_hidden('#code')
+              and pg.is_hidden('#joinBtn') and pg.is_hidden('#newBtn'), 'signed out: only Sign in; no guest name, no Start or Join')
+        check('Sign in to start or join' in pg.text_content('#signin label'), 'the sign-in box says it is needed to start or join')
+        pg.fill('#siName', '   '); pg.fill('#siPin', '4321')
+        check(pg.is_disabled('#siBtn'), 'spaces only do not count as a name')
+        check(sign_in(pg, 'Tester One'), 'signed in: the start page with Start new drawing and Join')
+        check(pg.is_disabled('#joinBtn'), 'Join waits for a code')
         pg.fill('#code', 'ab')
         check(pg.is_disabled('#joinBtn'), 'Join stays off for a short code')
+        pg.fill('#code', 'bcdf')
+        check(pg.is_enabled('#joinBtn'), 'Join is on for a 4-letter code')
         pg.fill('#code', '')
-        pg.click('#startBtn')
+        pg.click('#newBtn')
         check(wait_until(pg, R + ' && !document.getElementById("app").hidden', 15), 'room started, sketch screen shown')
         code = pg.evaluate(R + '.code')
         check(len(code) == 4 and pg.text_content('#roomChip') == 'Room ' + code, 'room code %s shown on the bar' % code)
         check(pg.text_content('#penChip') == 'Pen: you \u00b7 1 here', 'starter holds the pen (chip: %s)' % pg.text_content('#penChip'))
-        check(pg.evaluate('localStorage.getItem("napkin_name")') == 'Tester One', 'name remembered on this device')
+        check(pg.evaluate(R + '.me.name') == 'Tester One', 'the account name is the name in the room')
         check(('room=' + code) in pg.url, 'address now carries ?room=%s (reload or share)' % code)
         check(wait_until(pg, 'typeof NAPKIN_DEBUG !== "undefined"', 20), 'page script loaded (three.js from the CDN)')
         shot(pg, 'desk_1_room')
@@ -256,7 +290,7 @@ try:
         check(pg.evaluate('window.__remote.depth') == 6, 'thickness 6 mm reaches the other device')
 
         log('4. Make it 3D')
-        pg.click('#draw')
+        pen(pg)
         draw_loop(pg, 0.35, 0.5, 0.25)
         draw_loop(pg, 0.35, 0.5, 0.08)
         check(pg.evaluate('NAPKIN_DEBUG.working()')['text'] == 'Make it 3D', 'Make it 3D button at rest')
@@ -363,8 +397,8 @@ try:
         pg.click('#fpapply')
         check(wait_until(pg, 'window.__napkinFakeStore.get("napkin/rooms/%s/reqn") === %d' % (code, n0 + 1), 5), 'Apply writes a new request (%d)' % (n0 + 1))
         r = req(n0 + 1)
-        check(r and r['type'] == 'edit' and 'png' not in r and r['by'] == 'Tester One' and r['j']['feature']['id'] == 'f4' and r['j']['changes'] == {'radius': {'old': 2, 'new': 3}} and r['j']['model']['name'] == 'post',
-              'edit request: feature f4, radius 2 -> 3, who, model name, no picture')
+        check(r and r['type'] == 'edit' and 'png' not in r and r['by'] == 'Tester One' and r['j']['feature']['id'] == 'f4' and r['j']['changes'] == {'radius': {'old': 2, 'new': 3, 'entered': {'value': 3, 'unit': 'mm'}}} and r['j']['model']['name'] == 'post'
+              and r['j'].get('unit') == 'mm', 'edit request: feature f4, radius 2 -> 3 (entered 3 mm), who, model name, no picture')
         check(pg.evaluate('window.__napkinFakeStore.get("napkin/req/%s").n' % code) == n0 + 1, 'index napkin/req/%s points at it' % code)
         check(wait_until(pg, 'NAPKIN_DEBUG.building() && NAPKIN_DEBUG.building().text === "Claude is building..."', 5), 'edit: "Claude is building..."')
         ch = pg.evaluate('NAPKIN_DEBUG.chat()')
@@ -388,7 +422,7 @@ try:
         check(pg.evaluate('NAPKIN_DEBUG.chat().open'), 'and opens it again')
         pg.click('#type'); pg.focus('#fpask'); pg.keyboard.type('xy')
         check(pg.input_value('#fpask') == 'xy' and pg.text_content('#kshow').strip() == '', 'typing in the chat box does not type on the sketch (Type mode on)')
-        pg.fill('#fpask', ''); pg.click('#keys button[data-k="close"]'); pg.click('#draw')
+        pg.fill('#fpask', ''); pg.click('#keys button[data-k="close"]'); pen(pg)
         pg.evaluate(R + '.passPen("dRemote")')
         check(wait_until(pg, 'NAPKIN_DEBUG.prop() && NAPKIN_DEBUG.prop().readOnly', 5), 'pen passed: the panel turns read-only')
         f = fields()
@@ -438,7 +472,7 @@ try:
             pg.mouse.click(xy1['x'], xy1['y'])
         check(xy1 and pg.evaluate('NAPKIN_DEBUG.prop() && NAPKIN_DEBUG.prop().name') == 'Revolve1', 'click the body: Revolve1 opens')
         with pg.expect_download() as dl:
-            pg.click('#stl')
+            mclick(pg, '#stl')
         ntri = int.from_bytes(open(dl.value.path(), 'rb').read()[80:84], 'little')
         check(ntri == MESH['glb_tris'] and pg.evaluate('NAPKIN_DEBUG.highlight()') > 0, 'Save STL with a face picked: only the model (%d triangles), the glow comes back' % ntri)
         pg.click('#ftlist li[data-id="f3"]')
@@ -446,7 +480,7 @@ try:
               'picking Chamfer1 in the tree highlights its faces too (no surface point)')
         pg.click('#fpclose')
         with pg.expect_download() as dl:
-            pg.click('#stl')
+            mclick(pg, '#stl')
         data = open(dl.value.path(), 'rb').read()
         ntri = int.from_bytes(data[80:84], 'little')
         check(ntri == MESH['glb_tris'] and len(data) == 84 + 50 * ntri, 'Save STL exports the shown GLB mesh (%d triangles)' % ntri)
@@ -456,7 +490,7 @@ try:
         check(mi['colors'][0] == '#3d8ef0' and abs(mi['max'][2] - 10) < 0.01 and abs(mi['min'][2]) < 0.01 and abs(mi['max'][0] - 15) < 0.01, 'STL shows blue, centered, on the grid')
         check(pg.is_hidden('#ftree'), 'a mesh with no features: no feature tree')
         with pg.expect_download() as dl:
-            pg.click('#stl')
+            mclick(pg, '#stl')
         check(int.from_bytes(open(dl.value.path(), 'rb').read()[80:84], 'little') == MESH['stl_tris'], 'Save STL exports the STL model')
         pg.evaluate(POST, [code, {'name': 'bad', 'note': 'bad', 'mesh': {'format': 'glb', 'data': 'bm90IGEgZ2xi'}}])
         check(wait_until(pg, 'NAPKIN_DEBUG.status() === "Could not read the model from Claude."', 10), 'a broken GLB: a plain message, no crash')
@@ -552,7 +586,7 @@ try:
         check(wait_until(pg, 'NAPKIN_DEBUG.reply().box && !NAPKIN_DEBUG.reply().hint && !NAPKIN_DEBUG.options()[2].buttons[0].disabled', 5), 'pen back: reply box and buttons on again')
         pg.focus('#cin'); pg.click('#type'); pg.focus('#cin'); pg.keyboard.type('zz')
         check(pg.input_value('#cin') == 'zz' and pg.text_content('#kshow').strip() == '', 'typing in the reply box does not type on the sketch')
-        pg.fill('#cin', ''); pg.click('#keys button[data-k="close"]'); pg.click('#draw')
+        pg.fill('#cin', ''); pg.click('#keys button[data-k="close"]'); pen(pg)
         vb2 = pg.locator('#vbtn').bounding_box()
         check(not overlap(vb2, pg.locator('#chat').bounding_box()) and not overlap(vb2, pg.locator('#note').bounding_box()), 'the view cube still clears the chat (with the reply box) and the note')
         pg.evaluate('''(code) => window.__napkinFakeStore.client().ref('napkin/rooms/' + code).update({chat: null, wait: null})''', code)
@@ -581,7 +615,7 @@ try:
         check(kb['x'] >= lb['x'] + lb['width'] - 1, 'wide screen: the keypad sits on the right, off the sketch (keypad x %d, sketch ends %d)' % (kb['x'], lb['x'] + lb['width']))
         tx, ty = pad_xy(pg, 0.2, 0.7); pg.mouse.click(tx, ty)
         check(pg.evaluate('window.__remote.labelList("f").map(l => l.text + ":" + l.c)') == ['5mm:r'], 'red text on the still reaches the other device')
-        pg.click('#draw'); pg.click('#undo')
+        pen(pg); pg.click('#undo')
         check(pg.evaluate('window.__remote.labelList("f").length') == 0 and pg.evaluate('window.__remote.strokeList("f").length') == 1, 'Undo on the still removes the newest mark only')
         shot(pg, 'desk_2a_still')
         pg.click('#send')
@@ -604,12 +638,12 @@ try:
         wait_until(pg, 'window.__remote.frozen', 10)
         pg.evaluate('window.__napkinRoom.addStroke([[5,5],[60,5],[60,50]], "r", "f")')
         nd = len(dialogs)
-        pg.click('#startOver')
+        mclick(pg, '#startOver')
         check(pg.is_visible('#confirm') and pg.text_content('#cmsg') == 'Start over for everyone? This clears the sketch and the model.'
               and pg.text_content('#cyes') == 'Start over' and pg.text_content('#cno') == 'Cancel' and len(dialogs) == nd, 'Start over asks in the page (no browser pop-up)')
         pg.click('#cno')
         check(pg.is_hidden('#confirm') and pg.evaluate('window.__remote.strokeList().length') > 0 and pg.evaluate('!!window.__remote.model'), 'Cancel: nothing cleared')
-        pg.click('#startOver'); shot(pg, 'desk_2c_confirm'); pg.click('#cyes')
+        mclick(pg, '#startOver'); shot(pg, 'desk_2c_confirm'); pg.click('#cyes')
         check(wait_until(pg, '!window.__remote.strokeList().length && !window.__remote.labelList().length && !window.__remote.frozen && !window.__remote.strokeList("f").length', 5),
               'Start over: sketch, labels, still and its marks gone for everyone')
         room_now = pg.evaluate('window.__napkinFakeStore.get("napkin/rooms/%s")' % code)
@@ -620,7 +654,7 @@ try:
         check(len(dialogs) == nd, 'no browser alert or confirm used')
 
         log('4c2. dimensions (Dim): snap, keypad value, Smart, radius, diameter, angle, edit, move, erase, sync, Make it 3D')
-        pg.click('#fit'); pg.click('#draw')
+        mclick(pg, '#fit'); pen(pg)
         wpoly(pg, [(100, 200), (300, 200), (300, 400)])
         import math
         wpoly(pg, [(480 + 60 * math.cos(i / 40 * 2 * math.pi), 450 + 60 * math.sin(i / 40 * 2 * math.pi)) for i in range(41)], n=2)
@@ -726,10 +760,10 @@ try:
         check(ag['measured_deg'] == 90 and ag['vertex'] and ag['p1'] and ag['p2'], 'angle: vertex, p1, p2, 90 degrees')
         nb = pg.evaluate(BLUE_JS, rq['png'])
         check(nb > 100, 'the dims are drawn in the request picture (%d blue pixels)' % nb)
-        pg.click('#startOver'); pg.click('#cyes')
+        mclick(pg, '#startOver'); pg.click('#cyes')
         check(wait_until(pg, '!window.__remote.dimList().length && !NAPKIN_DEBUG.dims().length', 5), 'Start over removes the dims for everyone')
         # snapping follows a moved line; a typed value is kept when another dim is started before OK
-        pg.click('#draw'); wpoly(pg, [(100, 300), (300, 300)])
+        pen(pg); wpoly(pg, [(100, 300), (300, 300)])
         pg.click('#move'); wdrag(pg, (200, 300), (200, 360))
         pg.click('#dim'); wdrag(pg, (106, 364), (294, 356))
         D = pg.evaluate('NAPKIN_DEBUG.dims()')
@@ -738,7 +772,7 @@ try:
         pg.click('#dimbar button[data-dk="v"]'); wdrag(pg, (106, 364), (110, 300))
         check(pg.evaluate('NAPKIN_DEBUG.dims()[0].v') == '7', 'a value typed but not OK\'d is kept when the next dim starts')
         pg.click('#keys button[data-k="close"]'); pg.click('#dim')
-        pg.click('#startOver'); pg.click('#cyes')
+        mclick(pg, '#startOver'); pg.click('#cyes')
         wait_until(pg, '!window.__remote.strokeList().length && !window.__remote.dimList().length', 5)
 
         log('4c3. keyboard: switch key always lower right; undock, move, resize, dock')
@@ -799,7 +833,7 @@ try:
         pg.click('#hdepth')
         check(pg.is_visible('#keys') and pg.is_visible('#kok'), 'Depth opens the keypad')
         pg.click('#kpad button[data-k="1"]'); pg.click('#kpad button[data-k="2"]'); pg.click('#kok')
-        check(pg.text_content('#hdepth') == '12 deep' and pg.is_hidden('#keys'), 'OK: the depth button says 12 deep')
+        check(pg.text_content('#hdepth') == '12 mm deep' and pg.is_hidden('#keys'), 'OK: the depth button says 12 mm deep (a bare number is mm)')
         wtap(pg, 360, 480)
         check(wait_until(pg, 'window.__remote.holeList().length === 6', 5) and '\u00d86 DOWEL SLIP FIT x 12 DEEP' in RCO(), 'a dowel hole with its own callout: %s' % RCO())
         wtap(pg, 160, 200)
@@ -825,9 +859,9 @@ try:
         check(dw and dw[0]['size'] == '\u00d86' and dw[0]['fit'] == 'slip' and dw[0]['depth'] == 12 and dw[0]['x_mm'] == 90 and dw[0]['y_mm'] == 120 and dw[0]['thread'] is None,
               'dowel: size, slip fit, depth 12, x_mm/y_mm = sketch px / 4 (%s)' % str(dw and (dw[0]['x_mm'], dw[0]['y_mm'])))
         check(pg.evaluate(BLUE_JS, rq['png']) > 100, 'the holes and callouts are drawn in the request picture')
-        pg.click('#draw')
+        pen(pg)
         check(pg.is_hidden('#holebar'), 'another tool puts the hole bar away')
-        pg.click('#startOver'); pg.click('#cyes')
+        mclick(pg, '#startOver'); pg.click('#cyes')
         check(wait_until(pg, '!window.__remote.holeList().length && !window.__remote.strokeList().length', 5), 'Start over removes the holes for everyone')
 
         log('4c5. tap typed text to change it (N-65)')
@@ -843,7 +877,7 @@ try:
         check(pg.evaluate('NAPKIN_DEBUG.labels()[0].text') == 'BOLT M6', 'the text changes on the sketch as it is typed')
         pg.click('#kok')
         check(wait_until(pg, 'window.__remote.labelList("s").length === 1 && window.__remote.labelList("s")[0].text === "BOLT M6"', 5), 'OK: changed in place for everyone (no second label)')
-        pg.click('#draw'); wtap(pg, 215, 300)
+        pen(pg); wtap(pg, 215, 300)
         check(pg.evaluate('NAPKIN_DEBUG.labelEdit()') and pg.evaluate('NAPKIN_DEBUG.labelEdit().text') == 'BOLT M6' and not pg.evaluate('window.__remote.strokeList().length'), 'Draw mode: a tap on the text opens it too (no dot drawn)')
         pg.click('#keys button[data-k="close"]')
         check(pg.evaluate('window.__remote.labelList("s")[0].text') == 'BOLT M6' and pg.is_hidden('#keys'), 'Close keeps it as it was')
@@ -855,7 +889,130 @@ try:
         wtap(pg, 210, 300); pg.click('#kpad button[data-k="⌫"]'); pg.click('#kpad button[data-k="⌫"]'); pg.press('body', 'Enter')
         check(wait_until(pg, '!window.__remote.labelList("s").length', 5), 'emptied and Enter: the text is removed')
         pg.click('#kpad .kswitch'); pg.click('#keys button[data-k="close"]')
-        pg.click('#draw')
+        pen(pg)
+
+        log('4c6. pen section, menus, shapes (N-66), Hand, Snap / Freeform, in | mm (N-67)')
+        def SHP(): return pg.evaluate('window.__remote.shapeList().map(x => ({k: x.k, p: x.p, c: x.c}))')
+        def lastreq():
+            n = pg.evaluate('window.__napkinFakeStore.get("napkin/rooms/%s/reqn")' % code)
+            return pg.evaluate('(() => { const r = window.__napkinFakeStore.get("napkin/rooms/%s/req/%d"); return {png: r.png, j: JSON.parse(r.j)}; })()' % (code, n))
+        mclick(pg, '#startOver'); pg.click('#cyes'); mclick(pg, '#fit')
+        pb, lb = pg.locator('#pens').bounding_box(), pg.locator('#left').bounding_box()
+        check(pb['x'] + pb['width'] <= lb['x'] + lb['width'] + 1 and pb['x'] > lb['x'] + lb['width'] / 2 and pb['y'] < lb['y'] + 30, 'the pen section is in the upper right of the sketch')
+        rad = pg.evaluate('["black", "red", "shLine", "shRect", "shCircle", "hand"].map(i => getComputedStyle(document.getElementById(i)).borderRadius)')
+        check(all(r == '50%' for r in rad) and pg.evaluate('NAPKIN_DEBUG.pens()') == ['black'], 'pencils, shapes and Hand are round buttons; the black pencil is on (%s)' % pg.evaluate('NAPKIN_DEBUG.pens()'))
+        ub = pg.locator('#undo').bounding_box()
+        check(ub['width'] >= 80 and ub['height'] >= 40 and ub['x'] > lb['x'] + lb['width'] / 2, 'Undo is big and in the pen section (%d x %d)' % (ub['width'], ub['height']))
+        check(pg.is_hidden('#moreMenu') and pg.is_hidden('#clear') and pg.is_hidden('#startOver') and pg.is_hidden('#leave'), 'Clear, Start over and Leave are fenced off in the room menu')
+        pg.click('#moreBtn')
+        check(pg.is_visible('#clear') and pg.is_visible('#startOver') and pg.is_visible('#leave') and 'open' in pg.get_attribute('#moreBtn', 'class'), 'the room menu (...) shows Clear, Start over, Leave')
+        pg.click('#viewBtn')
+        check(pg.is_hidden('#moreMenu') and pg.is_visible('#fit') and pg.is_visible('#layout') and pg.is_visible('#fs'), 'one menu at a time: View shows Reset zoom, Picture in picture, Full screen')
+        x0, y0 = pad_xy(pg, 0.3, 0.8); pg.mouse.click(x0, y0)
+        check(pg.is_hidden('#viewMenu') and pg.evaluate('window.__remote.strokeList().length') == 0, 'a tap outside closes the menu (and leaves no ink)')
+        # shapes, Snap on: corners snap to the 5 mm grid, then to shape points
+        pg.click('#shRect')
+        check(pg.evaluate('NAPKIN_DEBUG.mode()') == 'shape' and pg.evaluate('NAPKIN_DEBUG.pens()') == ['shRect'] and pg.text_content('#snap') == 'Snap', 'Rectangle tool on (lit); Snap is on')
+        wdrag(pg, (101, 103), (279, 182))
+        check(wait_until(pg, 'window.__remote.shapeList().length === 1', 5) and SHP()[0] == {'k': 'r', 'p': [[100, 100], [280, 180]], 'c': 'k'}, 'a rectangle, corners snapped to the grid, reaches the other device: %s' % SHP())
+        check('Rectangle 45 x 20 mm' in pg.evaluate('NAPKIN_DEBUG.status()'), 'its size shows while drawing: %s' % pg.evaluate('NAPKIN_DEBUG.status()'))
+        pg.click('#shCircle'); wdrag(pg, (402, 301), (441, 299))
+        check(wait_until(pg, 'window.__remote.shapeList().length === 2', 5) and SHP()[1]['k'] == 'c' and SHP()[1]['p'] == [[400, 300], [440, 300]], 'a circle from its center out (snapped): %s' % SHP()[1:])
+        pg.click('#shLine'); wdrag(pg, (283, 177), (397, 263))
+        check(wait_until(pg, 'window.__remote.shapeList().length === 3', 5) and SHP()[2]['p'] == [[280, 180], [400, 260]], 'a line snaps to the rectangle corner and the circle top: %s' % SHP()[2:])
+        pg.click('#snap')
+        check(pg.text_content('#snap') == 'Freeform' and pg.evaluate('localStorage.getItem("napkin_snap")') == 'free', 'the toggle says Freeform (remembered)')
+        wdrag(pg, (503, 503), (577, 551))
+        wait_until(pg, 'window.__remote.shapeList().length === 4', 5)
+        fp = SHP()[3]['p']
+        check(abs(fp[0][0] - 503) < 1.5 and abs(fp[1][1] - 551) < 1.5 and fp[0][0] % 20 != 0, 'Freeform: the line goes exactly where dragged (%s)' % fp)
+        pg.click('#undo')
+        check(wait_until(pg, 'window.__remote.shapeList().length === 3', 5), 'Undo takes the last shape back (for everyone)')
+        pg.click('#snap')
+        # dims and holes snap to shapes
+        pg.click('#dim'); pg.click('#dimbar button[data-dk="s"]')
+        wdrag(pg, (104, 96), (276, 104))
+        D = pg.evaluate('NAPKIN_DEBUG.dims()')
+        check(len(D) == 1 and D[0]['p'] == [[100, 100], [280, 100]] and D[0]['text'] == '45', 'a dim snaps to the rectangle corners (45): %s' % (D and D[0]))
+        pg.click('#keys button[data-k="close"]')
+        wtap(pg, 441, 300)
+        D = pg.evaluate('NAPKIN_DEBUG.dims()')
+        check(len(D) == 2 and D[1]['k'] == 'd' and D[1]['text'] == '\u00d820', 'Smart tap on a circle shape: its exact diameter (%s)' % (D[-1]['text']))
+        pg.click('#keys button[data-k="close"]')
+        pg.click('#hole'); wtap(pg, 405, 304)
+        check(wait_until(pg, 'window.__remote.holeList().length === 1', 5) and pg.evaluate('window.__remote.holeList()[0].x') == 400 and pg.evaluate('window.__remote.holeList()[0].y') == 300,
+              'a hole snaps to the circle center')
+        # move and erase shapes
+        pg.click('#move'); wdrag(pg, (100, 150), (120, 150))
+        check(wait_until(pg, 'window.__remote.shapeList()[0].p[0][0] === 120', 5) and SHP()[0]['p'] == [[120, 100], [300, 180]], 'Move drags a shape (the other device sees it): %s' % SHP()[0])
+        pg.click('#erase'); wtap(pg, 340, 220)
+        check(wait_until(pg, 'window.__remote.shapeList().length === 2', 5) and [x['k'] for x in SHP()] == ['r', 'c'], 'the eraser removes a shape')
+        # Hand: one finger looks around, no ink; a pencil goes back to drawing
+        pg.click('#hand')
+        check(pg.evaluate('NAPKIN_DEBUG.mode()') == 'hand' and pg.evaluate('NAPKIN_DEBUG.pens()') == ['hand'], 'Hand on (lit)')
+        v0 = pg.evaluate('NAPKIN_DEBUG.view()'); x0, y0 = pad_xy(pg, 0.3, 0.7)
+        pg.mouse.move(x0, y0); pg.mouse.down(); pg.mouse.move(x0 + 60, y0 + 30, steps=6); pg.mouse.up()
+        v1 = pg.evaluate('NAPKIN_DEBUG.view()')
+        check(pg.evaluate('window.__remote.strokeList().length') == 0 and len(SHP()) == 2 and abs(v1['x'] - v0['x'] - 60) < 2, 'Hand: a one-finger drag pans the sketch and leaves no ink')
+        pg.click('#red')
+        check(pg.evaluate('NAPKIN_DEBUG.mode()') == 'draw' and pg.evaluate('NAPKIN_DEBUG.color()') == 'r' and pg.evaluate('NAPKIN_DEBUG.pens()') == ['red'], 'tapping the red pencil leaves Hand: drawing in red')
+        pg.click('#black'); mclick(pg, '#fit')
+        # Make it 3D with shapes, a hole and dims but no freehand lines
+        n0 = pg.evaluate('window.__napkinFakeStore.get("napkin/rooms/%s/reqn")' % code) or 0
+        pg.click('#go')
+        check(wait_until(pg, 'window.__napkinFakeStore.get("napkin/rooms/%s/reqn") === %d' % (code, n0 + 1), 10) and pg.evaluate('NAPKIN_DEBUG.status()') != 'Draw something first.',
+              'Make it 3D with shapes and holes but no freehand lines is sent (no "Draw something first")')
+        j = lastreq()['j']
+        sh = {x['type']: x for x in j.get('shapes') or []}
+        check(sh.get('rect', {}).get('x_mm') == 30 and sh['rect']['y_mm'] == 25 and sh['rect']['w_mm'] == 45 and sh['rect']['h_mm'] == 20, 'the request lists the rectangle exactly in mm: %s' % sh.get('rect'))
+        check(sh.get('circle', {}).get('cx_mm') == 100 and sh['circle']['d_mm'] == 20 and j.get('unit') == 'mm' and len(j['raw_spec']['parts']) >= 1, 'and the circle (d 20 mm), the unit, a raw spec from the closed shapes')
+        # in | mm: lengths typed and shown in the unit; holes stay metric
+        pg.click('#unit')
+        check(pg.evaluate('NAPKIN_DEBUG.unit()') == 'in' and pg.evaluate('localStorage.getItem("napkin_unit")') == 'in' and pg.text_content('#unit .on') == 'in', 'in | mm: inches on (remembered on this device)')
+        T = [d['text'] for d in pg.evaluate('NAPKIN_DEBUG.dims()')]
+        check(T == ['1.772"', '\u00d80.787"'] and pg.text_content('#depthUnit') == 'in' and abs(float(pg.input_value('#depth')) - 6 / 25.4) < 0.001,
+              'dims and the thickness switch to inches: %s, %s in' % (T, pg.input_value('#depth')))
+        pg.click('#dim'); wdrag(pg, (124, 176), (296, 184))
+        pg.click('#kpad button[data-k="2"]'); pg.click('#kok')
+        check(wait_until(pg, 'window.__remote.dimList().length === 3', 5) and pg.evaluate('window.__remote.dimList()[2].v') == '2' and pg.evaluate('window.__remote.dimList()[2].u') == 'in'
+              and pg.evaluate('NAPKIN_DEBUG.dims()[2].text') == '2"', 'a dim typed 2 in inch mode is 2" (kept with its unit)')
+        pg.click('#hole'); pg.click('#hdepth'); pg.click('#kpad button[data-k="6"]')
+        check(pg.text_content('#kshow') == '6 mm', 'hole depth keypad still shows mm in inch mode (holes are metric)')
+        pg.click('#kok')
+        check(pg.text_content('#hdepth') == '6 mm deep', 'hole depth stays 6 mm deep')
+        pg.click('#hdepth'); pg.click('#kpad button[data-k="⌫"]'); pg.click('#kok'); pen(pg)
+        pg.click('#shRect'); wdrag(pg, (401, 401), (459, 439))
+        check('Rectangle 0.591 x 0.394 in' in pg.evaluate('NAPKIN_DEBUG.status()'), 'shape sizes show in inches: %s' % pg.evaluate('NAPKIN_DEBUG.status()'))
+        pg.click('#undo'); pen(pg)
+        pg.click('#go')
+        check(wait_until(pg, 'window.__napkinFakeStore.get("napkin/rooms/%s/reqn") === %d' % (code, n0 + 2), 10), 'Make it 3D in inch mode')
+        j = lastreq()['j']; d2 = j['dims'][2]
+        check(j['unit'] == 'in' and d2['value'] == 2 and d2['unit'] == 'in' and d2['value_mm'] == 50.8 and j['depth'] == 6 and j['shapes'][0]['w_mm'] == 45,
+              'the request: unit in, the dim 2 in = 50.8 mm (value + unit), thickness and shapes still in mm')
+        # property panel lengths in inches (a hole's stay mm)
+        pg.evaluate("""(m) => window.__napkinFakeStore.client().ref('napkin/rooms/' + window.__napkinRoom.code + '/model').set(m)""",
+                    {'name': 'post', 'note': 'units', 'mesh': {'format': 'glb', 'data': MESH['glb']}, 'features': MESH['glb_feats']})
+        wait_until(pg, 'NAPKIN_DEBUG.features() !== null && NAPKIN_DEBUG.features().items.length > 2', 10)
+        if not pg.evaluate('NAPKIN_DEBUG.features().open'): pg.click('#fthead')
+        pg.click('#ftlist li[data-id="f4"]')
+        fr = {f['key']: f for f in pg.evaluate('NAPKIN_DEBUG.prop().fields')}
+        check(fr['radius']['value'] == '0.0787' and fr['radius']['unit'] == 'in', 'the panel shows Fillet1 R2 mm as 0.0787 in')
+        pg.fill('#fpfields input[data-key="radius"]', '0.1'); pg.click('#fpapply')
+        check(wait_until(pg, 'window.__napkinFakeStore.get("napkin/rooms/%s/reqn") === %d' % (code, n0 + 3), 5), 'Apply in inches sends an edit')
+        e = lastreq()['j']
+        check(e['changes']['radius'] == {'old': 2, 'new': 2.54, 'entered': {'value': 0.1, 'unit': 'in'}} and e['unit'] == 'in', 'the edit: radius 2 -> 2.54 mm, entered 0.1 in (%s)' % e['changes'])
+        pg.click('#unit')
+        fr = {f['key']: f for f in pg.evaluate('NAPKIN_DEBUG.prop().fields')}
+        check(fr['radius']['value'] == '2.54' and fr['radius']['unit'] == 'mm' and pg.evaluate('NAPKIN_DEBUG.dims()[2].text') == '50.8', 'back to mm: the panel value being changed and the 2" dim convert (2.54 mm, 50.8)')
+        pg.click('#unit')
+        pg.locator('#ftlist li', has_text='Hole').first.click()
+        hf = [f['unit'] for f in pg.evaluate('NAPKIN_DEBUG.prop().fields') if f['key'] in ('dia', 'depth')]
+        check(hf and all(u == 'mm' for u in hf), 'a hole feature keeps mm in inch mode (%s)' % hf)
+        pg.click('#fpclose'); pg.click('#unit')
+        check(pg.evaluate('NAPKIN_DEBUG.unit()') == 'mm', 'back to mm')
+        mclick(pg, '#startOver'); pg.click('#cyes')
+        check(wait_until(pg, '!window.__remote.shapeList().length && !window.__remote.dimList().length', 5), 'Start over removes the shapes for everyone')
+        pen(pg)
 
         log('4d. background drawing: Photo, Open (picture, PDF), Paste, Set scale, Make it 3D, Remove, Start over')
         BGPX = '''async (pts) => { const im = new Image(); im.src = window.__remote.bg.src; await im.decode();
@@ -868,10 +1025,13 @@ try:
         def wait_bg_change(old, t=20): return wait_until(pg, 'window.__remote.bg && window.__remote.bg.src !== window.__oldBg', t)
         def pick(btn, path):
             with pg.expect_file_chooser() as fc:
-                pg.click(btn)
+                mclick(pg, btn)
             fc.value.set_files(path)
-        check(all(pg.is_visible('#' + i) for i in ('photo', 'open', 'paste')) and pg.is_hidden('#setScale') and pg.is_hidden('#removeBg'),
-              'pen holder: Photo, Open, Paste on the bar; Set scale and Remove only once there is a drawing')
+        pg.click('#fileBtn')
+        check(all(pg.is_visible('#' + i) for i in ('photo', 'open', 'paste', 'stl')) and pg.is_hidden('#setScale') and pg.is_hidden('#removeBg'),
+              'pen holder: Photo, Open, Paste, Save STL in the File menu; Set scale and Remove only once there is a drawing')
+        pg.click('#fileBtn')
+        check(pg.is_hidden('#fileMenu'), 'tapping File again closes the menu')
         check(pg.get_attribute('#photoIn', 'accept') == 'image/*' and pg.get_attribute('#photoIn', 'capture') == 'environment',
               'Photo opens the camera on phones (accept image/*, capture environment); a file picker on desktop')
         # Photo: a big, noisy (photo-like) picture
@@ -885,9 +1045,9 @@ try:
         bx1, by1 = bg['x'] + bg['w'] * bg['s'], bg['y'] + bg['h'] * bg['s']
         check(bg['x'] >= X0 - 1 and bg['y'] >= Y0 - 1 and bx1 <= X1 + 1 and by1 <= Y1 + 1 and (bx1 - bg['x'] > 0.9 * (X1 - X0) or by1 - bg['y'] > 0.9 * (Y1 - Y0)),
               'no scale yet: it fills the visible sketch area')
-        check(pg.is_visible('#setScale') and pg.is_visible('#removeBg'), 'Set scale and Remove background appear')
+        check(pg.evaluate('!document.getElementById("setScale").hidden && !document.getElementById("removeBg").hidden'), 'Set scale and Remove background appear (File menu)')
         check(wait_until(pg, 'NAPKIN_DEBUG.bg() && NAPKIN_DEBUG.bg().w === 1600', 10), 'the pen holder sees it under the sketch')
-        pg.click('#erase'); ex, ey = pad_xy(pg, 0.5, 0.5); pg.mouse.click(ex, ey); pg.mouse.click(ex + 30, ey + 10); pg.click('#draw')
+        pg.click('#erase'); ex, ey = pad_xy(pg, 0.5, 0.5); pg.mouse.click(ex, ey); pg.mouse.click(ex + 30, ey + 10); pen(pg)
         check(pg.evaluate('!!window.__remote.bg'), 'the eraser does not touch the background')
         shot(pg, 'desk_5a_photo')
         # Open: a small PNG (never enlarged)
@@ -922,24 +1082,24 @@ try:
         check(px[0][0] > 180 and px[0][1] < 80, 'pasted picture is right (red): %s' % px)
         pg.click('#type'); pg.keyboard.press('Control+v'); pg.wait_for_timeout(300)
         check('V' not in pg.text_content('#kshow'), 'Ctrl+V in Type mode does not type a "V"')
-        pg.click('#draw')
+        pen(pg)
         # Paste button: blocked by the browser, then allowed
         ctx.clear_permissions()
         pg.evaluate('document.getElementById("status").textContent = ""')
-        pg.click('#paste')
+        mclick(pg, '#paste')
         check(wait_until(pg, '/will not let the page read the clipboard/.test(document.getElementById("status").textContent)', 10),
               'Paste button, clipboard blocked: clear message (%s)' % pg.text_content('#status')[:80])
         ctx.grant_permissions(['clipboard-read', 'clipboard-write'], origin=BASE.rstrip('/'))
         wrote = pg.evaluate('''async () => { try { const c = document.createElement('canvas'); c.width = 90; c.height = 60; const x = c.getContext('2d');
             x.fillStyle = '#00b000'; x.fillRect(0, 0, 90, 60); const b = await new Promise(r => c.toBlob(r, 'image/png'));
             await navigator.clipboard.write([new ClipboardItem({'image/png': b})]); return 'ok'; } catch (e) { return String(e); } }''')
-        old = bgsrc(); pg.click('#paste')
+        old = bgsrc(); mclick(pg, '#paste')
         check(wrote == 'ok' and wait_bg_change(old, 10) and pg.evaluate('window.__remote.bg.w') == 90, 'Paste button with clipboard allowed: the picture becomes the background (%s)' % wrote)
         ctx.clear_permissions()
         # Set scale: tap 2 points, type 50 mm
         pg.evaluate('window.__napkinRoom.setBg({src: window.__remote.bg.src, x: 0, y: 0, s: 3, w: 90, h: 60})')
         wait_until(pg, 'window.__remote.bg.s === 3', 5)
-        pg.click('#setScale')
+        mclick(pg, '#setScale')
         check(pg.evaluate('NAPKIN_DEBUG.scaling()') == [] and 'tap 2 points' in pg.text_content('#status') and 'go' in pg.get_attribute('#setScale', 'class'), 'Set scale: lit up, asks for 2 taps')
         ns0 = pg.evaluate('Object.keys(window.__remote.strokes).length')
         ax, ay = pad_xy(pg, 0.25, 0.5); bx, by = pad_xy(pg, 0.65, 0.5)
@@ -982,16 +1142,16 @@ try:
         check(fit['k'] > 4 and (fit['w'] >= 1600 or fit['len'] > 3500000) and fit['len'] < 5000000 and fit['sc'] is False,
               'readable sheet: %d x %d px, %.2f px per mm (more than 1:1), %d characters, scale not set' % (fit['w'], fit['h'], fit['k'], fit['len']))
         # Set scale on a touch screen: a two-finger pinch must not leave a point
-        pg.click('#setScale')
+        mclick(pg, '#setScale')
         pg.evaluate('''() => { const pad = document.getElementById('pad'), r = pad.getBoundingClientRect();
             const ev = (t, id, x) => pad.dispatchEvent(new PointerEvent(t, {pointerId: id, pointerType: 'touch', isPrimary: id === 11, clientX: r.left + x, clientY: r.top + 100, bubbles: true}));
             ev('pointerdown', 11, 100); ev('pointerdown', 12, 200); ev('pointermove', 12, 260); ev('pointerup', 11, 100); ev('pointerup', 12, 260); }''')
         check(pg.evaluate('NAPKIN_DEBUG.scaling()') == [], 'Set scale: a two-finger pinch adds no point')
-        pg.click('#setScale')
+        mclick(pg, '#setScale')
         check(pg.evaluate('NAPKIN_DEBUG.scaling()') is None and not pg.evaluate('window.__remote.bg.sc'), 'tapping Set scale again cancels it')
         n0 += 1
         # size cap: a noisy photo blown up by Set scale still sends under the database limit
-        pg.click('#setScale'); pg.mouse.click(ax, ay); pg.mouse.click(bx, by)
+        mclick(pg, '#setScale'); pg.mouse.click(ax, ay); pg.mouse.click(bx, by)
         for k_ in '2000': pg.click('#kpad button[data-k="%s"]' % k_)
         pg.keyboard.press('Enter')
         check(wait_until(pg, 'window.__remote.bg.sc', 5), 'Enter on the keyboard also sets the scale')
@@ -1002,10 +1162,10 @@ try:
         shot(pg, 'desk_5d_scaled')
         # Remove background; Start over also clears it
         nmarks = pg.evaluate('window.__remote.strokeList().length')
-        pg.click('#removeBg')
-        check(wait_until(pg, '!window.__remote.bg', 5) and pg.evaluate('window.__remote.strokeList().length') == nmarks and pg.is_hidden('#setScale'), 'Remove background: gone for everyone, marks stay')
+        mclick(pg, '#removeBg')
+        check(wait_until(pg, '!window.__remote.bg', 5) and pg.evaluate('window.__remote.strokeList().length') == nmarks and pg.evaluate('document.getElementById("setScale").hidden'), 'Remove background: gone for everyone, marks stay')
         pick('#open', FIX['png']); wait_until(pg, '!!window.__remote.bg', 20)
-        pg.click('#startOver'); pg.click('#cyes')
+        mclick(pg, '#startOver'); pg.click('#cyes')
         check(wait_until(pg, '!window.__remote.bg && !window.__remote.strokeList().length', 5) and not pg.evaluate('window.__napkinFakeStore.get("napkin/rooms/%s/bg")' % code), 'Start over clears the background too')
         check(pg.evaluate('!window.__remote.canDraw()') and pg.evaluate('(() => { try { window.__remote.setBg({src: "data:,", s: 1}); return "no error"; } catch (e) { return e.message; } })()') == 'nopen',
               'without the pen another device cannot set the background')
@@ -1013,7 +1173,13 @@ try:
         log('5. pass the pen')
         pg.click('#penChip'); pg.click('#plist button:has-text("Remote Two")')
         check(pg.evaluate('window.__remote.canDraw()') and pg.text_content('#penChip') == 'Pen: Remote Two \u00b7 2 here', 'pen passed by name')
-        check(pg.is_hidden('#draw') and pg.is_hidden('#go') and pg.is_hidden('#clear') and pg.is_hidden('#depth'), 'tools are hidden without the pen')
+        check(pg.is_hidden('#black') and pg.is_hidden('#go') and pg.is_hidden('#clear') and pg.is_hidden('#depth'), 'tools are hidden without the pen')
+        check(pg.is_hidden('#shRect') and pg.is_hidden('#hand') and pg.is_hidden('#undo') and pg.is_visible('#unit'), 'viewer: the pen section shows only in | mm')
+        pg.click('#moreBtn')
+        check(pg.is_visible('#leave') and pg.is_hidden('#clear') and pg.is_hidden('#startOver'), 'viewer: the room menu has Leave only')
+        pg.click('#fileBtn')
+        check(pg.is_visible('#stl') and pg.is_hidden('#photo'), 'viewer: the File menu has Save STL only')
+        pg.click('#fileBtn')
         n0 = pg.evaluate('Object.keys(%s.strokes).length' % R)
         v0 = pg.evaluate('NAPKIN_DEBUG.view()')
         x1, y1 = pad_xy(pg, 0.5, 0.5)
@@ -1041,7 +1207,7 @@ try:
         pg.click('#reqPen')
         wait_until(pg, 'window.__remote.penRequests().length === 1', 5)
         pg.evaluate('window.__remote.answerRequest(%s, true)' % json.dumps(me_id))
-        check(pg.is_enabled('#draw') and pg.text_content('#penChip').startswith('Pen: you'), 'pen came back (Pass pen on the request)')
+        check(pg.is_enabled('#black') and pg.text_content('#penChip').startswith('Pen: you'), 'pen came back (Pass pen on the request)')
         b = pg.evaluate(BAR_JS)
         check(all(i in bar_ids(b) for i in HOLDER_ONLY) and 'reqPen' not in b['ids'], 'with the pen the full toolbar is back: %s' % bar_ids(b))
         check(not pg.evaluate('window.__napkinFakeStore.get("napkin/rooms/%s/rq")' % code), 'requests cleared when the pen changed hands')
@@ -1066,11 +1232,17 @@ try:
         wait_until(pg, '!document.getElementById("asks").hidden', 5)
         pg.click('#asks button.pass')
         check(pg.evaluate('window.__remote.canDraw()') and pg.is_hidden('#asks') and not pg.evaluate('window.__napkinFakeStore.get("napkin/rooms/%s/rq")' % code), 'Pass pen: the requester has the pen; notice and requests cleared')
-        check(pg.is_hidden('#draw') and pg.is_visible('#reqPen'), 'after passing, the bar collapses to the viewer controls')
+        check(pg.is_hidden('#black') and pg.is_visible('#reqPen'), 'after passing, the bar collapses to the viewer controls')
         pg.evaluate('window.__remote.passPen("%s")' % me_id)
-        check(pg.is_enabled('#draw') and pg.text_content('#penChip').startswith('Pen: you'), 'pen came back')
-        pg.click('#clear')
-        check(pg.evaluate('Object.keys(window.__remote.strokes).length') == 0, 'Clear (after OK) empties the sketch everywhere')
+        check(pg.is_enabled('#black') and pg.text_content('#penChip').startswith('Pen: you'), 'pen came back')
+        nd = len(dialogs)
+        mclick(pg, '#clear')
+        check(pg.is_visible('#confirm') and pg.text_content('#cyes') == 'Clear' and 'Clear the sketch' in pg.text_content('#cmsg') and len(dialogs) == nd
+              and pg.evaluate('Object.keys(window.__remote.strokes).length') > 0, 'Clear (in the room menu) asks first, in the page; nothing cleared yet')
+        pg.click('#cno')
+        check(pg.evaluate('Object.keys(window.__remote.strokes).length') > 0, 'Cancel keeps the sketch')
+        mclick(pg, '#clear'); pg.click('#cyes')
+        check(wait_until(pg, 'Object.keys(window.__remote.strokes).length === 0', 5), 'Clear (after the in-page OK) empties the sketch everywhere')
 
         log('6. layout: divider, picture in picture')
         lw0 = pg.locator('#left').bounding_box()['width']
@@ -1081,10 +1253,10 @@ try:
         check(lw1 < lw0 - 200, 'dragging the divider resizes the panes (%d -> %d px)' % (lw0, lw1))
         cw = pg.evaluate('document.getElementById("pad").width')
         check(abs(cw - lw1) < 3, 'sketch canvas follows the new size')
-        pg.click('#layout')
+        mclick(pg, '#layout')
         lb, rb = pg.locator('#left').bounding_box(), pg.locator('#right').bounding_box()
         check(pg.evaluate('NAPKIN_DEBUG.layout().pip') and lb['width'] > 1200 and rb['width'] < 500, 'picture in picture: sketch full, 3D small in the corner')
-        pg.click('#swap')
+        mclick(pg, '#swap')
         lb, rb = pg.locator('#left').bounding_box(), pg.locator('#right').bounding_box()
         check(rb['width'] > 1200 and lb['width'] < 500, 'Swap: 3D full, sketch small')
         check(pg.evaluate('getComputedStyle(document.getElementById("left")).pointerEvents') == 'none', 'the small pane is look-only')
@@ -1115,7 +1287,7 @@ try:
         check(abs(sb2['x'] + sb2['width'] - sb1['x'] - sb1['width']) < 2 and abs(sb2['y'] + sb2['height'] - sb1['y'] - sb1['height']) < 2, 'resizing keeps the lower-right corner in place')
         cw = pg.evaluate('document.getElementById("pad").clientWidth')
         check(abs(pb['pad'][0] / pb['dpr'] - cw) < 2 and abs(cw - (sb2['width'] - 4)) < 2, 'the sketch inside follows the new size (canvas %d px)' % pb['pad'][0])
-        pg.click('#swap')
+        mclick(pg, '#swap')
         rb2 = bb('#right'); pb = pg.evaluate('NAPKIN_DEBUG.pip()')
         check(all(abs(rb2[k] - sb2[k]) < 2 for k in ('x', 'y', 'width', 'height')), 'Swap: the 3D view takes the same floating window')
         check(abs(pb['view'][0] - (rb2['width'] - 4)) < 2 and abs(pb['view'][1] - (rb2['height'] - 4)) < 2 and abs(pb['aspect'] - pb['view'][0] / pb['view'][1]) < 0.01,
@@ -1146,13 +1318,13 @@ try:
         check(wait_until(pg, 'Object.keys(window.__remote.strokes).length === %d' % (n0 + 1), 5), 'the big sketch still draws with the picture in picture open' + ('' if pg.evaluate('Object.keys(window.__remote.strokes).length') == n0 + 1 else ' (debug: mode %s, mine %s, status %s)' % (pg.evaluate('NAPKIN_DEBUG.mode()'), pg.evaluate('window.__napkinRoom.strokeList().length'), pg.evaluate('NAPKIN_DEBUG.status()'))))
         pg.click('#undo')
         check(wait_until(pg, 'Object.keys(window.__remote.strokes).length === %d' % n0, 5), 'Undo takes it back')
-        pg.click('#layout')
+        mclick(pg, '#layout')
         check(not pg.evaluate('NAPKIN_DEBUG.layout().pip') and pg.is_visible('#divider'), 'back to split view')
-        pg.click('#fs'); pg.wait_for_timeout(300)
+        mclick(pg, '#fs'); pg.wait_for_timeout(300)
         check(True, 'Full screen button clicked without an error (headless browser)')
 
         log('7. leaving')
-        pg.click('#leave')
+        mclick(pg, '#leave')
         check(pg.is_visible('#start') and pg.input_value('#code') == code, 'Leave goes back to the start screen with the code filled in')
         old_id = pg.evaluate('sessionStorage.getItem("napkin_device")')
         check(pg.evaluate('!window.__remote.people["%s"] && window.__remote.canTakePen()' % old_id), 'the other device sees them go and may take the pen')
@@ -1160,25 +1332,23 @@ try:
         pg.evaluate('sessionStorage.removeItem("napkin_device")')
         pg.click('#joinBtn')
         check(wait_until(pg, '%s && %s.me.id !== "%s" && %s.canDraw()' % (R, R, old_id, R), 5), 'rejoin under the same name in a new session: the pen comes back')
-        check(wait_until(pg, 'NAPKIN_DEBUG.status() === "Welcome back: the pen is yours again."', 3) and pg.is_visible('#draw') and pg.evaluate('window.__remote.penName()') == 'Tester One',
+        check(wait_until(pg, 'NAPKIN_DEBUG.status() === "Welcome back: the pen is yours again."', 3) and pg.is_visible('#black') and pg.evaluate('window.__remote.penName()') == 'Tester One',
               'a "Welcome back" line, the full toolbar, and the other device sees Tester One with the pen')
-        pg.click('#leave')
+        mclick(pg, '#leave')
+        check('room=' not in pg.url, 'Leave takes ?room= off the address, so a reload stays out (%s)' % pg.url)
         pg.reload(wait_until='load')
-        check(pg.input_value('#name') == 'Tester One' and pg.input_value('#code') == code, 'after reload: name and code prefilled')
+        check(pg.is_visible('#siBtn') and pg.is_hidden('#app'), 'after a reload (test database gone): sign in again, not back in the room')
         # a second tab in the same browser is a second person
         t2 = ctx.new_page(); watch(t2, 'tab2')
         t2.goto(BASE + 'index.html?fake=1', wait_until='load')
-        check(t2.input_value('#name') == 'Tester One', 'second tab: name prefilled from this browser')
-        id1 = pg.evaluate('sessionStorage.getItem("napkin_device") || ""'); 
-        t2.evaluate('window.__napkinFakeStore = null')
-        t2.fill('#name', 'Tab Two'); t2.click('#startBtn')
-        wait_until(t2, 'window.__napkinRoom', 15)
+        id1 = old_id
+        check(new_room(t2, 'Tab Two'), 'second tab: its own account and room')
         id2 = t2.evaluate('window.__napkinRoom.me.id')
         check(id2 and id2 != id1, 'each browser tab has its own id (%s vs %s)' % (id1, id2))
         # leave, then a different room: the old model must not stay on screen
         t2.evaluate('''(code) => window.__napkinFakeStore.client().ref('napkin/rooms/' + code + '/model').set({note: 'first room', parts: [{circle: {cx: 0, cy: 0, r: 5}, depth: 2}]})''', t2.evaluate('window.__napkinRoom.code'))
         check(wait_until(t2, 'typeof NAPKIN_DEBUG !== "undefined" && NAPKIN_DEBUG.modelParts() === 1', 20), 'first room shows its model')
-        t2.click('#leave'); t2.fill('#code', ''); t2.click('#startBtn')
+        mclick(t2, '#leave'); t2.click('#newBtn')
         wait_until(t2, '!document.getElementById("app").hidden', 15)
         check(t2.evaluate('NAPKIN_DEBUG.modelParts()') == 0 and t2.evaluate('NAPKIN_DEBUG.note()') == '', 'after Leave, a new room starts with an empty 3D view')
         t2.close()
@@ -1188,19 +1358,30 @@ try:
         ph = no_live_db(br.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True, device_scale_factor=2))
         pp = ph.new_page(); watch(pp, 'phone')
         pp.goto(BASE + 'index.html?fake=1&room=abcd', wait_until='load')
-        check(pp.input_value('#code') == 'ABCD', 'a shared link fills in the code')
+        check(pp.text_content('#siMsg') == 'Sign in to join room ABCD.' and pp.is_hidden('#app'), 'a shared link asks to sign in first (%s)' % pp.text_content('#siMsg'))
         shot(pp, 'phone_1_start')
-        pp.fill('#name', 'Phone User'); pp.click('#startBtn')
+        pp.fill('#siName', 'Phone User'); pp.fill('#siPin', '4321'); pp.tap('#siBtn')
+        check(wait_until(pp, 'document.getElementById("startMsg").textContent === "No room with that code. Check the letters."', 10) and pp.is_visible('#newBtn'),
+              'signed in: it tries that room (none here: a clear message, Start new drawing still there)')
+        pp.tap('#newBtn')
         check(wait_until(pp, 'window.__napkinRoom && !document.getElementById("app").hidden', 15), 'room started on the phone')
         wait_until(pp, 'typeof NAPKIN_DEBUG !== "undefined"', 20)
         lb, rb = pp.locator('#left').bounding_box(), pp.locator('#right').bounding_box()
         check(lb['y'] + lb['height'] <= rb['y'] + 1 and lb['width'] > 380 and rb['height'] > 200, 'portrait: sketch on top, 3D below')
         b = bar_fits(pp, '390 px phone, pen holder')
-        check(all(i in bar_ids(b) for i in HOLDER_ONLY + ['leave', 'fs']), '390 px: every holder button on screen (%d rows)' % b['rows'])
+        check(all(i in bar_ids(b) for i in HOLDER_ONLY + VIEWER[:2] + ['fileBtn', 'viewBtn', 'moreBtn']), '390 px: every holder button on screen (%d rows)' % b['rows'])
+        check(b['rows'] <= 3, '390 px pen holder bar: %d rows (was 5), bar %d px' % (b['rows'], b['h']))
+        pb = pp.locator('#pens').bounding_box(); lb2 = pp.locator('#left').bounding_box()
+        check(pb and pb['x'] + pb['width'] <= lb2['x'] + lb2['width'] + 1 and pb['y'] >= lb2['y'] - 1 and pb['x'] > lb2['x'] + lb2['width'] / 2,
+              '390 px: the pen section sits in the upper right of the sketch')
         pp.evaluate('window.__napkinRoom.setBg({src: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC", x: 0, y: 0, s: 100, w: 1, h: 1})')
         wait_until(pp, '!document.getElementById("setScale").hidden', 5)
         b = bar_fits(pp, '390 px phone, pen holder with a drawing')
-        check(all(i in bar_ids(b) for i in HOLDER_ONLY + ['setScale', 'removeBg', 'leave', 'fs']), '390 px with a drawing: Set scale and Remove on screen too (%d rows)' % b['rows'])
+        check(all(i in bar_ids(b) for i in HOLDER_ONLY) and b['rows'] <= 3, '390 px with a drawing: still every tool (%d rows)' % b['rows'])
+        pp.tap('#fileBtn')
+        fm = pp.locator('#fileMenu').bounding_box()
+        check(pp.is_visible('#setScale') and pp.is_visible('#removeBg') and fm['x'] >= 0 and fm['x'] + fm['width'] <= 391, '390 px: Set scale and Remove background in the File menu, on screen')
+        pp.tap('#fileBtn')
         shot(pp, 'phone_1b_bg_bar')
         pp.evaluate('window.__napkinRoom.clearBg()')
         check(pp.evaluate('document.documentElement.scrollHeight <= innerHeight + 1'), 'nothing hangs off the bottom of the screen')
@@ -1236,7 +1417,7 @@ try:
         shot(pp, 'phone_1f_panel_and_chat')
         pp.click('#fpclose')
         check(pp.is_visible('#ftree'), 'phone: closing the panel brings the tree back')
-        pp.click('#fthead')
+        pp.click('#fthead'); pp.wait_for_timeout(400)   # let the panels settle (the chat moves) before picking a spot
         xy = pp.evaluate('NAPKIN_DEBUG.screenOf("f4")') or pp.evaluate('NAPKIN_DEBUG.screenOf("f1")')
         if xy:
             cdp = ph.new_cdp_session(pp)
@@ -1247,7 +1428,8 @@ try:
             pp.wait_for_timeout(600)
             cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
             pr = pp.evaluate('NAPKIN_DEBUG.prop()')
-            check(pr and pr['name'] in ('Fillet1', 'Revolve1') and pr['surface'], 'phone: long-press on the model picks the face (%s, %s)' % (pr and pr['name'], pr and pr['surface']) + ('' if pr else ' status: ' + pp.evaluate('NAPKIN_DEBUG.status()')))
+            check(pr and pr['name'] in ('Fillet1', 'Revolve1') and pr['surface'], 'phone: long-press on the model picks the face (%s, %s)' % (pr and pr['name'], pr and pr['surface']) + ('' if pr else ' status: %s; pick %s; at %s; xy %s' % (pp.evaluate('NAPKIN_DEBUG.status()'), pp.evaluate('NAPKIN_DEBUG.pickAt(%f, %f)' % (xy['x'], xy['y'])),
+               pp.evaluate('(() => { const e = document.elementFromPoint(%f, %f); return e.id || e.tagName; })()' % (xy['x'], xy['y'])), xy)))
             shot(pp, 'phone_1e_longpress')
             pp.click('#fpclose')
         else:
@@ -1273,7 +1455,7 @@ try:
         for i in range(1, 9): touch('touchMove', [(cx - 30 - 10 * i, cy), (cx + 30 + 10 * i, cy)])
         touch('touchEnd', [])
         check(pp.evaluate('NAPKIN_DEBUG.view().s') > s0 * 1.5 and len(pp.evaluate('NAPKIN_DEBUG.dims()')) == 1 and pp.is_hidden('#keys'), 'phone: pinch in Dim mode zooms and makes no dim')
-        pp.click('#fit'); pp.click('#dim')
+        mclick(pp, '#fit'); pp.click('#dim')
         check(pp.is_hidden('#dimbar'), 'phone: Dim again puts the fly-out away')
         pp.click('#hole')
         touch('touchStart', [(cx - 30, cy), (cx + 30, cy)])
@@ -1281,7 +1463,7 @@ try:
         touch('touchEnd', [])
         pp.wait_for_timeout(200)
         check(not pp.evaluate('NAPKIN_DEBUG.holes().length'), 'phone: a pinch in Hole mode zooms and drops no hole')
-        pp.click('#fit'); pp.click('#hole')
+        mclick(pp, '#fit'); pp.click('#hole')
         check(pp.is_hidden('#holebar'), 'phone: Hole again puts its bar away')
         pp.evaluate('window.__napkinRoom.clear("s")')
         db = pp.locator('#divider').bounding_box()
@@ -1297,13 +1479,13 @@ try:
         check(b['rows'] <= 2, '390 px viewer bar: %d row(s), bar %d px' % (b['rows'], b['h']))
         shot(pp, 'phone_3_viewer')
         pp.evaluate('window.__remote.passPen(window.__napkinRoom.me.id)')
-        check(pp.is_visible('#draw') and pp.is_hidden('#reqPen'), '390 px: full toolbar back with the pen')
+        check(pp.is_visible('#black') and pp.is_hidden('#reqPen'), '390 px: full toolbar back with the pen')
         pp.tap('#vbtn'); pp.tap('#vmenu button[data-view="top"]')
         check(wait_until(pp, '!NAPKIN_DEBUG.camView().moving && NAPKIN_DEBUG.camView().dir[2] > 0.99', 3), 'phone: tap the cube, tap Top: the view turns (touch)')
         vbp, rbp = pp.locator('#vbtn').bounding_box(), pp.locator('#right').bounding_box()
         check(vbp['x'] - rbp['x'] < 20 and not overlap(vbp, pp.locator('#chat').bounding_box()), 'phone: the cube sits bottom-left, clear of the chat')
         shot(pp, 'phone_4_viewcube')
-        pp.tap('#layout')
+        mclick(pp, '#layout', tap=True)
         gp = pp.locator('#right .pipgrip').bounding_box(); rp0 = pp.locator('#right').bounding_box()
         gx, gy = gp['x'] + gp['width'] / 2, gp['y'] + gp['height'] / 2
         touch('touchStart', [(gx, gy)])
@@ -1320,7 +1502,7 @@ try:
         shot(pp, 'phone_5_pip_float')
         pp.tap('#right .pipdock')
         check(pp.evaluate('NAPKIN_DEBUG.pip().box') is None, 'phone: Dock puts it back in the corner')
-        pp.tap('#layout')
+        mclick(pp, '#layout', tap=True)
         check(not pp.evaluate('NAPKIN_DEBUG.layout().pip'), 'phone: back to split view (%s)' % pp.evaluate('JSON.stringify(NAPKIN_DEBUG.layout())'))
         ph.close()
 
@@ -1328,11 +1510,10 @@ try:
         c8 = no_live_db(br.new_context(viewport={'width': 800, 'height': 700}))
         p8 = c8.new_page(); watch(p8, '800')
         p8.goto(BASE + 'index.html?fake=1', wait_until='load')
-        p8.fill('#name', 'Tester One'); p8.click('#startBtn')
-        wait_until(p8, 'window.__napkinRoom && !document.getElementById("app").hidden', 15)
+        new_room(p8, 'Tester One')
         wait_until(p8, 'typeof NAPKIN_DEBUG !== "undefined"', 20)
         b = bar_fits(p8, '800 px, pen holder')
-        check(all(i in bar_ids(b) for i in HOLDER_ONLY + ['fs', 'leave']), '800 px: Make it 3D, Freeze and draw, Full screen, Leave all on screen (%d rows)' % b['rows'])
+        check(all(i in bar_ids(b) for i in HOLDER_ONLY + ['fileBtn', 'viewBtn', 'moreBtn']) and b['rows'] <= 2, '800 px: Make it 3D, Freeze and draw and the menus on screen (%d rows)' % b['rows'])
         shot(p8, 'w800_1_holder')
         p8.evaluate('''async (code) => { window.__remote = await NAPKIN.openRoom(window.__napkinFakeStore.client(),
             {mode: 'join', code, me: {id: 'dRemote', name: 'Remote Two'}, TS: NAPKIN.FAKE_TS}); }''', p8.evaluate('window.__napkinRoom.code'))
@@ -1348,7 +1529,7 @@ try:
         up.goto(BASE + 'index.html?fake=1&fakekeep=1', wait_until='load')
         HID = lambda i: 'document.getElementById("%s").hidden' % i
         VIS = lambda pg, sel: pg.evaluate('(() => { const e = document.querySelector(%s); return !!e && e.getClientRects().length > 0 && getComputedStyle(e).display !== "none"; })()' % json.dumps(sel))
-        check(VIS(up, '#signin') and VIS(up, '#name') and up.is_disabled('#siBtn'), 'start page: Sign in (off until name and PIN) above the guest name')
+        check(VIS(up, '#signin') and up.is_disabled('#siBtn'), 'start page: Sign in (off until name and PIN)')
         up.fill('#siName', 'Pat Lee'); up.fill('#siPin', '12')
         check(up.is_disabled('#siBtn'), 'a 2-digit PIN does not count')
         up.fill('#siPin', '43ab21')
@@ -1356,7 +1537,7 @@ try:
         up.click('#siBtn')
         check(wait_until(up, '!' + HID('home'), 10), 'first sign-in: the signed-in start page shows')
         check(up.text_content('#hello') == 'Signed in as Pat Lee' and 'Your account is made' in up.text_content('#hmsg'), 'it greets the new account: %s / %s' % (up.text_content('#hello'), up.text_content('#hmsg')))
-        check(not VIS(up, '#name') and not VIS(up, '#startBtn') and VIS(up, '#code') and VIS(up, '#newBtn') and VIS(up, '#histBtn'), 'Start new drawing, History and Join by code; no guest name box')
+        check(VIS(up, '#code') and VIS(up, '#newBtn') and VIS(up, '#histBtn') and not VIS(up, '#signin'), 'Start new drawing, History and Join by code')
         check(up.evaluate('JSON.parse(localStorage.getItem("napkin_user")).key') == 'pat_lee', 'stays signed in on this device (localStorage)')
         check('4321' not in up.evaluate('JSON.stringify(window.__napkinFakeStore.data) + JSON.stringify(localStorage)'), 'the PIN is stored nowhere (only a salted hash)')
         check(up.evaluate('document.querySelectorAll("#recent li").length') == 0, 'Recent is empty for a new account')
@@ -1372,14 +1553,14 @@ try:
         up.evaluate("""(code) => window.__napkinFakeStore.client().ref('napkin/rooms/' + code + '/model').set({name: 'hinge bracket', note: 'up', parts: [{circle: {cx: 0, cy: 0, r: 5}, depth: 2}]})""", c1)
         check(wait_until(up, 'window.__napkinFakeStore.get("napkin/users/pat_lee/rooms/%s/name") === "hinge bracket"' % c1, 5), 'a named model lands: the part name in my history follows')
         up.evaluate('window.__remote.leave()')
-        up.click('#leave')
+        mclick(up, '#leave')
         check(wait_until(up, 'document.querySelectorAll("#recent li").length === 1', 5), 'after Leave: Recent shows the part')
         rt = up.text_content('#recent li')
         check('hinge bracket' in rt and ('Room ' + c1) in rt, 'Recent item: part name and room code (%s)' % rt)
         up.click('#newBtn')
         wait_until(up, R + ' && !document.getElementById("app").hidden && %s.code !== "%s"' % (R, c1), 15)
         c2 = up.evaluate(R + '.code')
-        up.click('#leave')
+        mclick(up, '#leave')
         check(wait_until(up, 'document.querySelectorAll("#recent li").length === 2', 5) and up.get_attribute('#recent li button', 'data-code') == c2,
               'two parts in Recent, newest first (Untitled part %s)' % c2)
         shot(up, 'signin_1_home')
@@ -1403,7 +1584,7 @@ try:
         # N-63: remember my view (signed in): saved to the account, back on another device, last room offered
         up.click('#vbtn'); up.click('#vmenu button[data-view="top"]')
         wait_until(up, '!NAPKIN_DEBUG.camView().moving', 3)
-        up.click('#layout')
+        mclick(up, '#layout')
         g = up.locator('#right .pipgrip').bounding_box(); up.mouse.move(g['x'] + 40, g['y'] + 10); up.mouse.down(); up.mouse.move(g['x'] - 300, g['y'] - 150, steps=5); up.mouse.up()
         check(wait_until(up, '((window.__napkinFakeStore.get("napkin/users/pat_lee/prefs") || {}).pip || "").startsWith("1,L,")', 6), 'a change is saved to my account about 2 s later')
         pf = up.evaluate('window.__napkinFakeStore.get("napkin/users/pat_lee/prefs")')
@@ -1411,7 +1592,7 @@ try:
               'prefs: last room, camera, divider, picture in picture, keyboard, chat fold (%s)' % pf)
         check(up.evaluate('NAPKIN.prefsOk(window.__napkinFakeStore.get("napkin/users/pat_lee/prefs"))'), 'every pref fits the live database rule (key letters/digits/_, number, true/false or text <= 200)')
         lay0 = up.evaluate('NAPKIN_DEBUG.layout()')
-        up.click('#leave')
+        mclick(up, '#leave')
         check(wait_until(up, '!document.getElementById("reopen").hidden', 5) and 'hinge bracket' in up.text_content('#reopen') and c1 in up.text_content('#reopen'),
               'Start offers "Back to" the last room: %s' % up.text_content('#reopen'))
         up.evaluate('for (const k of ["napkin_layout", "napkin_keys", "napkin_chat", "napkin_ftree"]) localStorage.removeItem(k)')   # as on another device
@@ -1423,13 +1604,13 @@ try:
               and wait_until(up, 'NAPKIN_DEBUG.camView().dir[2] > 0.99', 5) and up.evaluate('NAPKIN_DEBUG.layout().pip'),
               'Back to: reopens the room with the saved 3D view (top) and picture in picture')
         shot(up, 'signin_3_view_back')
-        up.click('#layout')
+        mclick(up, '#layout')
         up.evaluate('NAPKIN_DEBUG.flushPrefs()')
-        up.click('#leave')
+        mclick(up, '#leave')
         up.reload(wait_until='load')
         check(wait_until(up, '!' + HID('home') + ' && document.querySelectorAll("#recent li").length === 2', 10) and up.text_content('#hello') == 'Signed in as Pat Lee', 'after a reload: still signed in, Recent kept')
         up.click('#soBtn')
-        check(VIS(up, '#signin') and VIS(up, '#name') and VIS(up, '#startBtn') and not up.evaluate('localStorage.getItem("napkin_user")'), 'Sign out: back to Sign in and the guest name')
+        check(VIS(up, '#signin') and not VIS(up, '#code') and not up.evaluate('localStorage.getItem("napkin_user")'), 'Sign out: back to Sign in only (no way into a room)')
         check(up.is_hidden('#reopen'), 'signed out: no "Back to" button')
         up.fill('#siName', 'Pat Lee'); up.fill('#siPin', '9999'); up.click('#siBtn')
         check(wait_until(up, 'document.getElementById("siMsg").textContent === "Wrong PIN for Pat Lee. Try again."', 5) and up.is_hidden('#home') and up.input_value('#siPin') == '',
@@ -1443,27 +1624,22 @@ try:
         up.evaluate('NAPKIN_DEBUG.flushPrefs()')
         check(wait_until(up, '(window.__napkinFakeStore.get("napkin/users/pat_lee/prefs") || {}).room === "%s"' % c3, 5)
               and not up.evaluate('window.__napkinFakeStore.get("napkin/users/pat_lee/prefs").cam'), 'prefs: the new room, and no camera from the old one')
-        up.click('#leave'); wait_until(up, '!document.getElementById("reopen").hidden', 5)
+        mclick(up, '#leave'); wait_until(up, '!document.getElementById("reopen").hidden', 5)
         up.click('#reopen')
         wait_until(up, R + ' && %s.code === "%s"' % (R, c3), 15)
         up.evaluate("(code) => window.__napkinFakeStore.client().ref('napkin/rooms/' + code + '/model').set({name: 'plate', note: 'up', parts: [{circle: {cx: 0, cy: 0, r: 5}, depth: 2}]})", c3)
         check(wait_until(up, 'NAPKIN_DEBUG.modelParts() === 1', 10) and up.evaluate('NAPKIN_DEBUG.camView().dir[2]') < 0.95, 'Back to that room: its first model gets the usual framing (not the old top view)')
         cu.close()
 
-        log('8d. sign-in when the database rules do not allow it yet (falls back to name-only)')
+        log('8d. sign-in when the database rules do not allow it yet (no guest fallback)')
         cd = no_live_db(br.new_context(viewport={'width': 1280, 'height': 800}))
         cd.add_init_script("window.__napkinFakeDeny = ['napkin/users']")
         dp = cd.new_page(); watch(dp, 'deny')
         dp.goto(BASE + 'index.html?fake=1', wait_until='load')
         dp.fill('#siName', 'Pat Lee'); dp.fill('#siPin', '1234'); dp.click('#siBtn')
-        check(wait_until(dp, 'document.getElementById("siMsg").textContent.includes("History unavailable")', 5) and dp.is_hidden('#home'), 'refused by the rules: "History unavailable", not signed in')
-        check(dp.input_value('#name') == 'Pat Lee' and dp.is_enabled('#startBtn'), 'the typed name moves to the guest name box; Start works')
-        dp.click('#startBtn')
-        check(wait_until(dp, R + ' && !document.getElementById("app").hidden', 15), 'guest room starts as before')
-        gc = dp.evaluate(R + '.code')
-        dp.click('#leave'); dp.click('#joinBtn')
-        check(wait_until(dp, R + ' && !document.getElementById("app").hidden && %s.code === "%s"' % (R, gc), 15), 'guest join by code (no sign-in) still works')
-        dp.click('#leave')
+        check(wait_until(dp, 'document.getElementById("siMsg").textContent.includes("not switched on yet")', 5) and dp.is_hidden('#home') and dp.is_hidden('#app'),
+              'refused by the rules: a clear "not switched on yet" message, not signed in, no room (%s)' % dp.text_content('#siMsg'))
+        check(dp.evaluate('!document.getElementById("name") && !document.getElementById("startBtn")') and dp.is_hidden('#code'), 'no guest way in (no name box, no Join)')
         # signed in earlier on this device, but the rules now refuse: the page still works, history is off
         dp.evaluate('localStorage.setItem("napkin_user", JSON.stringify({key: "pat_lee", name: "Pat Lee"}))')
         dp.reload(wait_until='load')
@@ -1488,8 +1664,8 @@ try:
         c2 = no_live_db(br.new_context(viewport={'width': 1000, 'height': 700}))
         sp = c2.new_page(); watch(sp, 'sw')
         sp.goto('http://localhost:%d/index.html' % PORT, wait_until='load')
-        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v11")', 20)
-        check(ok, 'service worker cached the app as napkin-v11')
+        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v12")', 20)
+        check(ok, 'service worker cached the app as napkin-v12')
         check(sp.evaluate('fetch("manifest.webmanifest").then(r => r.json()).then(m => m.display)') == 'fullscreen', 'manifest asks for full screen')
         # stale page fix: our page and code come network first (past the browser's HTTP cache), the cache only offline
         sp.reload(wait_until='load')
@@ -1525,7 +1701,7 @@ try:
 
         log('10. test mode only: the checks never write to the real database')
         sp.goto('http://localhost:%d/index.html?fake=1' % PORT, wait_until='load')
-        sp.fill('#name', 'Check'); sp.click('#startBtn')
+        new_room(sp, 'Check')
         check(wait_until(sp, 'window.__napkinRoom && window.__napkinFakeStore && !!window.__napkinFakeStore.get("napkin/rooms/" + window.__napkinRoom.code + "/h")', 15),
               'Start a room with ?fake=1 makes it in the in-memory database')
         check(not sp.evaluate('!!(window.firebase && window.firebase.database)'), 'the Firebase library was never loaded')

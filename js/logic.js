@@ -346,15 +346,23 @@
   };
   N.fmtNum = function (x) { var r = Math.round(x * 10) / 10; return String(Math.abs(r) < 1e-9 ? 0 : r); };
   // the value shown: what was typed (exact), or the measured size (grey)
-  N.dimText = function (d) {
+  // unit: the in | mm toggle ('mm' when not given, or d.du set by the page). A typed length (d.u = the unit it was typed in)
+  // shows as typed in that unit, converted in the other; the measured size (grey) shows in the unit. Angles stay degrees.
+  N.dimText = function (d, unit) {
+    unit = N.cleanUnit(unit || d.du);
     var v = String(d.v || '').trim();
     if (v) {
+      if (d.k !== 'g') {
+        var L = N.parseLength(v, d.u);
+        if (isFinite(L.mm) && L.unit !== unit) v = N.fmtLen(L.mm, unit) + N.unitMark(unit);
+        else if (isFinite(L.mm) && unit === 'in' && /^[\d.]+$/.test(v)) v = v + '"';
+      }
       if (d.k === 'r' && !/^R/i.test(v)) v = 'R' + v;
       else if (d.k === 'd' && !/^[Ø⌀]/.test(v)) v = 'Ø' + v;
       else if (d.k === 'g' && /^[\d.]+$/.test(v)) v = v + '°';
       return { text: v, typed: true };
     }
-    var m = N.fmtNum(N.dimMeasure(d));
+    var m = d.k === 'g' ? N.fmtNum(N.dimMeasure(d)) : N.fmtLen(N.dimMeasure(d), unit) + N.unitMark(unit);
     return { text: d.k === 'r' ? 'R' + m : d.k === 'd' ? 'Ø' + m : d.k === 'g' ? m + '°' : m, typed: false };
   };
   // where a new dim sits: 10 mm off the shape (above / right for straight dims; outside the circle; inside the angle)
@@ -544,8 +552,10 @@
   N.dimsPayload = function (dims) {
     var R = function (pt) { return [Math.round(pt[0]), Math.round(pt[1])]; }, r2 = function (x) { return Math.round(x * 100) / 100; };
     return (dims || []).map(function (d) {
-      var typed = String(d.v || '').trim(), num = typed ? N.parseMM(typed) : NaN, o = { type: N.DIM_KINDS[d.k] || d.k, value_typed: typed || null,
-        value: isFinite(num) ? num : null, shown: N.dimText(d).text };
+      var typed = String(d.v || '').trim(), L = N.parseLength(typed, d.u), num = typed ? (d.k === 'g' ? N.parseMM(typed) : L.num) : NaN;
+      var o = { type: N.DIM_KINDS[d.k] || d.k, value_typed: typed || null, value: isFinite(num) ? num : null,
+        unit: d.k === 'g' ? 'deg' : typed && isFinite(num) ? L.unit : null,
+        value_mm: d.k !== 'g' && typed && isFinite(L.mm) ? Math.round(L.mm * 10000) / 10000 : null, shown: N.dimText(d).text };
       if (d.k === 'g') { o.measured_deg = r2(N.dimMeasure(d)); o.measured_mm = null; o.vertex = R(d.p[0]); o.p1 = R(d.p[1]); o.p2 = R(d.p[2]); }
       else { o.measured_mm = r2(N.dimMeasure(d)); o.p1 = R(d.p[0]); o.p2 = R(d.p[1]); if (d.k === 'r' || d.k === 'd') o.center = R(d.p[0]); }
       o.text_at = R(d.q);
@@ -616,12 +626,130 @@
   // the request's `holes` list: exact sizes for Claude (x_mm, y_mm: sketch px / 4, same frame as the strokes, y down)
   N.holesPayload = function (holes) {
     return (holes || []).slice().sort(function (a, b) { return (a.t - b.t) || (a.id < b.id ? -1 : 1); }).map(function (h) {
-      var dn = parseFloat(String(h.d).replace(/,/g, '.'));
+      var dn = h.d ? N.holeDepthMM(h.d) : null;   // a bare number is mm (holes are metric, whatever the in | mm toggle)
       return { type: N.HOLE_KINDS[h.k], size: h.k === 'w' ? 'Ø' + h.s : h.s, thread: h.k === 't' ? h.s + 'x' + N.HOLE_TAP[h.s][0] : null,
         fit: h.k === 'w' ? (h.f === 's' ? 'slip' : 'press_h7_reamed') : h.k === 'c' ? 'normal' : null,
-        depth: h.d ? (isFinite(dn) ? dn : h.d) : 'THRU', depth_typed: h.d || null, dia_mm: N.holeDia(h),
+        depth: h.d ? (dn !== null ? dn : h.d) : 'THRU', depth_mm: h.d ? dn : null, depth_typed: h.d || null, dia_mm: N.holeDia(h),
         x_mm: Math.round(h.x / N.PX_PER_MM * 100) / 100, y_mm: Math.round(h.y / N.PX_PER_MM * 100) / 100, x: h.x, y: h.y, group: h.g,
         callout: N.holeName(h) + ' ' + N.holeDepthText(h) };
+    });
+  };
+
+  // hole depth in mm: a bare number is mm (holes are metric); "12mm" -> 12; '0.5"' or "0.5 in" -> 12.7; else null
+  N.holeDepthMM = function (d) {
+    var t = String(d == null ? '' : d).trim().toLowerCase().replace(/,/g, '.');
+    var m = t.match(/^(\d*\.?\d+)\s*(mm|"|in|inch|inches)?$/);
+    if (!m) return null;
+    var n = parseFloat(m[1]);
+    return m[2] && m[2] !== 'mm' ? Math.round(n * 25.4 * 1000) / 1000 : n;
+  };
+  // what is kept as the depth text: "12mm" and "12 mm" become "12" (same callout group as "12"); anything else as typed
+  N.holeDepthClean = function (d) {
+    var t = String(d == null ? '' : d).trim().replace(/^thru$/i, '');
+    var m = t.match(/^(\d*\.?\d+)\s*mm$/i);
+    return (m ? m[1] : t).slice(0, 12);
+  };
+
+  // ---------- units: the "in | mm" toggle (every typed length except hole data) ----------
+  // Lengths are kept in mm; the toggle only changes how they are typed and shown. Sticks per device and per account.
+  N.MM_PER_IN = 25.4;
+  N.cleanUnit = function (u) { return u === 'in' ? 'in' : 'mm'; };
+  // a typed length -> {num (as typed), unit (a mark in the text wins: " in inch mm; else the default), mm}; NaN if no number
+  N.parseLength = function (txt, unit) {
+    var t = String(txt || '').trim().toLowerCase().replace(/,/g, '.'), m = t.match(/-?\d*\.?\d+/), def = N.cleanUnit(unit);
+    if (!m) return { num: NaN, unit: def, mm: NaN };
+    var u = /"|\bin\b|inch|\d\s*in$/.test(t) ? 'in' : /mm/.test(t) ? 'mm' : def, n = parseFloat(m[0]);
+    return { num: n, unit: u, mm: u === 'in' ? n * N.MM_PER_IN : n };
+  };
+  // mm -> a number in the unit (in: 4 decimals; mm: 4 decimals too, so nothing is lost on the way back)
+  N.toUnit = function (mm, unit) { var x = unit === 'in' ? +mm / N.MM_PER_IN : +mm; return Math.round(x * 10000) / 10000; };
+  N.fromUnit = function (x, unit) { var m = unit === 'in' ? +x * N.MM_PER_IN : +x; return Math.round(m * 10000) / 10000; };
+  // mm as short text in the unit: mm with 1 decimal ("25.4"), inches with up to 3 ("1", "0.375")
+  N.fmtLen = function (mm, unit) {
+    if (!isFinite(mm)) return '';
+    if (unit !== 'in') return N.fmtNum(mm);
+    var r = Math.round(mm / N.MM_PER_IN * 1000) / 1000;
+    return String(Math.abs(r) < 1e-9 ? 0 : r);
+  };
+  N.unitMark = function (unit) { return unit === 'in' ? '"' : ''; };
+  N.unitName = function (unit) { return unit === 'in' ? 'in' : 'mm'; };
+
+  // ---------- basic shapes (N-66): line, rectangle, circle on the hand sketch ----------
+  // A shape: {k: 'l' line | 'r' rectangle | 'c' circle, p: [a, b] (sketch px), c: 'k' | 'r', t}
+  //   line: a to b; rectangle: corner a to the opposite corner b (square to the grid); circle: center a, b on the circle
+  N.SHAPE_KINDS = { l: 'line', r: 'rect', c: 'circle' };
+  N.shapeOk = function (v) {
+    if (!v || !N.SHAPE_KINDS[v.k]) return null;
+    var p = typeof v.p === 'string' ? N.unpackPts(v.p) : Array.isArray(v.p) ? v.p.map(function (q) { return [+q[0], +q[1]]; }) : [];
+    if (p.length !== 2 || !p.every(function (q) { return isFinite(q[0]) && isFinite(q[1]); })) return null;
+    if (Math.hypot(p[1][0] - p[0][0], p[1][1] - p[0][1]) < 1) return null;
+    if (v.k === 'r' && (Math.abs(p[1][0] - p[0][0]) < 1 || Math.abs(p[1][1] - p[0][1]) < 1)) return null;
+    return { k: v.k, p: p, c: v.c === 'r' ? 'r' : 'k', t: +v.t || 0 };
+  };
+  N.shapeRadius = function (s) { return dist(s.p[0], s.p[1]); };
+  // the outline as points (a closed rectangle and circle repeat the first point)
+  N.shapePts = function (s, n) {
+    var a = s.p[0], b = s.p[1];
+    if (s.k === 'l') return [a.slice(), b.slice()];
+    if (s.k === 'r') return [[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]], [a[0], a[1]]];
+    var r = N.shapeRadius(s), out = [];
+    n = n || 64;
+    for (var i = 0; i <= n; i++) { var t = i / n * 2 * Math.PI; out.push([a[0] + r * Math.cos(t), a[1] + r * Math.sin(t)]); }
+    return out;
+  };
+  // exact snap targets: line ends and middle; rectangle corners, edge middles and center; circle center and quadrants
+  N.shapeSnapPoints = function (s) {
+    var a = s.p[0], b = s.p[1], out = [];
+    if (s.k === 'l') out.push({ p: a.slice(), k: 'end' }, { p: b.slice(), k: 'end' }, { p: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], k: 'end' });
+    else if (s.k === 'r') {
+      var mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+      [[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]].forEach(function (q) { out.push({ p: q, k: 'end' }); });
+      [[mx, a[1]], [b[0], my], [mx, b[1]], [a[0], my]].forEach(function (q) { out.push({ p: q, k: 'end' }); });
+      out.push({ p: [mx, my], k: 'center' });
+    } else {
+      var r = N.shapeRadius(s);
+      out.push({ p: a.slice(), k: 'center' });
+      [[r, 0], [0, r], [-r, 0], [0, -r]].forEach(function (d) { out.push({ p: [a[0] + d[0], a[1] + d[1]], k: 'end' }); });
+    }
+    return out;
+  };
+  // touched at p (on its outline; scale = zoom)
+  N.shapeHit = function (s, p, scale) {
+    var tol = 14 / (scale || 1);
+    if (s.k === 'c') return Math.abs(dist(s.p[0], p) - N.shapeRadius(s)) < tol;
+    var P = N.shapePts(s);
+    for (var i = 1; i < P.length; i++) if (N.segDist(p, P[i - 1], P[i]) < tol) return true;
+    return false;
+  };
+  N.shapeExtent = function (s) {
+    if (s.k !== 'c') return N.shapePts(s);
+    var c = s.p[0], r = N.shapeRadius(s);
+    return [[c[0] - r, c[1] - r], [c[0] + r, c[1] + r]];
+  };
+  N.shapeMove = function (s, dx, dy) { return s.p.map(function (q) { return [q[0] + dx, q[1] + dy]; }); };
+  // the size, for the status line while dragging: "Rectangle 40 x 20 mm", "Circle Ø20 mm", "Line 35 mm" (in the unit)
+  N.shapeText = function (s, unit) {
+    var P = N.PX_PER_MM, a = s.p[0], b = s.p[1], u = ' ' + N.unitName(unit), f = function (px) { return N.fmtLen(px / P, unit); };
+    if (s.k === 'r') return 'Rectangle ' + f(Math.abs(b[0] - a[0])) + ' x ' + f(Math.abs(b[1] - a[1])) + u;
+    if (s.k === 'c') return 'Circle Ø' + f(2 * N.shapeRadius(s)) + u;
+    return 'Line ' + f(dist(a, b)) + u;
+  };
+  // "Snap to grid": the nearest grid crossing (step in sketch px)
+  N.gridSnap = function (p, step) { return [Math.round(p[0] / step) * step, Math.round(p[1] / step) * step]; };
+  // the grid step shapes snap to: 5 mm, or 1 mm when zoomed in far enough to see the 1 mm lines
+  N.shapeGridStep = function (scale) { return (scale > 3 ? 1 : 5) * N.PX_PER_MM; };
+  // the request's `shapes` list: exact geometry for Claude, in mm (sketch px / 4, y down, same frame as holes) and sketch px
+  N.shapesPayload = function (shapes, unit) {
+    var m = function (x) { return Math.round(x / N.PX_PER_MM * 100) / 100; }, R = function (q) { return [Math.round(q[0]), Math.round(q[1])]; };
+    return (shapes || []).slice().sort(function (a, b) { return (a.t - b.t) || (a.id < b.id ? -1 : 1); }).map(function (s) {
+      var a = s.p[0], b = s.p[1], o = { type: N.SHAPE_KINDS[s.k], color: s.c === 'r' ? 'red' : 'black' };
+      if (s.k === 'l') { o.x1_mm = m(a[0]); o.y1_mm = m(a[1]); o.x2_mm = m(b[0]); o.y2_mm = m(b[1]); o.length_mm = m(dist(a, b)); o.p1 = R(a); o.p2 = R(b); }
+      else if (s.k === 'r') {
+        o.x_mm = m(Math.min(a[0], b[0])); o.y_mm = m(Math.min(a[1], b[1])); o.w_mm = m(Math.abs(b[0] - a[0])); o.h_mm = m(Math.abs(b[1] - a[1]));
+        o.p1 = R([Math.min(a[0], b[0]), Math.min(a[1], b[1])]); o.p2 = R([Math.max(a[0], b[0]), Math.max(a[1], b[1])]);
+      } else { var r = N.shapeRadius(s); o.cx_mm = m(a[0]); o.cy_mm = m(a[1]); o.r_mm = m(r); o.d_mm = m(2 * r); o.center = R(a); o.r_px = Math.round(r * 100) / 100; }
+      o.shown_unit = N.cleanUnit(unit);
+      return o;
     });
   };
 
@@ -646,12 +774,14 @@
     if (st.kb) o.kb = [st.kb.float ? 1 : 0, ri(st.kb.x), ri(st.kb.y), ri(st.kb.w), ri(st.kb.h)].join(',');
     if (typeof st.chat === 'boolean') o.chat = st.chat;
     if (typeof st.ftree === 'boolean') o.ftree = st.ftree;
+    if (st.unit === 'in' || st.unit === 'mm') o.unit = st.unit;
+    if (typeof st.snap === 'boolean') o.snap = st.snap;
     return o;
   };
   // prefs (from the database; anything odd is ignored) -> {room, cam, split, pip, kb, chat, ftree}; null = not saved
   N.readPrefs = function (o) {
     o = o && typeof o === 'object' ? o : {};
-    var out = { room: null, cam: null, split: null, pip: null, kb: null, chat: null, ftree: null };
+    var out = { room: null, cam: null, split: null, pip: null, kb: null, chat: null, ftree: null, unit: null, snap: null };
     if (typeof o.room === 'string' && N.validCode(o.room)) out.room = o.room;
     var nums = function (t, n) { if (typeof t !== 'string') return null; var a = t.split(','); if (a.length !== n) return null; a = a.map(Number); return a.every(isFinite) ? a : null; };
     var c = nums(o.cam, 6);
@@ -666,6 +796,8 @@
     if (k && (k[0] === 0 || k[0] === 1)) out.kb = { float: k[0] === 1, x: k[1], y: k[2], w: k[3], h: k[4] };
     if (typeof o.chat === 'boolean') out.chat = o.chat;
     if (typeof o.ftree === 'boolean') out.ftree = o.ftree;
+    if (o.unit === 'in' || o.unit === 'mm') out.unit = o.unit;
+    if (typeof o.snap === 'boolean') out.snap = o.snap;
     return out;
   };
 

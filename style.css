@@ -277,3 +277,37 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
   #go.pressed, #go.building, #go.building.pressed, #right.waiting::after { animation: none; }
   #right.waiting::after { background: rgba(143,193,255,.06); }
 }
+
+/* N-67: the bar's menus (File, View, the room menu "..."): drop-downs under the bar, one open at a time */
+.menu { position: fixed; z-index: 30; display: flex; flex-direction: column; gap: 6px; padding: 8px; min-width: 200px; background: #2a2f36; border: 2px solid #48505b; border-radius: 10px; box-shadow: 0 6px 18px rgba(0,0,0,.55); }
+.menu button { text-align: left; font-size: 18px; padding: 10px 14px; }
+#app.viewer .menu .tool { display: none !important; }
+#moreMenu #startOver, #moreMenu #clear { color: #ffb37a; }
+#bar button.mbtn { background: #3a424d; }
+#bar button.mbtn.open { background: #2f7de1; }
+#bar #moreBtn { font-weight: 700; letter-spacing: 1px; }
+#bar .thick { display: inline-flex; align-items: center; gap: 4px; flex: none; color: #aab4c0; font-size: 15px; }
+#bar #depth { width: 64px; font-size: 16px; }
+@media (max-width: 900px) { #bar .thick .long { display: none; } }
+
+/* N-67: the pen section, upper right of the sketch: circled pencils and shapes, Hand, Snap / Freeform, in | mm, a big Undo */
+#pens { position: absolute; top: 8px; right: 8px; z-index: 4; display: grid; grid-template-columns: repeat(2, 46px); gap: 6px; justify-items: center; }
+#pens .pen { width: 46px; height: 46px; padding: 0; border-radius: 50%; font-size: 24px; line-height: 1; background: #fff; color: #111;
+  border: 2px solid #8a96a3; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+#pens .pen.red { color: #d0021b; }
+#pens .pen.go { border: 3px solid #2f7de1; background: #e3efff; box-shadow: 0 0 0 3px rgba(47,125,225,.35); font-weight: 400; }
+#pens .pen.red.go { color: #d0021b; }
+#pens .pill { grid-column: span 2; width: 98px; padding: 6px 4px; font-size: 15px; border-radius: 20px; background: rgba(42,47,54,.88); border: 2px solid #48505b; }
+#pens #snap.free { background: rgba(72,80,91,.9); color: #ffd28a; }
+#pens #unit span { opacity: .5; }
+#pens #unit span.on { opacity: 1; font-weight: 700; color: #9fd3ff; }
+#pens #undo { font-size: 20px; padding: 10px 4px; background: #2f7de1; border-color: #2f7de1; font-weight: 600; }
+#pens button:disabled { opacity: .38; }
+#app.viewer #pens > :not(#unit) { display: none; }
+#main.pip .small #pens { display: none; }
+@media (max-width: 430px) {
+  #pens { grid-template-columns: repeat(2, 40px); gap: 5px; top: 6px; right: 6px; }
+  #pens .pen { width: 40px; height: 40px; font-size: 21px; }
+  #pens .pill { width: 85px; font-size: 14px; padding: 5px 2px; }
+  #pens #undo { font-size: 17px; padding: 8px 2px; }
+}
