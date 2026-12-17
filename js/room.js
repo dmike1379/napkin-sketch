@@ -1,0 +1,257 @@
+/* Napkin Sketch - room.js
+   One shared sketch per room code, kept in the Firebase Realtime Database at napkin/rooms/<CODE>.
+   Works with any object that looks like the Firebase "compat" database (the real one in the page, a fake one in tests).
+
+   Room layout (all small):
+     h        {at, v}          last sign of life (any member writes it every 30 s)
+     p/<id>   {n, at}          who is here (each removes their own entry on disconnect)
+     pen      <id>             who holds the pen (only they draw, erase, type, move)
+     d        number           thickness in mm
+     s/<id>   {p:"x,y,...",t,c} strokes, whole sketch px (4 px = 1 mm); c = 'r' for a red (redline) stroke
+     l/<id>   {x,y,z,w,t,c}    typed labels: position, size, text, color
+     bg       {src,x,y,s,at}   background picture (data URL) placed at x,y in sketch px, s = sketch px per picture px
+     raw      {j, by, at}      the last raw 3D spec (JSON text), shown gray for everyone
+     reqn     number           how many "Make it 3D" requests so far
+     req/<n>  {n,png,j,by,at}  each request: 1:1 sketch picture + strokes/labels (JSON text)
+     model    {...}            the cleaned-up model spec, written by the helper script, shown blue
+     fz       {src,w,h,by,at}  "Freeze and draw": a still of the 3D view (data URL), shown in the sketch pane
+     fs/<id>, fl/<id>          marks on that still (same format as s and l); removed with it
+   Plus a tiny index at napkin/req/<CODE> = {n, at} so a watcher can see new requests without reading pictures.
+   The pen is a polite rule kept by the page; the database rules cannot check it (no sign-in). */
+(function (G) {
+  'use strict';
+  var N = G.NAPKIN = G.NAPKIN || (typeof require === 'function' ? require('./logic.js') : {});
+  var ROOT = 'napkin/rooms/';
+  var INDEX = 'napkin/req/';
+  var CLAIM_STALE = 12 * 3600 * 1000;   // a code nobody has used for 12 hours can be reused
+  var BEAT_MS = 30000;
+
+  N.deviceId = function (store) {
+    var id = null;
+    try { id = store && store.getItem('napkin_device'); } catch (e) { /* ignore */ }
+    if (!id) {
+      id = 'd' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+      try { if (store) store.setItem('napkin_device', id); } catch (e) { /* ignore */ }
+    }
+    return id;
+  };
+
+  // opts: { mode: 'start' | 'join', code, me: {id, name}, TS (server time marker), onChange(kind), rnd }
+  N.openRoom = function (db, opts) {
+    var me = { id: opts.me.id, name: N.cleanName(opts.me.name) };
+    if (!me.name) return Promise.reject(new Error('noname'));
+    var TS = opts.TS !== undefined ? opts.TS : Date.now();
+    var offset = 0, tries = 0;
+
+    function serverNow() { return Date.now() + offset; }
+    function claim() {
+      var c = opts.code || N.makeCode(opts.rnd);
+      if (!N.validCode(c)) return Promise.reject(new Error('badcode'));
+      return db.ref(ROOT + c + '/h').once('value').then(function (sn) {
+        var h = sn.val();
+        if (h && h.at && serverNow() - h.at < CLAIM_STALE) {
+          if (opts.code || ++tries > 10) throw new Error('taken');
+          return claim();
+        }
+        // a fresh room (an old unused one with this code is replaced). Request numbers keep counting up,
+        // so the home PC never mixes up an old room's sketch with a new one.
+        return db.ref(ROOT + c + '/reqn').once('value').then(function (rn) {
+          return db.ref(ROOT + c).set({ h: { at: TS, v: 1 }, pen: me.id, d: 10, reqn: +rn.val() || 0 });
+        }).then(function () { return c; });
+      });
+    }
+    function find() {
+      var c = N.cleanCode(opts.code);
+      if (!N.validCode(c)) return Promise.reject(new Error('badcode'));
+      return db.ref(ROOT + c + '/h').once('value').then(function (sn) {
+        if (!sn.val()) throw new Error('noroom');
+        return c;
+      });
+    }
+    return db.ref('.info/serverTimeOffset').once('value')
+      .then(function (sn) { offset = sn.val() || 0; }, function () { /* fine without it */ })
+      .then(function () { return opts.mode === 'start' ? claim() : find(); })
+      .then(function (code) { return attach(db, code, me, TS, opts.onChange || function () {}); });
+  };
+
+  function attach(db, code, me, TS, onChange) {
+    var ref = db.ref(ROOT + code), listeners = [], beat = null;
+    var R = {
+      code: code, me: me, strokes: {}, labels: {}, people: {}, pen: null, depth: 10,
+      raw: null, model: null, bg: null, fStrokes: {}, fLabels: {}, frozen: null, modelSeen: false, rawSeen: false, closed: false, online: true
+    };
+    function on(path, type, fn) {
+      var r = ref.child(path);
+      var h = function (sn) { if (!R.closed) fn(sn); };
+      r.on(type, h);
+      listeners.push(function () { r.off(type, h); });
+    }
+    function keyed(path, store, conv, kind) {
+      var put = function (sn) { var v = conv(sn.val()); if (v) store[sn.key] = v; else delete store[sn.key]; onChange(kind, sn.key); };
+      on(path, 'child_added', put);
+      on(path, 'child_changed', put);
+      on(path, 'child_removed', function (sn) { delete store[sn.key]; onChange(kind, sn.key); });
+    }
+    function convStroke(v) {
+      if (!v || typeof v.p !== 'string') return null;
+      var pts = N.unpackPts(v.p);
+      return pts.length >= 2 ? { pts: pts, t: +v.t || 0, c: v.c === 'r' ? 'r' : 'k' } : null;
+    }
+    function convLabel(v) {
+      if (!v || typeof v.w !== 'string' || !v.w) return null;
+      return { x: +v.x || 0, y: +v.y || 0, size: Math.max(4, +v.z || 24), text: String(v.w).slice(0, 40), t: +v.t || 0, c: v.c === 'r' ? 'r' : 'k' };
+    }
+    keyed('s', R.strokes, convStroke, 'strokes');
+    keyed('l', R.labels, convLabel, 'labels');
+    // the frozen 3D still and the marks on it (a separate layer: the hand sketch is never touched)
+    keyed('fs', R.fStrokes, convStroke, 'strokes');
+    keyed('fl', R.fLabels, convLabel, 'labels');
+    on('fz', 'value', function (sn) {
+      var v = sn.val();
+      R.frozen = v && typeof v.src === 'string' && +v.w > 0 && +v.h > 0 ? { src: v.src, w: +v.w, h: +v.h, by: v.by || '', at: v.at || 0 } : null;
+      onChange('frozen');
+    });
+    on('p', 'value', function (sn) {
+      var v = sn.val() || {}, out = {};
+      for (var k in v) if (v[k] && typeof v[k] === 'object') out[k] = { n: N.cleanName(v[k].n) || '?', at: +v[k].at || 0 };
+      R.people = out; onChange('people');
+    });
+    on('bg', 'value', function (sn) {
+      var v = sn.val();
+      R.bg = v && typeof v.src === 'string' && +v.s > 0 ? { src: v.src, x: +v.x || 0, y: +v.y || 0, s: +v.s, at: v.at || 0 } : null;
+      onChange('bg');
+    });
+    on('pen', 'value', function (sn) { R.pen = sn.val() || null; onChange('pen'); });
+    on('d', 'value', function (sn) { var d = +sn.val(); if (d > 0) { R.depth = d; onChange('depth'); } });
+    on('raw', 'value', function (sn) {
+      var v = sn.val(); R.raw = v && v.j ? { spec: N.normalizeSpec(v.j), by: v.by || '', at: v.at || 0 } : null;
+      var first = !R.rawSeen; R.rawSeen = true; onChange('raw', first);
+    });
+    on('model', 'value', function (sn) {
+      R.model = N.normalizeSpec(sn.val());
+      var first = !R.modelSeen; R.modelSeen = true; onChange('model', first);
+    });
+
+    // being here: my entry goes away by itself if my connection drops; put it back when it returns
+    var pRef = ref.child('p/' + me.id);
+    function hello() {
+      pRef.onDisconnect().remove();
+      return pRef.set({ n: me.name, at: TS });
+    }
+    var conn = db.ref('.info/connected'), wasOn = false;
+    var onConn = function (sn) {
+      if (R.closed) return;
+      if (sn.val() === true) { if (wasOn) hello(); wasOn = true; R.online = true; onChange('status'); }
+      else if (wasOn) { R.online = false; onChange('status'); }
+    };
+    conn.on('value', onConn);
+    listeners.push(function () { conn.off('value', onConn); });
+    beat = setInterval(function () { if (!R.closed) ref.child('h/at').set(TS); }, BEAT_MS);
+    if (beat && beat.unref) beat.unref();
+
+    // ---------- what the page asks for ----------
+    R.canDraw = function () { return !R.closed && R.pen === me.id; };
+    R.penName = function () { return R.pen && R.people[R.pen] ? R.people[R.pen].n : null; };
+    R.canTakePen = function () { return !R.closed && R.pen !== me.id && !(R.pen && R.people[R.pen]); };
+    R.list = function (store) {
+      return Object.keys(store).map(function (id) { var o = store[id], c = { id: id }; for (var k in o) c[k] = o[k]; return c; })
+        .sort(function (a, b) { return (a.t - b.t) || (a.id < b.id ? -1 : 1); });
+    };
+    // layer: 's' = the hand sketch (default), 'f' = marks on the frozen 3D still
+    function SP(layer) { return layer === 'f' ? 'fs' : 's'; }
+    function LP(layer) { return layer === 'f' ? 'fl' : 'l'; }
+    function SS(layer) { return layer === 'f' ? R.fStrokes : R.strokes; }
+    function LS(layer) { return layer === 'f' ? R.fLabels : R.labels; }
+    R.strokeList = function (layer) { return R.list(SS(layer)); };
+    R.labelList = function (layer) { return R.list(LS(layer)); };
+
+    function guard() { if (!R.canDraw()) throw new Error('nopen'); }
+    R.addStroke = function (pts, color, layer) {
+      guard();
+      pts = N.thin(pts);
+      if (pts.length < 3) return null;
+      var k = ref.child(SP(layer)).push().key;
+      var o = { p: N.packPts(pts), t: Date.now() };
+      if (color === 'r') o.c = 'r';
+      ref.child(SP(layer) + '/' + k).set(o);
+      return k;
+    };
+    R.moveStroke = function (id, pts, layer) { guard(); if (SS(layer)[id]) return ref.child(SP(layer) + '/' + id + '/p').set(N.packPts(pts)); };
+    R.addLabel = function (text, x, y, size, color, layer) {
+      guard();
+      text = String(text || '').slice(0, 40);
+      if (!text.trim()) return null;
+      var k = ref.child(LP(layer)).push().key;
+      var o = { x: Math.round(x), y: Math.round(y), z: Math.max(4, Math.round(size)), w: text, t: Date.now() };
+      if (color === 'r') o.c = 'r';
+      ref.child(LP(layer) + '/' + k).set(o);
+      return k;
+    };
+    R.moveLabel = function (id, x, y, layer) { guard(); if (LS(layer)[id]) return ref.child(LP(layer) + '/' + id).update({ x: Math.round(x), y: Math.round(y) }); };
+    R.erase = function (sIds, lIds, layer) {
+      guard();
+      var u = {}, n = 0;
+      (sIds || []).forEach(function (id) { if (SS(layer)[id]) { u[SP(layer) + '/' + id] = null; n++; } });
+      (lIds || []).forEach(function (id) { if (LS(layer)[id]) { u[LP(layer) + '/' + id] = null; n++; } });
+      if (n) ref.update(u);
+      return n;
+    };
+    R.undo = function (layer) {
+      guard();
+      var all = R.strokeList(layer).map(function (s) { return [SP(layer), s]; }).concat(R.labelList(layer).map(function (l) { return [LP(layer), l]; }));
+      if (!all.length) return false;
+      all.sort(function (a, b) { return (a[1].t - b[1].t) || (a[1].id < b[1].id ? -1 : 1); });
+      var last = all[all.length - 1];
+      ref.child(last[0] + '/' + last[1].id).remove();
+      return true;
+    };
+    R.clear = function (layer) { guard(); var u = {}; u[SP(layer)] = null; u[LP(layer)] = null; return ref.update(u); };
+    // "Freeze and draw": a still of the 3D view becomes a temporary sheet for marks; Close removes it and its marks
+    R.freeze = function (src, w, h) { guard(); return ref.update({ fz: { src: src, w: Math.round(w), h: Math.round(h), by: me.name, at: TS }, fs: null, fl: null }); };
+    R.unfreeze = function () { guard(); return ref.update({ fz: null, fs: null, fl: null }); };
+    // background layer (not erasable): set, rescale/move, remove
+    R.setBg = function (bg) { guard(); return ref.child('bg').set({ src: bg.src, x: Math.round(bg.x || 0), y: Math.round(bg.y || 0), s: +bg.s || 1, at: TS }); };
+    R.placeBg = function (x, y, s) { guard(); if (R.bg) return ref.child('bg').update({ x: Math.round(x), y: Math.round(y), s: +s }); };
+    R.clearBg = function () { guard(); return ref.child('bg').remove(); };
+    R.setDepth = function (d) { guard(); d = Math.round(+d * 10) / 10; if (d > 0) return ref.child('d').set(d); };
+    R.passPen = function (id) { guard(); if (!R.people[id] || id === me.id) throw new Error('nobody'); return ref.child('pen').set(id); };
+    R.takePen = function () {
+      if (!R.canTakePen()) return Promise.resolve(false);
+      var people = R.people;
+      return ref.child('pen').transaction(function (cur) {
+        if (cur && cur !== me.id && people[cur]) return;   // someone here has it: leave it
+        return me.id;
+      }).then(function (r) { return !!(r && r.committed); });
+    };
+    // "Make it 3D": the raw spec for everyone, plus a request the home PC can pick up
+    // req.type: 'sketch' (default) or 'markup' (marks on a frozen 3D still; the raw gray shape is left alone)
+    R.makeIt3D = function (req) {
+      guard();
+      var type = req.type === 'markup' ? 'markup' : 'sketch';
+      if (type === 'sketch') ref.child('raw').set({ j: JSON.stringify(req.raw_spec), by: me.name, at: TS });
+      return ref.child('reqn').transaction(function (n) { return (+n || 0) + 1; }).then(function (r) {
+        var n = +r.snapshot.val();
+        var body = type === 'markup'
+          ? { type: type, image_w: req.image_w, image_h: req.image_h, strokes: req.strokes, labels: req.labels, model: req.model || null }
+          : { type: type, px_per_mm: req.px_per_mm, png_px_per_mm: req.png_px_per_mm || req.px_per_mm, depth: req.depth,
+            strokes: req.strokes, stroke_colors: req.stroke_colors || null, labels: req.labels, raw_spec: req.raw_spec };
+        return ref.child('req/' + n).set({ n: n, type: type, png: req.png, j: JSON.stringify(body), by: me.name, at: TS })
+          // the index is a help for the home PC; if the rules do not allow it, the request still counts
+          .then(function () { return Promise.resolve(db.ref(INDEX + code).set({ n: n, at: TS })).catch(function () { /* fine */ }); })
+          .then(function () { return n; });
+      });
+    };
+    R.leave = function () {
+      if (R.closed) return Promise.resolve();
+      R.closed = true;
+      clearInterval(beat);
+      listeners.forEach(function (f) { f(); });
+      pRef.onDisconnect().cancel();
+      return pRef.remove();
+    };
+
+    return hello().then(function () { onChange('joined'); return R; });
+  }
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = N;
+})(typeof globalThis !== 'undefined' ? globalThis : this);

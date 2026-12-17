@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Napkin Sketch</title>
+<meta name="theme-color" content="#1d2126">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Napkin Sketch">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script src="js/logic.js"></script>
+<script src="js/room.js"></script>
+<script src="js/firebase_config.js"></script>
+</head>
+<body>
+<div id="start">
+  <div class="card">
+    <h1>Napkin Sketch</h1>
+    <p class="sub">Sketch together on grid paper, then turn it into a 3D part.</p>
+    <label for="name">Your name (required)</label>
+    <input id="name" maxlength="20" autocomplete="nickname" placeholder="Type your name">
+    <button id="startBtn" class="go" disabled>Start a room</button>
+    <div class="or">or join one</div>
+    <div class="row">
+      <input id="code" maxlength="16" autocapitalize="characters" autocomplete="off" placeholder="CODE">
+      <button id="joinBtn" class="go" disabled>Join</button>
+    </div>
+    <div id="startMsg"></div>
+  </div>
+</div>
+
+<div id="app" hidden>
+  <div id="bar">
+    <button id="roomChip" class="chip" title="Copy a link to this room">Room ----</button>
+    <button id="penChip" class="chip">Pen: -</button>
+    <button id="takePen" class="warn" hidden>Take the pen</button>
+    <span class="sep"></span>
+    <button id="draw" class="go tool">Draw</button>
+    <button id="erase" class="tool">Eraser</button>
+    <button id="type" class="tool">Type</button>
+    <button id="move" class="tool">Move</button>
+    <button id="black" class="tool go" title="Black pen">Black</button>
+    <button id="red" class="tool red" title="Red pen: redline what should change">Red</button>
+    <button id="undo" class="tool">Undo</button>
+    <button id="clear" class="tool">Clear</button>
+    <button id="fit">Reset zoom</button>
+    <label class="thick">Thick (mm) <input id="depth" class="tool" type="number" value="10" min="1" step="0.5"></label>
+    <button id="go" class="go tool">Make it 3D</button>
+    <button id="freeze" class="tool">Freeze and draw</button>
+    <button id="send" class="go tool" hidden>Send</button>
+    <button id="unfreeze" class="tool" hidden>Close still</button>
+    <button id="stl">Save STL</button>
+    <button id="layout">Picture in picture</button>
+    <button id="swap" hidden>Swap</button>
+    <button id="fs">Full screen</button>
+    <button id="leave">Leave</button>
+  </div>
+  <div id="status">Connecting...</div>
+  <div id="main">
+    <div id="left"><canvas id="pad"></canvas><div class="tag" id="lefttag">Sketch</div></div>
+    <div id="divider" title="Drag to resize"></div>
+    <div id="right"><div class="tag" id="viewtag">3D</div><div id="note" hidden></div>
+    </div>
+  </div>
+  <div id="keys" hidden>
+    <div id="ktop"><div id="kshow">&nbsp;</div><button data-k="close">Close</button></div>
+    <div id="khint">Type, then tap the sketch where it goes.</div>
+    <div id="kpad"></div>
+  </div>
+  <div id="people" hidden>
+    <div class="card">
+      <h2>In this room</h2>
+      <div id="plist"></div>
+      <p id="phint"></p>
+      <button id="pclose">Close</button>
+    </div>
+  </div>
+</div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

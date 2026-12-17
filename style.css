@@ -1,0 +1,74 @@
+/* Napkin Sketch - layout. Phone portrait: sketch on top, 3D below. Wider screens: side by side. */
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; font-family: Segoe UI, system-ui, sans-serif; background: #1d2126; color: #eee; overflow: hidden; }
+[hidden] { display: none !important; }
+button { font-size: 18px; padding: 9px 14px; border: 0; border-radius: 8px; background: #48505b; color: #fff; touch-action: manipulation; white-space: nowrap; flex: none; }
+button.go { background: #2f7de1; font-weight: 600; }
+button.warn { background: #d9822b; font-weight: 600; }
+button:disabled { opacity: .38; }
+button.red { color: #ff8a8a; }
+button.red.go { background: #d0021b; color: #fff; }
+button.chip { background: #33404f; color: #9fd3ff; font-weight: 600; }
+input { font-size: 18px; padding: 6px; border-radius: 6px; border: 0; }
+
+/* start screen */
+#start { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; background: #1d2126; z-index: 5; }
+.card { background: #2a2f36; border-radius: 14px; padding: 22px; width: min(420px, 100%); display: flex; flex-direction: column; gap: 10px; }
+.card h1 { margin: 0; font-size: 30px; }
+.card h2 { margin: 0 0 4px; font-size: 22px; }
+.sub { margin: 0 0 8px; color: #aab4c0; }
+#start input { font-size: 22px; padding: 10px; width: 100%; }
+#start button { font-size: 22px; padding: 12px; }
+.or { text-align: center; color: #aab4c0; margin-top: 6px; }
+.row { display: flex; gap: 8px; }
+.row input { flex: 1; min-width: 0; text-transform: uppercase; letter-spacing: 4px; font-family: Consolas, monospace; }
+#startMsg { min-height: 24px; color: #ffb37a; }
+
+/* app */
+#app { position: fixed; inset: 0; height: 100dvh; display: flex; flex-direction: column; }
+#bar { flex: none; display: flex; gap: 8px; align-items: center; padding: 8px 10px; background: #2a2f36; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
+#bar .sep { flex: none; width: 1px; height: 30px; background: #48505b; }
+.thick { flex: none; font-size: 16px; white-space: nowrap; }
+.thick input { width: 64px; }
+#status { flex: none; font-size: 15px; color: #9fd3ff; padding: 4px 12px; background: #23282e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#main { flex: 1; min-height: 0; display: flex; position: relative; --split: 50%; }
+#left, #right { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+#left { flex: 0 0 var(--split); }
+#right { flex: 1 1 0; }
+#divider { flex: none; width: 14px; background: #2a2f36; cursor: col-resize; touch-action: none; position: relative; }
+#divider::after { content: ''; position: absolute; left: 5px; right: 5px; top: 50%; height: 48px; margin-top: -24px; border-radius: 2px; background: #6b7684; }
+@media (orientation: portrait) {
+  #main { flex-direction: column; }
+  #divider { width: auto; height: 14px; cursor: row-resize; }
+  #divider::after { left: 50%; right: auto; width: 48px; margin-left: -24px; top: 5px; bottom: 5px; height: auto; margin-top: 0; }
+}
+/* picture in picture: one pane fills, the other sits small in a corner (look only) */
+#main.pip #divider { display: none; }
+#main.pip #left, #main.pip #right { flex: 1 1 100%; }
+#main.pip .small { position: absolute; right: 10px; bottom: 10px; width: 34%; height: 34%; z-index: 3; border: 2px solid #2f7de1; border-radius: 8px; pointer-events: none; box-shadow: 0 4px 14px rgba(0,0,0,.5); }
+#main.pip .small .tag, #main.pip .small #note { font-size: 11px; }
+canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-action: none; cursor: crosshair; }
+#right canvas { display: block; touch-action: none; }
+.tag { position: absolute; top: 8px; left: 10px; font-size: 15px; padding: 4px 8px; border-radius: 6px; background: rgba(0,0,0,.55); pointer-events: none; }
+#left .tag { color: #333; background: rgba(255,255,255,.8); }
+#note { position: absolute; top: 40px; left: 10px; right: 10px; font-size: 15px; padding: 6px 10px; border-radius: 6px; background: rgba(47,125,225,.85); color: #fff; pointer-events: none; }
+
+/* typing keypad (over the 3D view, as in v1) */
+#keys { position: fixed; inset: auto 0 0 0; max-width: 640px; margin: 0 auto; background: #2a2f36ee; padding: 8px; border-top: 2px solid #2f7de1; z-index: 4; }
+#ktop { display: flex; gap: 8px; }
+#kshow { flex: 1; font-size: 26px; background: #fff; color: #111; border-radius: 8px; padding: 4px 12px; min-height: 46px; font-family: Consolas, monospace; }
+#khint { font-size: 14px; color: #9fd3ff; margin: 4px 2px; }
+#kpad { display: grid; gap: 5px; }
+#kpad button { font-size: 20px; padding: 9px 0; }
+#kpad button.wide { grid-column: span 2; }
+
+/* people / pass the pen */
+#people { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 4; padding: 16px; }
+#plist { display: flex; flex-direction: column; gap: 8px; }
+#plist button { text-align: left; font-size: 20px; }
+#phint { color: #aab4c0; margin: 4px 0; }
+/* wide screens: the keypad sits over the right side, so the sketch stays clear */
+@media (orientation: landscape) { #keys { left: auto; right: 0; margin: 0; width: min(48vw, 560px); border-left: 2px solid #2f7de1; } }
+/* phones held upright: a shorter keypad, so it covers only the 3D half */
+@media (orientation: portrait) { #keys { padding: 6px; } #kshow { font-size: 22px; min-height: 38px; padding: 2px 10px; } #ktop button { padding: 6px 12px; }
+  #khint { font-size: 12px; margin: 3px 2px; } #kpad { gap: 4px; } #kpad button { font-size: 18px; padding: 6px 0; } }

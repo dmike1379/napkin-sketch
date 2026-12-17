@@ -1,0 +1,17 @@
+{
+  "id": "./",
+  "name": "Napkin Sketch",
+  "short_name": "Napkin",
+  "description": "Sketch together on grid paper, then turn the sketch into a 3D part.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "background_color": "#1d2126",
+  "theme_color": "#1d2126",
+  "icons": [
+    {"src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}

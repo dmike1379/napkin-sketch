@@ -1,0 +1,183 @@
+"""Napkin Sketch - watch for "Make it 3D" requests in any room (home PC helper). Python stdlib only.
+
+Every ~2 s it reads the small index napkin/req (one {n, at} per room code; no pictures), and for each new request
+downloads napkin/rooms/<CODE>/req/<n>, then saves
+    inbox/<CODE>_<n>.png   the sketch picture at 1:1 (4 px = 1 mm unless the .json says png_px_per_mm)
+    inbox/<CODE>_<n>.json  strokes, labels, thickness, raw spec, who sent it
+and prints one line:  SKETCH <CODE> <n> <path to .png>
+A "Freeze and draw" request (marks drawn on a still of the 3D view; "type": "markup" in the .json) prints
+                       MARKUP <CODE> <n> <path to .png>
+Errors print "ERROR ..." and it keeps going. Ctrl+C stops it (prints DONE).
+
+Usage:
+    python watch_rooms.py                 watch every room (needs the index napkin/req to be readable)
+    python watch_rooms.py ABCD WXYZ       watch only these room codes (works even if the index cannot be listed)
+Options:
+    --db URL        database address (default: the project database; env NAPKIN_DB also works)
+    --interval S    seconds between checks (default 2)
+    --recent M      at start, also fetch requests made in the last M minutes that are not in inbox yet (default 10)
+    --once          check one time, then stop (for tests)
+Env NAPKIN_DB_AUTH: optional database secret or ID token, sent as ?auth=... (not needed with the proposed rules).
+"""
+import base64, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+INBOX = os.environ.get('NAPKIN_INBOX') or os.path.join(HERE, 'inbox')   # NAPKIN_INBOX: tests use a temp folder
+DEFAULT_DB = 'https://family-games-c7db4-default-rtdb.firebaseio.com'
+CODE_RE = re.compile(r'^([A-Z]{4}|TEST[A-Z0-9]{2,12})$')
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+class Watcher:
+    def __init__(self, db, codes=None, recent_min=10, auth=None):
+        self.db = db.rstrip('/')
+        self.codes = codes or None
+        self.recent_ms = recent_min * 60 * 1000
+        self.auth = auth
+        self.seen = {}          # code -> highest request number handled
+        self.first = True
+        self.saved = 0
+        self.errors = 0
+        self.fails = {}         # (code, n) -> failed tries
+
+    def get(self, path):
+        q = {'auth': self.auth} if self.auth else {}
+        url = '%s/%s.json%s' % (self.db, path, ('?' + urllib.parse.urlencode(q)) if q else '')
+        req = urllib.request.Request(url, headers={'User-Agent': 'napkin-sketch-watcher'})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return json.loads(r.read().decode('utf-8') or 'null')
+
+    def index(self):
+        if self.codes:
+            out = {}
+            for c in self.codes:
+                try:
+                    v = self.get('napkin/req/' + c)
+                except Exception as e:
+                    self.err('reading index for %s: %s' % (c, e))
+                    continue
+                if v:
+                    out[c] = v
+            return out
+        v = self.get('napkin/req')
+        return v if isinstance(v, dict) else {}
+
+    def err(self, msg):
+        self.errors += 1
+        log('ERROR ' + msg)
+
+    def have(self, code, n):
+        return os.path.exists(os.path.join(INBOX, '%s_%d.png' % (code, n)))
+
+    def save(self, code, n):
+        r = self.get('napkin/rooms/%s/req/%d' % (code, n))
+        if not isinstance(r, dict) or not isinstance(r.get('png'), str):
+            raise ValueError('request %s %d is missing or has no picture' % (code, n))
+        png = r['png']
+        if ',' not in png or not png.startswith('data:image/png;base64,'):
+            raise ValueError('request %s %d: picture is not a PNG data URL' % (code, n))
+        data = base64.b64decode(png.split(',', 1)[1])
+        if not data.startswith(b'\x89PNG'):
+            raise ValueError('request %s %d: picture bytes are not PNG' % (code, n))
+        try:
+            body = json.loads(r.get('j') or '{}')
+        except ValueError:
+            body = {'bad_json_text': r.get('j')}
+        kind = 'markup' if r.get('type') == 'markup' or body.get('type') == 'markup' else 'sketch'
+        body.update({'type': kind, 'code': code, 'n': n, 'by': r.get('by'), 'at': r.get('at')})
+        os.makedirs(INBOX, exist_ok=True)
+        base = os.path.join(INBOX, '%s_%d' % (code, n))
+        with open(base + '.json', 'w', encoding='utf-8') as f:
+            json.dump(body, f, indent=1)
+        with open(base + '.png', 'wb') as f:      # picture last: its presence means "done"
+            f.write(data)
+        self.saved += 1
+        log('%s %s %d %s' % (kind.upper(), code, n, base + '.png'))
+
+    def poll(self):
+        try:
+            idx = self.index()
+        except urllib.error.HTTPError as e:
+            self.err('reading the index: HTTP %d %s%s' % (e.code, e.reason,
+                     ' (are the napkin rules added? or pass room codes)' if e.code in (401, 403) else ''))
+            return
+        except Exception as e:
+            self.err('reading the index: %s' % e)
+            return
+        now_ms = time.time() * 1000
+        for code, v in sorted(idx.items()):
+            try:
+                if not CODE_RE.match(code) or not isinstance(v, dict):
+                    continue
+                n = int(v.get('n') or 0)
+                at = v.get('at') or 0
+                if n <= 0:
+                    continue
+                if code not in self.seen:
+                    # first look at this room: old requests are skipped, a recent one is fetched if missing
+                    fresh = isinstance(at, (int, float)) and now_ms - at < self.recent_ms
+                    if self.first and not fresh:
+                        self.seen[code] = n
+                        continue
+                    self.seen[code] = n - 1 if self.first else 0
+                for k in range(self.seen[code] + 1, n + 1):
+                    if not self.have(code, k):
+                        try:
+                            self.save(code, k)
+                        except Exception as e:
+                            key = (code, k)
+                            self.fails[key] = self.fails.get(key, 0) + 1
+                            if self.fails[key] < 3:
+                                raise
+                            self.err('room %s: %s (tried 3 times, skipping request %d)' % (code, e, k))
+                    self.seen[code] = k
+            except Exception as e:
+                self.err('room %s: %s' % (code, e))
+        self.first = False
+
+
+def main(argv):
+    db, interval, once, recent, codes = os.environ.get('NAPKIN_DB', DEFAULT_DB), 2.0, False, 10, []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == '--db':
+            db = argv[i + 1]; i += 1
+        elif a == '--interval':
+            interval = float(argv[i + 1]); i += 1
+        elif a == '--recent':
+            recent = float(argv[i + 1]); i += 1
+        elif a == '--once':
+            once = True
+        elif a in ('-h', '--help'):
+            print(__doc__); return 0
+        else:
+            c = re.sub(r'[^A-Z0-9]', '', a.upper())
+            if not CODE_RE.match(c):
+                log('ERROR not a room code: %s' % a); return 2
+            codes.append(c)
+        i += 1
+    w = Watcher(db, codes, recent, os.environ.get('NAPKIN_DB_AUTH'))
+    log('Watching %s for Napkin Sketch requests (%s), every %.1f s. Saving to %s' %
+        (w.db, ', '.join(codes) if codes else 'all rooms', interval, INBOX))
+    last_note = time.time()
+    try:
+        while True:
+            w.poll()
+            if once:
+                break
+            if time.time() - last_note > 60:
+                log('... still watching (%d saved, %d errors so far) %s' % (w.saved, w.errors, time.strftime('%H:%M:%S')))
+                last_note = time.time()
+            time.sleep(interval)
+    except KeyboardInterrupt:
+        log('Stopped.')
+    log('DONE (%d saved, %d errors)' % (w.saved, w.errors))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

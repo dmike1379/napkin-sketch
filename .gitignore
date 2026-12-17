@@ -1,0 +1,5 @@
+inbox/
+checks/shots/
+__pycache__/
+*.pyc
+_next/

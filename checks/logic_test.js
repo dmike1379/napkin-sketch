@@ -1,0 +1,194 @@
+/* Napkin Sketch - pure logic and shared-room checks in Node (no browser, no internet).
+   Two or three fake devices share one in-memory database.   Run from v2:  node checks/logic_test.js */
+'use strict';
+const path = require('path');
+const N = require(path.join(__dirname, '..', 'js', 'logic.js'));
+require(path.join(__dirname, '..', 'js', 'room.js'));
+require(path.join(__dirname, '..', 'js', 'fakedb.js'));
+const fs = require('fs');
+const NEXT = path.join(__dirname, '..', '_next', 'drawing.js');
+
+let pass = 0, fail = 0;
+function check(ok, msg) { console.log((ok ? '  PASS ' : '  FAIL ') + msg); ok ? pass++ : fail++; }
+function near(a, b, e) { return Math.abs(a - b) <= (e || 1e-6); }
+const tick = () => new Promise(r => setTimeout(r, 0));
+
+(async () => {
+  console.log('1. codes and names');
+  let ok = true;
+  for (let i = 0; i < 500; i++) { const c = N.makeCode(); if (!N.validCode(c) || /[ILO]/.test(c)) ok = false; }
+  check(ok, '500 new codes are 4 capitals without I, L or O');
+  check(N.cleanCode(' ab-cd ') === 'ABCD', 'typed code is cleaned to capitals');
+  check(N.validCode('TESTA1') && !N.validCode('ABC') && !N.validCode('ABCDE') && !N.validCode('AB1D'), 'code pattern: 4 capitals or TEST + 2-12');
+  check(N.cleanName('   ') === '' && N.cleanName('  Pat   Lee ') === 'Pat Lee' && N.cleanName('x'.repeat(40)).length === 20, 'names trimmed, max 20, blank = empty');
+  check(N.cleanName('<b>Al</b>') === 'bAl/b', 'angle brackets dropped from names');
+
+  console.log('2. points packing');
+  const pts = [[0.4, 1.6], [10.2, -3.7], [10.4, -3.6], [55, 80]];
+  const packed = N.packPts(N.thin(pts));
+  check(packed === '0,2,10,-4,55,80', 'rounded and thinned: ' + packed);
+  check(JSON.stringify(N.unpackPts(packed)) === '[[0,2],[10,-4],[55,80]]', 'unpacks back');
+  check(N.unpackPts('1,2,x,4,5').length === 1 && N.unpackPts(null).length === 0, 'bad text does not crash');
+
+  console.log('3. sketch -> raw spec (same rules as v1)');
+  const sq = (x, y, s) => { const o = []; for (let i = 0; i <= 40; i++) o.push([x + s * i / 40, y]); for (let i = 0; i <= 40; i++) o.push([x + s, y + s * i / 40]);
+    for (let i = 0; i <= 40; i++) o.push([x + s - s * i / 40, y + s]); for (let i = 0; i <= 40; i++) o.push([x, y + s - s * i / 40]); return o; };
+  const spec = N.sketchToSpec([sq(0, 0, 200), sq(80, 80, 40), sq(400, 0, 80)], 12);
+  check(spec.parts.length === 2, 'two plates (big square with a hole, small square): ' + spec.parts.length);
+  check(spec.parts[0].holes.length === 1 && spec.parts[1].holes.length === 0, 'the inner square became a hole');
+  check(near(Math.abs(N.area(spec.parts[0].outline)), 2500, 1), '200 px square = 50 x 50 mm (area ' + Math.abs(N.area(spec.parts[0].outline)).toFixed(0) + ')');
+  check(spec.parts[0].depth === 12, 'thickness carried');
+  const ns = N.normalizeSpec({ parts: [{ circle: { cx: 0, cy: 0, r: 5 }, depth: 3 }, { outline: { 0: [0, 0], 1: [1, 0], 2: [0, 1] } }] });
+  check(ns.parts.length === 2 && Array.isArray(ns.parts[0].holes) && Array.isArray(ns.parts[1].outline), 'spec from the database: missing holes and object-arrays fixed');
+  check(N.normalizeSpec('not json') === null && N.normalizeSpec('{"parts":[]}').parts.length === 0, 'bad spec text returns nothing, no crash');
+
+  console.log('4. shared room: start, join, names required');
+  const store = new N.FakeStore();
+  const A = store.client(), B = store.client(), C = store.client();
+  const seen = { a: [], b: [] };
+  let err = null;
+  try { await N.openRoom(A, { mode: 'start', me: { id: 'dA', name: '   ' }, TS: N.FAKE_TS }); } catch (e) { err = e.message; }
+  check(err === 'noname', 'a blank name cannot start a room');
+  const ra = await N.openRoom(A, { mode: 'start', me: { id: 'dA', name: 'Ann' }, TS: N.FAKE_TS, onChange: k => seen.a.push(k) });
+  check(N.validCode(ra.code) && ra.canDraw(), 'starter got a code (' + ra.code + ') and holds the pen');
+  err = null;
+  try { await N.openRoom(B, { mode: 'join', code: 'ZZZZ', me: { id: 'dB', name: 'Ben' }, TS: N.FAKE_TS }); } catch (e) { err = e.message; }
+  check(err === 'noroom', 'joining a code with no room says so');
+  const rb = await N.openRoom(B, { mode: 'join', code: ra.code.toLowerCase(), me: { id: 'dB', name: 'Ben' }, TS: N.FAKE_TS, onChange: k => seen.b.push(k) });
+  check(rb.code === ra.code && !rb.canDraw(), 'second device joined (typed in small letters) without the pen');
+  check(ra.people.dB && ra.people.dB.n === 'Ben' && rb.people.dA.n === 'Ann', 'each sees the other by name');
+  check(rb.penName() === 'Ann', 'joiner sees who has the pen');
+  err = null;
+  try { await N.openRoom(C, { mode: 'start', code: ra.code, me: { id: 'dC', name: 'Cy' }, TS: N.FAKE_TS }); } catch (e) { err = e.message; }
+  check(err === 'taken', 'a code in use cannot be started again');
+
+  console.log('5. live sync of strokes, labels, moves, erases');
+  const s1 = ra.addStroke(sq(0, 0, 200), 'k');
+  const s2 = ra.addStroke(sq(300, 0, 40), 'r');
+  check(Object.keys(rb.strokes).length === 2, 'both strokes reach the other device');
+  check(rb.strokes[s2].c === 'r' && rb.strokes[s1].c === 'k', 'redline color carried');
+  const l1 = ra.addLabel('Ø6.4', 40, 50, 24, 'r');
+  check(rb.labels[l1] && rb.labels[l1].text === 'Ø6.4' && rb.labels[l1].c === 'r', 'typed red label arrives');
+  const moved = rb.strokes[s1].pts.map(p => [p[0] + 20, p[1] + 10]);
+  ra.moveStroke(s1, moved);
+  check(rb.strokes[s1].pts[0][0] === 20 && rb.strokes[s1].pts[0][1] === 10, 'moved stroke arrives');
+  ra.moveLabel(l1, 100.4, 70.6);
+  check(rb.labels[l1].x === 100 && rb.labels[l1].y === 71, 'moved label arrives (rounded)');
+  const bytesBefore = store.bytes; ra.addStroke(sq(0, 300, 120));
+  const strokeBytes = store.bytes - bytesBefore;
+  check(strokeBytes < 1200, 'a 160-point stroke is small on the wire (' + strokeBytes + ' bytes)');
+  ra.erase([s2], []);
+  check(!rb.strokes[s2] && Object.keys(rb.strokes).length === 2, 'erase reaches the other device');
+  ra.undo();
+  check(Object.keys(rb.strokes).length === 1, 'undo removes the newest item everywhere');
+  ra.undo();
+  check(!rb.labels[l1], 'undo next removes the label (newer than the first stroke)');
+  ra.setDepth(7.5);
+  check(rb.depth === 7.5, 'thickness syncs');
+
+  console.log('6. pass the pen');
+  err = null; try { rb.addStroke(sq(0, 0, 50)); } catch (e) { err = e.message; }
+  check(err === 'nopen', 'without the pen a device cannot draw');
+  err = null; try { rb.erase([s1]); } catch (e) { err = e.message; }
+  check(err === 'nopen' && ra.strokes[s1], 'without the pen a device cannot erase');
+  check(rb.canTakePen() === false, 'pen holder is here: no "Take the pen"');
+  ra.passPen('dB');
+  check(rb.canDraw() && !ra.canDraw() && ra.penName() === 'Ben', 'pen passed by name to Ben');
+  rb.addStroke(sq(500, 500, 60));
+  check(Object.keys(ra.strokes).length === 2, 'Ben draws, Ann sees it');
+  err = null; try { rb.passPen('nobody'); } catch (e) { err = e.message; }
+  check(err === 'nobody', 'cannot pass the pen to someone not in the room');
+
+  console.log('7. Make it 3D, background, model');
+  const rawSpec = N.sketchToSpec(rb.strokeList().map(s => s.pts), rb.depth);
+  const n = await rb.makeIt3D({ png: 'data:image/png;base64,AAAA', px_per_mm: 4, depth: rb.depth, strokes: rb.strokeList(), labels: rb.labelList(), raw_spec: rawSpec });
+  check(n === 1, 'first request is number 1');
+  check(ra.raw && ra.raw.spec.parts.length === rawSpec.parts.length && ra.raw.by === 'Ben', 'raw gray spec reaches everyone');
+  const room = store.get('napkin/rooms/' + ra.code);
+  check(room.req[1].png.startsWith('data:image/png') && JSON.parse(room.req[1].j).strokes.length === 2, 'picture and strokes saved under the room');
+  check(store.get('napkin/req/' + ra.code).n === 1, 'index napkin/req/<CODE> says request 1');
+  const n2 = await rb.makeIt3D({ png: 'data:image/png;base64,BBBB', px_per_mm: 4, depth: 3, strokes: [], labels: [], raw_spec: { parts: [] } });
+  check(n2 === 2 && store.get('napkin/req/' + ra.code).n === 2, 'second request is number 2');
+  rb.setBg({ src: 'data:image/png;base64,CCCC', x: -40, y: -40, s: 2 });
+  check(ra.bg && ra.bg.s === 2 && ra.bg.x === -40, 'background layer syncs');
+  rb.placeBg(0, 0, 3.25);
+  check(ra.bg.s === 3.25 && ra.bg.x === 0, 'background rescale syncs');
+  rb.erase(Object.keys(rb.strokes), []);
+  check(ra.bg && store.get('napkin/rooms/' + ra.code + '/bg'), 'eraser never touches the background');
+  rb.clearBg();
+  check(ra.bg === null, 'Remove background syncs');
+  // the helper script writes the model straight into the database
+  B.ref('napkin/rooms/' + ra.code + '/model').set({ name: 'spacer', note: 'read as 20 mm', parts: [{ type: 'extrude', circle: { cx: 0, cy: 0, r: 10 }, holes: [{ cx: 0, cy: 0, r: 3.2 }], depth: 30 }] });
+  check(ra.model && ra.model.note === 'read as 20 mm' && rb.model.parts[0].holes[0].r === 3.2, 'posted model (with note) reaches everyone');
+
+  console.log('7b. Freeze and draw (marks on a still of the 3D view)');
+  rb.addStroke(sq(0, 0, 100));
+  const sketchBefore = JSON.stringify(rb.strokeList());
+  await rb.freeze('data:image/jpeg;base64,FFFF', 800, 600);
+  check(ra.frozen && ra.frozen.w === 800 && ra.frozen.by === 'Ben', 'frozen still reaches everyone');
+  const f1 = rb.addStroke([[10, 10], [200, 10], [200, 150]], 'r', 'f');
+  const fl1 = rb.addLabel('make this 5 mm', 100, 100, 24, 'r', 'f');
+  check(ra.fStrokes[f1] && ra.fStrokes[f1].c === 'r' && ra.fLabels[fl1].text === 'make this 5 mm', 'red marks on the still reach everyone');
+  check(JSON.stringify(ra.strokeList()) === sketchBefore, 'the hand sketch is untouched by marks on the still');
+  rb.moveStroke(f1, [[20, 20], [210, 20], [210, 160]], 'f');
+  check(ra.fStrokes[f1].pts[0][0] === 20, 'move works on the still');
+  rb.undo('f');
+  check(!ra.fLabels[fl1] && ra.fStrokes[f1], 'undo on the still removes only the newest mark there');
+  rb.erase([f1], [], 'f');
+  check(!ra.fStrokes[f1] && JSON.stringify(ra.strokeList()) === sketchBefore, 'eraser on the still leaves the sketch alone');
+  rb.addStroke([[0, 0], [50, 50], [90, 10]], 'k', 'f');
+  const rawBefore = JSON.stringify(ra.raw);
+  const nm = await rb.makeIt3D({ type: 'markup', png: 'data:image/png;base64,MMMM', image_w: 800, image_h: 600, strokes: rb.strokeList('f'), labels: rb.labelList('f'), model: { note: 'x' } });
+  const mreq = store.get('napkin/rooms/' + ra.code + '/req/' + nm);
+  check(mreq.type === 'markup' && JSON.parse(mreq.j).type === 'markup' && JSON.parse(mreq.j).strokes.length === 1, 'Send makes a request of type "markup" with the marks');
+  check(JSON.stringify(ra.raw) === rawBefore && store.get('napkin/req/' + ra.code).n === nm, 'markup does not change the gray shape; index updated');
+  await rb.unfreeze();
+  check(ra.frozen === null && !Object.keys(ra.fStrokes).length && !store.get('napkin/rooms/' + ra.code + '/fs'), 'Close removes the still and its marks everywhere');
+  check(JSON.stringify(ra.strokeList()) === sketchBefore, 'after Close the sketch is exactly as it was');
+
+  console.log('8. leaving, dropping out, taking the pen');
+  const rc = await N.openRoom(C, { mode: 'join', code: ra.code, me: { id: 'dC', name: 'Cy' }, TS: N.FAKE_TS });
+  check(Object.keys(ra.people).length === 3, 'third person joins: 3 names listed');
+  B.disconnect();   // the pen holder's phone loses signal
+  check(!ra.people.dB && store.get('napkin/rooms/' + ra.code + '/s') !== undefined, 'dropped device leaves the list; the room (sketch) stays');
+  check(ra.canTakePen() && rc.canTakePen(), 'pen holder gone: others get "Take the pen"');
+  const took = await rc.takePen();
+  check(took && rc.canDraw() && ra.penName() === 'Cy', 'Cy took the pen');
+  check(!ra.canTakePen(), 'once someone here has it, no one else can take it');
+  B.reconnect();
+  check(ra.people.dB && ra.people.dB.n === 'Ben', 'Ben is back in the list after the signal returns');
+  await rc.leave();
+  check(!ra.people.dC && ra.canTakePen(), 'Cy left: pen free again');
+  await ra.leave(); await rb.leave();
+  check(!store.get('napkin/rooms/' + ra.code + '/p'), 'everyone left: no one listed; the sketch stays for the watcher');
+  check(store.subs.length === 0, 'all listeners removed (' + store.subs.length + ')');
+  // 13 hours later someone starts a room with the same code: request numbers keep counting
+  store._put('napkin/rooms/' + ra.code + '/h/at', Date.now() - 13 * 3600 * 1000);
+  const D1 = store.client();
+  const rd = await N.openRoom(D1, { mode: 'start', code: ra.code, me: { id: 'dD', name: 'Dee' }, TS: N.FAKE_TS });
+  check(rd.code === ra.code && Object.keys(rd.strokes).length === 0 && !rd.model, 'an unused code can be reused after 12 hours (fresh, empty room)');
+  const n3 = await rd.makeIt3D({ png: 'data:image/png;base64,DDDD', px_per_mm: 4, depth: 3, strokes: [], labels: [], raw_spec: { parts: [] } });
+  check(n3 === 4, 'its first request is number 4, not 1 (no mix-up with old files): ' + n3);
+  await rd.leave();
+
+  if (process.argv.includes('--next') && fs.existsSync(NEXT)) {
+    require(NEXT);
+    console.log('9. engineering 3-view drawing (pure math)');
+    const D = N.drawing3View(N.normalizeSpec({ name: 'spacer', parts: [{ type: 'extrude', circle: { cx: 0, cy: 0, r: 10 }, holes: [{ cx: 0, cy: 0, r: 3.2 }], depth: 30 }] }));
+    check(D && near(D.size.w, 20) && near(D.size.h, 20) && near(D.size.d, 30), 'overall size 20 x 20 x 30 mm');
+    check(D.holes.length === 1 && D.holes[0].label === 'Ø6.4 THRU', 'hole callout: ' + (D.holes[0] && D.holes[0].label));
+    check(D.views.front && D.views.top && D.views.right, 'front, top and right views made');
+    check(D.views.front.hidden.length >= 2 && D.views.right.hidden.length >= 2 && D.views.top.hidden.length === 0, 'hole hidden (dashed) in front and right views, visible in top');
+    check(D.layout.top.y < D.layout.front.y && D.layout.right.x > D.layout.front.x, 'third-angle layout: top above front, right view to the right');
+    const D2 = N.drawing3View(N.normalizeSpec({ parts: [{ outline: [[0, 0], [60, 0], [60, 40], [0, 40]], holes: [[[10, 10], [20, 10], [20, 20], [10, 20]]], depth: 5 }] }));
+    check(near(D2.size.w, 60) && near(D2.size.h, 40) && near(D2.size.d, 5), 'plate 60 x 40 x 5 mm');
+    check(D2.holes.length === 1 && /THRU/.test(D2.holes[0].label), 'square cut-out labelled THRU: ' + D2.holes[0].label);
+    check(N.drawing3View(N.normalizeSpec({ parts: [] })) === null, 'empty model: no drawing, no crash');
+
+  }
+
+  console.log(pass + ' PASS, ' + fail + ' FAIL');
+  console.log(fail ? 'FAILED ' + fail : 'ALL PASSED');
+  console.log('DONE');
+  process.exit(fail ? 1 : 0);
+})().catch(e => { console.log('  FAIL crashed: ' + (e && e.stack || e)); console.log('DONE'); process.exit(1); });
