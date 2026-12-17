@@ -79,7 +79,7 @@ async function enter(mode) {
     window.__napkinRoom = room;
     try { const u = new URL(location.href); u.searchParams.set('room', room.code); history.replaceState(null, '', u); } catch (e) { /* ignore */ }
     $('start').hidden = true; $('app').hidden = false;
-    $('roomChip').textContent = 'Room ' + room.code;
+    $('roomCode').textContent = room.code;
     sizePad(); sizeView(); refreshAll();
     status(room.canDraw() ? `Room ${room.code} is ready. Share the code. You have the pen: draw a shape (grid = 10 mm).`
       : `Joined room ${room.code}. ${room.penName() || 'Someone'} has the pen. Pinch or wheel to zoom; drag to look around.`);
@@ -102,7 +102,7 @@ $('leave').onclick = async () => {
   const r = room; room = null;
   try { await r.leave(); } catch (e) { /* ignore */ }
   setMode('draw');
-  shownInitial = false; lastPen = null; wasFrozen = false; sketchView = null; stillSrc = null; v.s = 1; v.x = 0; v.y = 0; show({ parts: [] }, '#9aa3ad', '3D', null);
+  shownInitial = false; lastPen = null; declinedSeen = false; clearTimeout(declineTimer); $('asks').hidden = true; wasFrozen = false; sketchView = null; stillSrc = null; v.s = 1; v.x = 0; v.y = 0; show({ parts: [] }, '#9aa3ad', '3D', null);
   $('app').hidden = true; $('start').hidden = false; $('startMsg').textContent = 'You left the room. Its sketch stays.';
   codeIn.value = r.code; refreshStart();
 };
@@ -118,16 +118,22 @@ function onChange(kind, extra) {
   if (!r) return;
   if (kind === 'strokes' || kind === 'labels') redraw();
   else if (kind === 'frozen') frozenChanged();
-  else if (kind === 'people' || kind === 'pen') refreshPen();
+  else if (kind === 'people' || kind === 'pen' || kind === 'requests') refreshPen();
   else if (kind === 'depth') { if (document.activeElement !== $('depth')) $('depth').value = r.depth; }
   else if (kind === 'raw') {
     if (extra) return showInitial(r);
+    if (!r.raw && !r.model) return clearedView(r);
     if (r.raw && r.raw.spec) { show(r.raw.spec, '#9aa3ad', 'Raw sketch (gray)', null);
       status(r.raw.by === r.me.name ? 'Raw shape shown. Sent for clean-up...' : `${r.raw.by} sent the sketch for clean-up. Raw shape shown (gray).`); }
   } else if (kind === 'model') {
     if (extra) return showInitial(r);
     if (r.model && r.model.parts.length) { show(r.model, '#3d8ef0', 'Cleaned-up model (blue)', r.model.note); status(r.model.note || 'The cleaned-up model is up.'); }
+    else if (!r.model) clearedView(r);
   } else if (kind === 'status') status(r.online ? 'Back online.' : 'Offline: changes will send when the connection is back.');
+}
+function clearedView(r) {
+  if (r.raw && r.raw.spec && r.raw.spec.parts.length) { show(r.raw.spec, '#9aa3ad', 'Raw sketch (gray)', null); return; }
+  shownInitial = false; show({ parts: [] }, '#9aa3ad', '3D', null);
 }
 function showInitial(r) {
   if (shownInitial && model.children.length) return;
@@ -158,6 +164,9 @@ function refreshPen() {
   $('penChip').textContent = (mine ? 'Pen: you' : 'Pen: ' + (who || 'nobody')) + ' \u00b7 ' + here + ' here';
   $('takePen').hidden = !room.canTakePen();
   for (const el of document.querySelectorAll('.tool')) el.disabled = !mine;
+  // without the pen the bar shows only what a viewer can use; the full toolbar comes back with the pen
+  $('bar').classList.toggle('viewer', !mine);
+  refreshRequests(mine);
   const fr = !!room.frozen;
   $('go').hidden = fr; $('freeze').hidden = fr; $('send').hidden = !fr; $('unfreeze').hidden = !fr;
   if (lastPen !== null && lastPen !== room.pen) {
@@ -165,7 +174,7 @@ function refreshPen() {
     else status((who || 'Nobody') + ' has the pen.');
   }
   if (!mine && (erasing || typing || moving)) setMode('draw', true);
-  if (!mine) { cur = null; drag = null; }
+  if (!mine) { cur = null; drag = null; $('confirm').hidden = true; }
   lastPen = room.pen;
   if (!$('people').hidden) fillPeople();
   pad.style.cursor = !mine ? 'grab' : erasing ? 'cell' : typing ? 'text' : moving ? 'move' : 'crosshair';
@@ -187,6 +196,42 @@ function fillPeople() {
   }
   $('phint').textContent = mine ? 'Tap a name to pass the pen.' : room.canTakePen() ? 'The pen holder left. Tap "Take the pen" on the bar.' : 'Only the pen holder can pass the pen.';
 }
+// "Request pen": a viewer asks; the holder gets a small notice (a queue if several ask) with Pass pen / Not now
+let declinedSeen = false, declineTimer = 0;
+function refreshRequests(mine) {
+  const mineReq = room.myRequest();
+  $('reqPen').hidden = mine || room.canTakePen();
+  if (mineReq && mineReq.no) {
+    $('reqPen').textContent = 'Not now'; $('reqPen').disabled = true;
+    if (!declinedSeen) {
+      declinedSeen = true;
+      status((room.penName() || 'The pen holder') + ' said "Not now".');
+      clearTimeout(declineTimer);
+      declineTimer = setTimeout(() => { declinedSeen = false; if (room) room.dropRequest(); }, 4000);
+    }
+  } else {
+    if (!mineReq) { declinedSeen = false; clearTimeout(declineTimer); }
+    $('reqPen').textContent = mineReq ? 'Pen requested' : 'Request pen';
+    $('reqPen').disabled = !!mineReq;
+  }
+  const asks = mine ? room.penRequests() : [], box = $('asks');
+  box.hidden = !asks.length;
+  box.innerHTML = '';
+  for (const q of asks.slice(0, 3)) {
+    const row = document.createElement('div'); row.className = 'ask'; row.dataset.id = q.id;
+    const t = document.createElement('span'); t.textContent = q.n + ' wants the pen';
+    const yes = document.createElement('button'); yes.className = 'go pass'; yes.textContent = 'Pass pen';
+    yes.onclick = () => { try { room.answerRequest(q.id, true); status('You passed the pen to ' + q.n + '.'); } catch (e) { status('They left the room.'); refreshPen(); } };
+    const no = document.createElement('button'); no.className = 'notnow'; no.textContent = 'Not now';
+    no.onclick = () => { try { room.answerRequest(q.id, false); } catch (e) { /* lost the pen */ } };
+    row.append(t, yes, no); box.appendChild(row);
+  }
+  if (asks.length > 3) { const m = document.createElement('div'); m.className = 'more'; m.textContent = '+' + (asks.length - 3) + ' more waiting'; box.appendChild(m); }
+}
+$('reqPen').onclick = async () => {
+  if (!room || room.canDraw()) return;
+  if (await room.requestPen()) status('Asked ' + (room.penName() || 'the pen holder') + ' for the pen.');
+};
 $('penChip').onclick = () => { fillPeople(); $('people').hidden = false; };
 $('pclose').onclick = () => { $('people').hidden = true; };
 $('people').addEventListener('click', e => { if (e.target === $('people')) $('people').hidden = true; });
@@ -360,6 +405,16 @@ addEventListener('keydown', e => { if (!typing || document.activeElement === $('
   else if (e.key.length === 1) key(e.key === ' ' ? 'space' : e.key.toUpperCase()); });
 buildKeys(); showTyped();
 $('fit').onclick = () => { v.s = 1; v.x = 0; v.y = 0; redraw(); };
+// "Start over": an in-page confirm (no browser pop-up), then the whole room goes blank for everyone
+$('startOver').onclick = () => { if (room && room.canDraw()) $('confirm').hidden = false; };
+$('cno').onclick = () => { $('confirm').hidden = true; };
+$('confirm').addEventListener('click', e => { if (e.target === $('confirm')) $('confirm').hidden = true; });
+$('cyes').onclick = async () => {
+  $('confirm').hidden = true;
+  if (!room || !room.canDraw()) return;
+  try { await room.startOver(); setMode('draw', true); status('Started over: a blank sheet for everyone.'); }
+  catch (e) { status('Could not start over. Check the internet and try again.'); }
+};
 $('undo').onclick = () => { if (room && room.canDraw()) room.undo(layer()); };
 $('clear').onclick = () => { if (room && room.canDraw() && confirm(layer() === 'f' ? 'Clear the marks on the still for everyone?' : 'Clear the sketch for everyone in the room?')) room.clear(layer()); };
 function setColor(c) { penColor = c; $('black').classList.toggle('go', c === 'k'); $('red').classList.toggle('go', c === 'r');
@@ -480,7 +535,7 @@ $('fs').onclick = async () => {
     else status('Full screen: use Share > Add to Home Screen, then open it from the home screen.');
   } catch (e) { status('Full screen is not allowed here. Try Add to Home Screen.'); }
 };
-const fsChange = () => { $('fs').textContent = fsEl() ? 'Exit full screen' : 'Full screen'; setTimeout(() => { sizePad(); sizeView(); }, 100); };
+const fsChange = () => { $('fs').innerHTML = fsEl() ? '<span class="long">Exit full screen</span><span class="short">Exit full</span>' : '<span class="long">Full screen</span><span class="short">Full</span>'; setTimeout(() => { sizePad(); sizeView(); }, 100); };
 document.addEventListener('fullscreenchange', fsChange); document.addEventListener('webkitfullscreenchange', fsChange);
 
 // =====================================================================
@@ -496,7 +551,8 @@ function applyLayout() {
   mainEl.classList.toggle('pip', !!lay.pip);
   $('left').classList.toggle('small', !!lay.pip && lay.big !== 'left');
   $('right').classList.toggle('small', !!lay.pip && lay.big === 'left');
-  $('layout').textContent = lay.pip ? 'Split view' : 'Picture in picture';
+  // long labels on wide screens, short ones on narrow screens (style.css)
+  $('layout').innerHTML = lay.pip ? '<span class="long">Split view</span><span class="short">Split</span>' : '<span class="long">Picture in picture</span><span class="short">PiP</span>';
   $('swap').hidden = !lay.pip;
   try { if (store) store.setItem(LAYOUT_KEY, JSON.stringify(lay)); } catch (e) { /* ignore */ }
   sizePad(); sizeView();

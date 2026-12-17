@@ -6,6 +6,8 @@
      h        {at, v}          last sign of life (any member writes it every 30 s)
      p/<id>   {n, at}          who is here (each removes their own entry on disconnect)
      pen      <id>             who holds the pen (only they draw, erase, type, move)
+     rq/<id>  {n, at, no}      "Request pen": name + time; no = 1 when the holder said "Not now".
+                               Cleared when the pen changes hands; each requester's entry goes when they leave.
      d        number           thickness in mm
      s/<id>   {p:"x,y,...",t,c} strokes, whole sketch px (4 px = 1 mm); c = 'r' for a red (redline) stroke
      l/<id>   {x,y,z,w,t,c}    typed labels: position, size, text, color
@@ -78,7 +80,7 @@
     var ref = db.ref(ROOT + code), listeners = [], beat = null;
     var R = {
       code: code, me: me, strokes: {}, labels: {}, people: {}, pen: null, depth: 10,
-      raw: null, model: null, bg: null, fStrokes: {}, fLabels: {}, frozen: null, modelSeen: false, rawSeen: false, closed: false, online: true
+      raw: null, model: null, bg: null, requests: {}, fStrokes: {}, fLabels: {}, frozen: null, modelSeen: false, rawSeen: false, closed: false, online: true
     };
     function on(path, type, fn) {
       var r = ref.child(path);
@@ -120,6 +122,11 @@
       var v = sn.val();
       R.bg = v && typeof v.src === 'string' && +v.s > 0 ? { src: v.src, x: +v.x || 0, y: +v.y || 0, s: +v.s, at: v.at || 0 } : null;
       onChange('bg');
+    });
+    on('rq', 'value', function (sn) {
+      var v = sn.val() || {}, out = {};
+      for (var k in v) if (v[k] && typeof v[k] === 'object') out[k] = { n: N.cleanName(v[k].n) || '?', at: +v[k].at || 0, no: !!v[k].no };
+      R.requests = out; onChange('requests');
     });
     on('pen', 'value', function (sn) { R.pen = sn.val() || null; onChange('pen'); });
     on('d', 'value', function (sn) { var d = +sn.val(); if (d > 0) { R.depth = d; onChange('depth'); } });
@@ -209,19 +216,47 @@
     // "Freeze and draw": a still of the 3D view becomes a temporary sheet for marks; Close removes it and its marks
     R.freeze = function (src, w, h) { guard(); return ref.update({ fz: { src: src, w: Math.round(w), h: Math.round(h), by: me.name, at: TS }, fs: null, fl: null }); };
     R.unfreeze = function () { guard(); return ref.update({ fz: null, fs: null, fl: null }); };
+    // "Start over": the whole room back to blank for everyone (sketch, still and marks, background, gray shape, model).
+    // People, the pen, thickness and the request history for the home PC stay.
+    R.startOver = function () { guard(); return ref.update({ s: null, l: null, fz: null, fs: null, fl: null, bg: null, raw: null, model: null }); };
     // background layer (not erasable): set, rescale/move, remove
     R.setBg = function (bg) { guard(); return ref.child('bg').set({ src: bg.src, x: Math.round(bg.x || 0), y: Math.round(bg.y || 0), s: +bg.s || 1, at: TS }); };
     R.placeBg = function (x, y, s) { guard(); if (R.bg) return ref.child('bg').update({ x: Math.round(x), y: Math.round(y), s: +s }); };
     R.clearBg = function () { guard(); return ref.child('bg').remove(); };
     R.setDepth = function (d) { guard(); d = Math.round(+d * 10) / 10; if (d > 0) return ref.child('d').set(d); };
-    R.passPen = function (id) { guard(); if (!R.people[id] || id === me.id) throw new Error('nobody'); return ref.child('pen').set(id); };
+    // passing the pen clears every pen request (they were asks of the old holder)
+    R.passPen = function (id) { guard(); if (!R.people[id] || id === me.id) throw new Error('nobody'); return ref.update({ pen: id, rq: null }); };
+    // "Request pen": anyone without the pen asks the holder; the entry goes away by itself if they drop out
+    var rqRef = ref.child('rq/' + me.id);
+    R.requestPen = function () {
+      if (R.closed || R.pen === me.id) return Promise.resolve(false);
+      rqRef.onDisconnect().remove();
+      return Promise.resolve(rqRef.set({ n: me.name, at: TS })).then(function () { return true; });
+    };
+    // my own request: null, {waiting}, or {no: true} after "Not now"
+    R.myRequest = function () { return R.pen !== me.id && R.requests[me.id] || null; };
+    R.dropRequest = function () { rqRef.onDisconnect().cancel(); return rqRef.remove(); };
+    // the queue the pen holder sees: people still here, not yet answered, oldest first
+    R.penRequests = function () {
+      return Object.keys(R.requests).filter(function (id) { var q = R.requests[id]; return !q.no && id !== R.pen && R.people[id]; })
+        .map(function (id) { return { id: id, n: R.people[id].n || R.requests[id].n, at: R.requests[id].at }; })
+        .sort(function (a, b) { return (a.at - b.at) || (a.id < b.id ? -1 : 1); });
+    };
+    R.answerRequest = function (id, yes) {
+      guard();
+      if (yes) return R.passPen(id);
+      if (R.requests[id]) return ref.child('rq/' + id + '/no').set(1);
+    };
     R.takePen = function () {
       if (!R.canTakePen()) return Promise.resolve(false);
       var people = R.people;
       return ref.child('pen').transaction(function (cur) {
         if (cur && cur !== me.id && people[cur]) return;   // someone here has it: leave it
         return me.id;
-      }).then(function (r) { return !!(r && r.committed); });
+      }).then(function (r) {
+        if (!(r && r.committed)) return false;
+        return Promise.resolve(ref.child('rq').remove()).then(function () { return true; });
+      });
     };
     // "Make it 3D": the raw spec for everyone, plus a request the home PC can pick up
     // req.type: 'sketch' (default) or 'markup' (marks on a frozen 3D still; the raw gray shape is left alone)
@@ -246,8 +281,9 @@
       R.closed = true;
       clearInterval(beat);
       listeners.forEach(function (f) { f(); });
-      pRef.onDisconnect().cancel();
-      return pRef.remove();
+      pRef.onDisconnect().cancel(); rqRef.onDisconnect().cancel();
+      var u = {}; u['p/' + me.id] = null; u['rq/' + me.id] = null;
+      return ref.update(u);
     };
 
     return hello().then(function () { onChange('joined'); return R; });

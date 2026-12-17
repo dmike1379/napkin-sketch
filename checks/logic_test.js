@@ -146,6 +146,19 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   check(ra.frozen === null && !Object.keys(ra.fStrokes).length && !store.get('napkin/rooms/' + ra.code + '/fs'), 'Close removes the still and its marks everywhere');
   check(JSON.stringify(ra.strokeList()) === sketchBefore, 'after Close the sketch is exactly as it was');
 
+  console.log('7c. Start over (whole room back to blank)');
+  rb.addStroke(sq(0, 0, 80)); rb.addLabel('10', 5, 5, 24);
+  await rb.freeze('data:image/jpeg;base64,GGGG', 400, 300); rb.addStroke([[1, 1], [50, 1], [50, 40]], 'r', 'f');
+  B.ref('napkin/rooms/' + ra.code + '/raw').set({ j: JSON.stringify({ parts: [{ circle: { cx: 0, cy: 0, r: 5 }, depth: 2 }] }), by: 'Ben', at: 1 });
+  const reqnBefore = store.get('napkin/rooms/' + ra.code + '/reqn');
+  err = null; try { ra.startOver(); } catch (e) { err = e.message; }
+  check(err === 'nopen' && ra.model, 'only the pen holder can start over');
+  await rb.startOver();
+  const blank = store.get('napkin/rooms/' + ra.code);
+  check(!Object.keys(ra.strokes).length && !Object.keys(ra.labels).length && !ra.frozen && !Object.keys(ra.fStrokes).length, 'Start over: sketch, labels, still and its marks gone for everyone');
+  check(ra.raw === null && ra.model === null && !blank.model && !blank.raw, 'Start over: gray shape and model gone (3D pane empty)');
+  check(Object.keys(ra.people).length === 2 && rb.canDraw() && blank.reqn === reqnBefore && blank.req, 'same people, pen stays put, request history kept');
+
   console.log('8. leaving, dropping out, taking the pen');
   const rc = await N.openRoom(C, { mode: 'join', code: ra.code, me: { id: 'dC', name: 'Cy' }, TS: N.FAKE_TS });
   check(Object.keys(ra.people).length === 3, 'third person joins: 3 names listed');
@@ -170,6 +183,46 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   const n3 = await rd.makeIt3D({ png: 'data:image/png;base64,DDDD', px_per_mm: 4, depth: 3, strokes: [], labels: [], raw_spec: { parts: [] } });
   check(n3 === 4, 'its first request is number 4, not 1 (no mix-up with old files): ' + n3);
   await rd.leave();
+
+  console.log('8b. Request pen: ask, queue, pass, not now, leaving');
+  const q = new N.FakeStore(), QA = q.client(), QB = q.client(), QC = q.client();
+  const qa = await N.openRoom(QA, { mode: 'start', me: { id: 'dA', name: 'Ann' }, TS: N.FAKE_TS });
+  const qb = await N.openRoom(QB, { mode: 'join', code: qa.code, me: { id: 'dB', name: 'Ben' }, TS: N.FAKE_TS });
+  const qc = await N.openRoom(QC, { mode: 'join', code: qa.code, me: { id: 'dC', name: 'Cy' }, TS: N.FAKE_TS });
+  check(await qa.requestPen() === false && !qa.myRequest(), 'the pen holder cannot request the pen');
+  await qb.requestPen();
+  const rqB = q.get('napkin/rooms/' + qa.code + '/rq/dB');
+  check(rqB && rqB.n === 'Ben' && typeof rqB.at === 'number' && Object.keys(rqB).length === 2, 'a request is just name + time: ' + JSON.stringify(rqB));
+  check(qa.penRequests().map(x => x.n).join() === 'Ben' && qb.myRequest() && !qb.myRequest().no, 'the holder sees "Ben wants the pen"; Ben sees it waiting');
+  await qc.requestPen();
+  check(qa.penRequests().map(x => x.n).join() === 'Ben,Cy', 'two requests: a queue, oldest first');
+  let qerr = null; try { qb.answerRequest('dC', true); } catch (e) { qerr = e.message; }
+  check(qerr === 'nopen', 'only the pen holder can answer a request');
+  await qa.answerRequest('dB', false);
+  check(qb.myRequest() && qb.myRequest().no === true, 'Not now: Ben sees "Not now"');
+  check(qa.penRequests().map(x => x.n).join() === 'Cy', 'Not now takes Ben out of the queue; Cy still waits');
+  await qb.dropRequest();
+  check(!qb.myRequest() && !q.get('napkin/rooms/' + qa.code + '/rq/dB'), 'after "Not now" Ben\'s entry is cleared; he can ask again');
+  await qb.requestPen();
+  check(qa.penRequests().length === 2, 'Ben asks again: back in the queue');
+  await qa.answerRequest('dC', true);
+  check(qc.canDraw() && !qa.canDraw() && qa.penName() === 'Cy', 'Pass pen from the notice gives Cy the pen');
+  check(!q.get('napkin/rooms/' + qa.code + '/rq') && !qc.penRequests().length && !qb.myRequest(), 'requests clear when the pen changes hands');
+  await qb.requestPen();
+  check(qc.penRequests().length === 1, 'new holder gets new requests');
+  QB.disconnect();
+  check(!q.get('napkin/rooms/' + qa.code + '/rq/dB') && !qc.penRequests().length, 'a requester who drops out: request cleared');
+  QB.reconnect();
+  await qa.requestPen();
+  check(qc.penRequests().length === 1, 'Ann asks');
+  await qa.leave();
+  check(!q.get('napkin/rooms/' + qa.code + '/rq/dA') && !qc.penRequests().length, 'a requester who leaves: request cleared');
+  await qb.requestPen();
+  QC.disconnect();   // the holder drops out; someone takes the pen
+  const tookQ = await qb.takePen();
+  check(tookQ && qb.canDraw() && !q.get('napkin/rooms/' + qa.code + '/rq'), 'Take the pen also clears the requests');
+  await qb.leave(); await qc.leave();
+  check(q.subs.length === 0, 'request listeners removed too (' + q.subs.length + ')');
 
   if (process.argv.includes('--next') && fs.existsSync(NEXT)) {
     require(NEXT);

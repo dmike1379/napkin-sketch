@@ -6,11 +6,15 @@ Sketch together on grid paper (4 px = 1 mm, 10 mm squares), then "Make it 3D". S
 1. Start screen: a name is required (remembered on the device). "Start a room" makes a 4-letter code; "Join" takes one. A link with `?room=CODE` fills in the code.
 2. Live sync of lines, typed labels, moves, erases, Undo, Clear, thickness, the raw 3D shape and the cleaned-up model.
 3. Pass the pen: tap the "Pen: ..." chip to see who is here by name; the pen holder taps a name to pass it. If the pen holder leaves, everyone else gets a "Take the pen" button.
+   Request pen: anyone without the pen taps "Request pen" (stored as `rq/<id> = {n, at}`). The pen holder sees a small notice in the top-right corner, "<name> wants the pen", with "Pass pen" and "Not now"; several requests show as a short queue, oldest first. "Not now" shows "Not now" to the asker, who can ask again a few seconds later. Requests clear when the pen changes hands (pass or take) or when the asker leaves or drops out.
+   Without the pen, the bar shows only Room, Pen, Request pen, Reset zoom, Save STL, Picture in picture, Full screen and Leave. The full toolbar appears with the pen and collapses again when it is passed.
 4. Make it 3D: the gray raw shape shows for everyone at once. The 1:1 sketch picture plus the lines and labels are saved under the room for the home PC.
 5. The cleaned-up model (written by `post_model.py`) shows in blue for everyone, with its note.
 6. Pen color: Black or Red (red = redline, "change this"). Colors sync and show in the pictures sent to the home PC.
 7. Freeze and draw: copies the current 3D view as a still into the left pane (the live 3D stays on the right). The pen holder draws, types, erases, moves and undoes on it; everyone sees it. Send makes a request of type "markup". Close still returns to the hand sketch exactly as it was.
-8. Layout: drag the divider to resize, or use picture in picture (one pane big, the other small and look-only) with Swap. Full screen button. On a phone, Add to Home Screen opens it full screen.
+8. Start over (pen holder): an in-page confirm, then the whole room goes blank for everyone: sketch, labels, the frozen still and its marks, the background, the gray shape and the model. People, the pen, the thickness and the request history stay.
+9. Toolbar: wraps to more rows instead of running off the side; the panes shrink to fit. Under 900 px wide some buttons use short labels (PiP, Full, STL, Reset, Freeze, Erase, mm).
+10. Layout: drag the divider to resize, or use picture in picture (one pane big, the other small and look-only) with Swap. Full screen button. On a phone, Add to Home Screen opens it full screen.
 
 ## Files
 1. `index.html`, `style.css`, `js/app.js`: the page.
@@ -18,7 +22,7 @@ Sketch together on grid paper (4 px = 1 mm, 10 mm squares), then "Make it 3D". S
 3. `js/room.js`: the shared room on the Firebase Realtime Database (`napkin/rooms/<CODE>`).
 4. `js/firebase_config.js`: the same public web config as the other family-games apps.
 5. `js/fakedb.js`: an in-memory database for tests only (the page uses it only with `?fake=1`).
-6. `sw.js` (VERSION `v1`; bump it on every change), `manifest.webmanifest`, icons (`checks/make_icons.py`).
+6. `sw.js` (VERSION `v2`; bump it on every change), `manifest.webmanifest`, icons (`checks/make_icons.py`).
 7. `watch_rooms.py`, `post_model.py`: home PC helpers (Python standard library only).
 8. `_next/drawing.js`: parked groundwork for the 2D engineering drawing (not loaded by the page; in `.gitignore`, so it is not pushed).
 9. Ideas and later versions: see `..\IDEA_LOG.md`.
@@ -68,7 +72,7 @@ Two choices:
 ## Checks (run from this folder)
 1. `node checks/logic_test.js` - logic and a shared room with 3 simulated devices (in memory). `--next` also tests `_next/drawing.js`.
 2. `python checks/py_check.py` - both helper scripts against a local stand-in for the database (no internet).
-3. `python checks/page_check.py` - the page in a headless browser (Playwright) with the test database: start screen, sync with a second device, pen passing, Make it 3D, model display, layout, phone portrait, service worker.
+3. `python checks/page_check.py` - the page in a headless browser (Playwright) with the test database: start screen, sync with a second device, pen passing, Request pen (ask, queue, Not now, Pass pen), viewer-only bar, Start over, toolbar fit at 1280, 800 and 390 px, Make it 3D, model display, layout, phone portrait, service worker.
 
 ## Can only be tested after the rules are added and the site is hosted
 1. Real Start and Join, and live sync between two real devices (phone + PC).

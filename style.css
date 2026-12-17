@@ -26,7 +26,19 @@ input { font-size: 18px; padding: 6px; border-radius: 6px; border: 0; }
 
 /* app */
 #app { position: fixed; inset: 0; height: 100dvh; display: flex; flex-direction: column; }
-#bar { flex: none; display: flex; gap: 8px; align-items: center; padding: 8px 10px; background: #2a2f36; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
+/* the bar wraps to more rows instead of running off the side; #main shrinks to fit */
+#bar { flex: none; display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; padding: 8px 10px; background: #2a2f36; }
+/* without the pen: only the controls a viewer can use */
+#bar.viewer .tool, #bar.viewer .thick, #bar.viewer .sep { display: none !important; }
+.short { display: none; }
+/* narrower windows: short labels, so the bar takes fewer rows */
+@media (max-width: 900px) { #bar .long { display: none; } #bar .short { display: inline; } #bar button { font-size: 16px; padding: 8px 11px; } }
+@media (max-width: 700px) {
+  #bar { gap: 5px; padding: 6px; }
+  #bar button { font-size: 15px; padding: 6px 8px; }
+  #bar .sep { display: none; }
+  .thick { font-size: 14px; } .thick input { width: 52px; font-size: 15px; padding: 4px; }
+}
 #bar .sep { flex: none; width: 1px; height: 30px; background: #48505b; }
 .thick { flex: none; font-size: 16px; white-space: nowrap; }
 .thick input { width: 64px; }
@@ -63,7 +75,9 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 #kpad button.wide { grid-column: span 2; }
 
 /* people / pass the pen */
-#people { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 4; padding: 16px; }
+#people, #confirm { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 4; padding: 16px; }
+#cmsg { font-size: 19px; margin: 0 0 6px; }
+#confirm .row button { flex: 1; }
 #plist { display: flex; flex-direction: column; gap: 8px; }
 #plist button { text-align: left; font-size: 20px; }
 #phint { color: #aab4c0; margin: 4px 0; }
@@ -71,4 +85,11 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 @media (orientation: landscape) { #keys { left: auto; right: 0; margin: 0; width: min(48vw, 560px); border-left: 2px solid #2f7de1; } }
 /* phones held upright: a shorter keypad, so it covers only the 3D half */
 @media (orientation: portrait) { #keys { padding: 6px; } #kshow { font-size: 22px; min-height: 38px; padding: 2px 10px; } #ktop button { padding: 6px 12px; }
-  #khint { font-size: 12px; margin: 3px 2px; } #kpad { gap: 4px; } #kpad button { font-size: 18px; padding: 6px 0; } }
+  #khint { font-size: 12px; margin: 3px 2px; } #kpad { gap: 4px; } #kpad button { font-size: 18px; padding: 5px 0; } }
+
+/* pen requests: a small notice in the corner for the pen holder */
+#asks { position: absolute; right: 8px; top: 8px; z-index: 6; width: min(380px, calc(100% - 16px)); background: #2a2f36f2; border: 2px solid #d9822b; border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.5); }
+#asks .ask { display: flex; align-items: center; gap: 6px; }
+#asks .ask span { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 16px; }
+#asks button { font-size: 15px; padding: 6px 10px; }
+#asks .more { font-size: 13px; color: #aab4c0; }

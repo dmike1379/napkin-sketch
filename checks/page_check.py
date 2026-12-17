@@ -60,6 +60,31 @@ def draw_loop(pg, cx, cy, r, n=40):
     pg.mouse.up()
 
 
+BAR_JS = '''() => { const b = document.getElementById('bar');
+  const vis = [...b.children].filter(e => getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 0);
+  const rs = vis.map(e => e.getBoundingClientRect()), cy = rs.map(r => (r.top + r.bottom) / 2).sort((a, c) => a - c);
+  let rows = cy.length ? 1 : 0; for (let i = 1; i < cy.length; i++) if (cy[i] - cy[i - 1] > 12) rows++;
+  const m = document.getElementById('main').getBoundingClientRect();
+  return { sw: b.scrollWidth, cw: b.clientWidth, right: Math.max(...rs.map(r => r.right)), left: Math.min(...rs.map(r => r.left)),
+           iw: innerWidth, ih: innerHeight, rows, h: Math.round(b.getBoundingClientRect().height), mainH: Math.round(m.height), mainB: m.bottom,
+           ids: vis.map(e => e.id || e.className) }; }'''
+VIEWER = ['roomChip', 'penChip', 'reqPen', 'fit', 'stl', 'layout', 'fs', 'leave']
+HOLDER_ONLY = ['startOver', 'draw', 'erase', 'type', 'move', 'black', 'red', 'undo', 'clear', 'thick', 'go', 'freeze']
+
+
+def bar_fits(pg, tag):
+    b = pg.evaluate(BAR_JS)
+    check(b['sw'] <= b['cw'] + 1 and b['right'] <= b['iw'] + 0.5 and b['left'] >= -0.5,
+          '%s: toolbar wraps, nothing off the side (bar %d/%d px, right edge %d of %d)' % (tag, b['sw'], b['cw'], b['right'], b['iw']))
+    check(b['mainB'] <= b['ih'] + 1 and b['mainH'] > 150 and pg.evaluate('document.documentElement.scrollHeight <= innerHeight + 1'),
+          '%s: panes resize to fit below the bar (%d rows, bar %d px, panes %d px)' % (tag, b['rows'], b['h'], b['mainH']))
+    return b
+
+
+def bar_ids(b):
+    return ['thick' if i == 'thick' else i for i in b['ids']]
+
+
 srv = subprocess.Popen([sys.executable, '-m', 'http.server', str(PORT), '--bind', '127.0.0.1'], cwd=ROOT,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(1.2)
@@ -71,7 +96,8 @@ try:
         log('1. start screen: a name is required')
         ctx = br.new_context(viewport={'width': 1280, 'height': 800})
         pg = ctx.new_page(); watch(pg, 'desk')
-        pg.on('dialog', lambda d: d.accept())
+        dialogs = []
+        pg.on('dialog', lambda d: (dialogs.append(d.message), d.accept()))
         pg.goto(BASE + 'index.html?fake=1', wait_until='load')
         check(pg.is_disabled('#startBtn') and pg.is_disabled('#joinBtn'), 'Start and Join are off with no name')
         pg.fill('#name', '   ')
@@ -192,10 +218,32 @@ try:
         pg.click('#black')
         shot(pg, 'desk_2b_after_close')
 
+        log('4c. Start over (in-page confirm, whole room blank)')
+        x1, y1 = pad_xy(pg, 0.6, 0.6)
+        pg.mouse.move(x1, y1); pg.mouse.down(); pg.mouse.move(x1 + 60, y1 + 30, steps=6); pg.mouse.up()
+        pg.click('#freeze')
+        wait_until(pg, 'window.__remote.frozen', 10)
+        pg.evaluate('window.__napkinRoom.addStroke([[5,5],[60,5],[60,50]], "r", "f")')
+        nd = len(dialogs)
+        pg.click('#startOver')
+        check(pg.is_visible('#confirm') and pg.text_content('#cmsg') == 'Start over for everyone? This clears the sketch and the model.'
+              and pg.text_content('#cyes') == 'Start over' and pg.text_content('#cno') == 'Cancel' and len(dialogs) == nd, 'Start over asks in the page (no browser pop-up)')
+        pg.click('#cno')
+        check(pg.is_hidden('#confirm') and pg.evaluate('window.__remote.strokeList().length') > 0 and pg.evaluate('!!window.__remote.model'), 'Cancel: nothing cleared')
+        pg.click('#startOver'); shot(pg, 'desk_2c_confirm'); pg.click('#cyes')
+        check(wait_until(pg, '!window.__remote.strokeList().length && !window.__remote.labelList().length && !window.__remote.frozen && !window.__remote.strokeList("f").length', 5),
+              'Start over: sketch, labels, still and its marks gone for everyone')
+        room_now = pg.evaluate('window.__napkinFakeStore.get("napkin/rooms/%s")' % code)
+        check(not room_now.get('model') and not room_now.get('raw') and pg.evaluate('window.__remote.model === null && window.__remote.raw === null'), 'Start over: the model and gray shape are gone from the room')
+        check(wait_until(pg, 'NAPKIN_DEBUG.modelParts() === 0', 5) and pg.evaluate('NAPKIN_DEBUG.viewTag()') == '3D' and pg.is_hidden('#note'), '3D pane is empty here')
+        check(pg.text_content('#lefttag') == 'Sketch' and pg.is_visible('#go'), 'back on the blank sketch, Make it 3D shown')
+        check(pg.evaluate('Object.keys(window.__remote.people).length') == 2 and pg.evaluate(R + '.canDraw()') and room_now.get('reqn', 0) >= 2, 'same people, pen stays put, request count kept')
+        check(len(dialogs) == nd, 'no browser alert or confirm used')
+
         log('5. pass the pen')
         pg.click('#penChip'); pg.click('#plist button:has-text("Remote Two")')
         check(pg.evaluate('window.__remote.canDraw()') and pg.text_content('#penChip') == 'Pen: Remote Two \u00b7 2 here', 'pen passed by name')
-        check(pg.is_disabled('#draw') and pg.is_disabled('#go') and pg.is_disabled('#clear'), 'tools are off without the pen')
+        check(pg.is_hidden('#draw') and pg.is_hidden('#go') and pg.is_hidden('#clear') and pg.is_hidden('#depth'), 'tools are hidden without the pen')
         n0 = pg.evaluate('Object.keys(%s.strokes).length' % R)
         v0 = pg.evaluate('NAPKIN_DEBUG.view()')
         x1, y1 = pad_xy(pg, 0.5, 0.5)
@@ -206,7 +254,50 @@ try:
         check(pg.evaluate('NAPKIN_DEBUG.view().s') > v1['s'], 'everyone zooms their own view (wheel)')
         pg.evaluate('window.__remote.addStroke([[0,0],[40,0],[40,40],[0,40]])')
         check(pg.evaluate('Object.keys(%s.strokes).length' % R) == n0 + 1, "the other device draws and it shows here")
-        pg.evaluate('window.__remote.passPen("%s")' % pg.evaluate(R + '.me.id'))
+        b = pg.evaluate(BAR_JS)
+        check(bar_ids(b) == VIEWER, 'without the pen the bar shows only viewer controls: %s' % bar_ids(b))
+        check(b['rows'] == 1, 'viewer bar fits in one row on a wide screen (%d)' % b['rows'])
+        log('5b. Request pen (this device asks, the holder answers)')
+        me_id = pg.evaluate(R + '.me.id')
+        check(pg.is_visible('#reqPen') and pg.text_content('#reqPen') == 'Request pen' and not pg.is_visible('#takePen'), '"Request pen" on the bar')
+        pg.click('#reqPen')
+        check(wait_until(pg, 'window.__remote.penRequests().length === 1', 5) and pg.evaluate('window.__remote.penRequests()[0].n') == 'Tester One', 'the holder gets the request with the name')
+        rq = pg.evaluate('window.__napkinFakeStore.get("napkin/rooms/%s/rq/" + %s)' % (code, json.dumps(me_id)))
+        check(sorted(rq.keys()) == ['at', 'n'] and len(json.dumps(rq)) < 60, 'request stored small (name + time): %s' % json.dumps(rq))
+        check(pg.text_content('#reqPen') == 'Pen requested' and pg.is_disabled('#reqPen'), 'button shows "Pen requested" while waiting')
+        pg.evaluate('window.__remote.answerRequest(%s, false)' % json.dumps(me_id))
+        check(wait_until(pg, 'document.getElementById("reqPen").textContent === "Not now"', 5) and 'Not now' in pg.text_content('#status'), 'Not now: this device sees "Not now" (%s)' % pg.text_content('#status'))
+        check(wait_until(pg, 'document.getElementById("reqPen").textContent === "Request pen" && !document.getElementById("reqPen").disabled', 8), 'a few seconds later it can ask again')
+        pg.click('#reqPen')
+        wait_until(pg, 'window.__remote.penRequests().length === 1', 5)
+        pg.evaluate('window.__remote.answerRequest(%s, true)' % json.dumps(me_id))
+        check(pg.is_enabled('#draw') and pg.text_content('#penChip').startswith('Pen: you'), 'pen came back (Pass pen on the request)')
+        b = pg.evaluate(BAR_JS)
+        check(all(i in bar_ids(b) for i in HOLDER_ONLY) and 'reqPen' not in b['ids'], 'with the pen the full toolbar is back: %s' % bar_ids(b))
+        check(not pg.evaluate('window.__napkinFakeStore.get("napkin/rooms/%s/rq")' % code), 'requests cleared when the pen changed hands')
+
+        log('5c. Request pen (others ask this device: notice, queue, Not now, Pass pen)')
+        pg.evaluate('''async (code) => { window.__third = await NAPKIN.openRoom(window.__napkinFakeStore.client(),
+            {mode: 'join', code, me: {id: 'dThird', name: 'Third Device'}, TS: NAPKIN.FAKE_TS}); }''', code)
+        check(not pg.is_visible('#asks'), 'no notice before anyone asks')
+        pg.evaluate('window.__remote.requestPen()')
+        check(wait_until(pg, '!document.getElementById("asks").hidden', 5) and pg.text_content('#asks .ask span') == 'Remote Two wants the pen', 'notice in the corner: "%s"' % pg.text_content('#asks .ask span'))
+        nb, mb = pg.locator('#asks').bounding_box(), pg.locator('#main').bounding_box()
+        check(nb['width'] < 400 and nb['x'] + nb['width'] <= mb['x'] + mb['width'] and nb['y'] < mb['y'] + 60, 'notice is small, top-right corner of the panes')
+        pg.wait_for_timeout(20); pg.evaluate('window.__third.requestPen()')
+        rows = pg.locator('#asks .ask span').all_text_contents()
+        check(rows == ['Remote Two wants the pen', 'Third Device wants the pen'], 'several requests: a queue, oldest first %s' % rows)
+        shot(pg, 'desk_4_requests')
+        pg.click('#asks .ask[data-id="dRemote"] button.notnow')
+        check(pg.evaluate('window.__remote.myRequest() && window.__remote.myRequest().no') and pg.locator('#asks .ask span').all_text_contents() == ['Third Device wants the pen'], 'Not now: requester told, dropped from the queue')
+        pg.evaluate('window.__third.leave()')
+        check(wait_until(pg, 'document.getElementById("asks").hidden', 5) and not pg.evaluate('window.__napkinFakeStore.get("napkin/rooms/%s/rq/dThird")' % code), 'requester leaves: request cleared, notice gone')
+        pg.evaluate('window.__remote.dropRequest().then(() => window.__remote.requestPen())')
+        wait_until(pg, '!document.getElementById("asks").hidden', 5)
+        pg.click('#asks button.pass')
+        check(pg.evaluate('window.__remote.canDraw()') and pg.is_hidden('#asks') and not pg.evaluate('window.__napkinFakeStore.get("napkin/rooms/%s/rq")' % code), 'Pass pen: the requester has the pen; notice and requests cleared')
+        check(pg.is_hidden('#draw') and pg.is_visible('#reqPen'), 'after passing, the bar collapses to the viewer controls')
+        pg.evaluate('window.__remote.passPen("%s")' % me_id)
         check(pg.is_enabled('#draw') and pg.text_content('#penChip').startswith('Pen: you'), 'pen came back')
         pg.click('#clear')
         check(pg.evaluate('Object.keys(window.__remote.strokes).length') == 0, 'Clear (after OK) empties the sketch everywhere')
@@ -269,7 +360,8 @@ try:
         wait_until(pp, 'typeof NAPKIN_DEBUG !== "undefined"', 20)
         lb, rb = pp.locator('#left').bounding_box(), pp.locator('#right').bounding_box()
         check(lb['y'] + lb['height'] <= rb['y'] + 1 and lb['width'] > 380 and rb['height'] > 200, 'portrait: sketch on top, 3D below')
-        check(pp.evaluate('document.getElementById("bar").scrollWidth > document.getElementById("bar").clientWidth'), 'toolbar scrolls sideways (all buttons reachable)')
+        b = bar_fits(pp, '390 px phone, pen holder')
+        check(all(i in bar_ids(b) for i in HOLDER_ONLY + ['leave', 'fs']), '390 px: every holder button on screen (%d rows)' % b['rows'])
         check(pp.evaluate('document.documentElement.scrollHeight <= innerHeight + 1'), 'nothing hangs off the bottom of the screen')
         pp.click('#type')
         kb = pp.locator('#keys').bounding_box()
@@ -279,14 +371,42 @@ try:
         pp.mouse.move(db['x'] + db['width'] / 2, db['y'] + db['height'] / 2); pp.mouse.down(); pp.mouse.move(db['x'] + db['width'] / 2, db['y'] + 150, steps=4); pp.mouse.up()
         check(pp.locator('#left').bounding_box()['height'] > lb['height'] + 100, 'portrait divider drags up and down')
         shot(pp, 'phone_2_room')
+        pc = pp.evaluate('window.__napkinRoom.code')
+        pp.evaluate('''async (code) => { window.__remote = await NAPKIN.openRoom(window.__napkinFakeStore.client(),
+            {mode: 'join', code, me: {id: 'dRemote', name: 'Remote Two'}, TS: NAPKIN.FAKE_TS}); }''', pc)
+        pp.evaluate('window.__napkinRoom.passPen("dRemote")')
+        b = bar_fits(pp, '390 px phone, viewer')
+        check(bar_ids(b) == VIEWER, '390 px viewer bar: %s' % bar_ids(b))
+        check(b['rows'] <= 2, '390 px viewer bar: %d row(s), bar %d px' % (b['rows'], b['h']))
+        shot(pp, 'phone_3_viewer')
+        pp.evaluate('window.__remote.passPen(window.__napkinRoom.me.id)')
+        check(pp.is_visible('#draw') and pp.is_hidden('#reqPen'), '390 px: full toolbar back with the pen')
         ph.close()
+
+        log('8b. toolbar at 800 px wide')
+        c8 = br.new_context(viewport={'width': 800, 'height': 700})
+        p8 = c8.new_page(); watch(p8, '800')
+        p8.goto(BASE + 'index.html?fake=1', wait_until='load')
+        p8.fill('#name', 'Tester One'); p8.click('#startBtn')
+        wait_until(p8, 'window.__napkinRoom && !document.getElementById("app").hidden', 15)
+        wait_until(p8, 'typeof NAPKIN_DEBUG !== "undefined"', 20)
+        b = bar_fits(p8, '800 px, pen holder')
+        check(all(i in bar_ids(b) for i in HOLDER_ONLY + ['fs', 'leave']), '800 px: Make it 3D, Freeze and draw, Full screen, Leave all on screen (%d rows)' % b['rows'])
+        shot(p8, 'w800_1_holder')
+        p8.evaluate('''async (code) => { window.__remote = await NAPKIN.openRoom(window.__napkinFakeStore.client(),
+            {mode: 'join', code, me: {id: 'dRemote', name: 'Remote Two'}, TS: NAPKIN.FAKE_TS}); }''', p8.evaluate('window.__napkinRoom.code'))
+        p8.evaluate('window.__napkinRoom.passPen("dRemote")')
+        b = bar_fits(p8, '800 px, viewer')
+        check(bar_ids(b) == VIEWER and b['rows'] == 1, '800 px viewer bar in one row: %s' % bar_ids(b))
+        shot(p8, 'w800_2_viewer')
+        c8.close()
 
         log('9. offline copy (service worker) on localhost')
         c2 = br.new_context(viewport={'width': 1000, 'height': 700})
         sp = c2.new_page(); watch(sp, 'sw')
         sp.goto('http://localhost:%d/index.html' % PORT, wait_until='load')
-        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v1")', 20)
-        check(ok, 'service worker cached the app as napkin-v1')
+        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v2")', 20)
+        check(ok, 'service worker cached the app as napkin-v2')
         check(sp.evaluate('fetch("manifest.webmanifest").then(r => r.json()).then(m => m.display)') == 'fullscreen', 'manifest asks for full screen')
 
         log('10. INFO: the real database before the rules are added')

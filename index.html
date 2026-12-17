@@ -42,28 +42,30 @@
 
 <div id="app" hidden>
   <div id="bar">
-    <button id="roomChip" class="chip" title="Copy a link to this room">Room ----</button>
+    <button id="roomChip" class="chip" title="Copy a link to this room"><span class="long">Room </span><span id="roomCode">----</span></button>
     <button id="penChip" class="chip">Pen: -</button>
     <button id="takePen" class="warn" hidden>Take the pen</button>
+    <button id="reqPen" class="warn" hidden>Request pen</button>
     <span class="sep"></span>
     <button id="draw" class="go tool">Draw</button>
-    <button id="erase" class="tool">Eraser</button>
+    <button id="erase" class="tool"><span class="long">Eraser</span><span class="short">Erase</span></button>
     <button id="type" class="tool">Type</button>
     <button id="move" class="tool">Move</button>
     <button id="black" class="tool go" title="Black pen">Black</button>
     <button id="red" class="tool red" title="Red pen: redline what should change">Red</button>
     <button id="undo" class="tool">Undo</button>
     <button id="clear" class="tool">Clear</button>
-    <button id="fit">Reset zoom</button>
-    <label class="thick">Thick (mm) <input id="depth" class="tool" type="number" value="10" min="1" step="0.5"></label>
+    <button id="startOver" class="tool">Start over</button>
+    <button id="fit"><span class="long">Reset zoom</span><span class="short">Reset</span></button>
+    <label class="thick"><span class="long">Thick (mm)</span><span class="short">mm</span> <input id="depth" class="tool" type="number" value="10" min="1" step="0.5"></label>
     <button id="go" class="go tool">Make it 3D</button>
-    <button id="freeze" class="tool">Freeze and draw</button>
+    <button id="freeze" class="tool"><span class="long">Freeze and draw</span><span class="short">Freeze</span></button>
     <button id="send" class="go tool" hidden>Send</button>
     <button id="unfreeze" class="tool" hidden>Close still</button>
-    <button id="stl">Save STL</button>
-    <button id="layout">Picture in picture</button>
+    <button id="stl"><span class="long">Save STL</span><span class="short">STL</span></button>
+    <button id="layout"><span class="long">Picture in picture</span><span class="short">PiP</span></button>
     <button id="swap" hidden>Swap</button>
-    <button id="fs">Full screen</button>
+    <button id="fs"><span class="long">Full screen</span><span class="short">Full</span></button>
     <button id="leave">Leave</button>
   </div>
   <div id="status">Connecting...</div>
@@ -72,11 +74,18 @@
     <div id="divider" title="Drag to resize"></div>
     <div id="right"><div class="tag" id="viewtag">3D</div><div id="note" hidden></div>
     </div>
+    <div id="asks" hidden></div>
   </div>
   <div id="keys" hidden>
     <div id="ktop"><div id="kshow">&nbsp;</div><button data-k="close">Close</button></div>
     <div id="khint">Type, then tap the sketch where it goes.</div>
     <div id="kpad"></div>
+  </div>
+  <div id="confirm" hidden>
+    <div class="card">
+      <p id="cmsg">Start over for everyone? This clears the sketch and the model.</p>
+      <div class="row"><button id="cyes" class="warn">Start over</button><button id="cno">Cancel</button></div>
+    </div>
   </div>
   <div id="people" hidden>
     <div class="card">
