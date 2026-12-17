@@ -1,7 +1,7 @@
 /* Napkin Sketch service worker: keeps a copy of the page so it opens fast and opens even on a weak signal.
    The live room itself always needs the internet. Bump VERSION whenever any app file changes,
    or devices keep the old copy. Other apps share this web address, so only touch caches that start with PREFIX. */
-const VERSION = 'v6';
+const VERSION = 'v7';
 const PREFIX = 'napkin-';
 const CACHE = PREFIX + VERSION;
 const THREE_CDN = 'https://cdn.jsdelivr.net/npm/three@0.160.0/';

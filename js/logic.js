@@ -5,7 +5,7 @@
   'use strict';
   var N = G.NAPKIN = G.NAPKIN || {};
   N.PX_PER_MM = 4;                               // sketch grid: 4 px = 1 mm, 10 mm squares
-  var LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ';       // no I, L or O: they look like 1 and 0
+  var LETTERS = 'BCDFGHJKMNPQRSTVWXZ';           // no vowels (no real words), no L (looks like 1)
 
   // ---------- room codes and names ----------
   N.makeCode = function (rnd) {
