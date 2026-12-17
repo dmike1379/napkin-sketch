@@ -94,8 +94,10 @@ FAKE_SECRET = 'FAKEs3cretAbc123xyz'   # never the real one: every run points NAP
 
 
 def base_env(inbox):
-    env = dict(os.environ, NAPKIN_INBOX=inbox, PYTHONIOENCODING='utf-8', NAPKIN_SECRET_FILE=SECRET_PATH)
+    env = dict(os.environ, NAPKIN_INBOX=inbox, PYTHONIOENCODING='utf-8', NAPKIN_SECRET_FILE=SECRET_PATH,
+               NAPKIN_MODELS=os.path.join(tmp, 'models'))      # never the real models/parts.json
     env.pop('NAPKIN_DB_AUTH', None)
+    env.pop('NAPKIN_REBUILD_TIMEOUT', None)
     return env
 
 
@@ -324,6 +326,7 @@ try:
 
     log('6. post_model.py --reply (chat with Claude)')
     room = stub.tree['napkin']['rooms']['TESTAB']
+    room.pop('chat', None)        # the watcher's "Got it" from section 2
     room['wait'] = {'n': 7, 'at': 1, 'by': 'Tester', 'k': 'ask'}
     rc, out = run(['post_model.py', 'TESTAB', '--reply', 'R2 is the smallest that prints well.', '--feature', 'f4', '--db', stub.url], inbox)
     chat = room.get('chat') or {}
@@ -483,6 +486,137 @@ const N = require(process.argv[1] + '/js/logic.js'); require(process.argv[1] + '
         ga = d1[2] if len(d1) > 2 else {}
         check(ga.get('measured_deg') == 90 and ga.get('vertex') == [100, 0] and ga.get('value') == 90, 'angle: vertex, measured 90 degrees, typed 90')
         check(len(j2.get('dims') or []) == 3 and j2.get('over') == 'drawing', 'marks over a drawing: dims in the .json too')
+
+    log('9. instant "Got it" replies and auto edits (rebuild.py, parts.json)')
+    sys.path.insert(0, ROOT)
+    import post_model as pm, rebuild as rb
+    mdir = os.path.join(tmp, 'models'); os.makedirs(mdir, exist_ok=True)
+    part_src = """# test block
+import time
+import cad_kit as k
+PARAMS = {
+    "T": 10.0,      # thickness (Extrude1 depth)
+    "HOLE_D": 4.0,  # the hole (Hole1 dia)
+}
+k.reset_features()
+P = k.params(PARAMS)
+if P["T"] > 50:
+    raise ValueError("too thick for the test")
+if P["T"] > 40:
+    time.sleep(30)
+part = k.box(20, 20, P["T"])
+k.bind(depth="T")
+part = k.hole(part, 10, 10, P["HOLE_D"])
+k.bind(dia="HOLE_D")
+if P["HOLE_D"] > 30:
+    part = k.difference(part, k.box(100, 100, 100, center=True))
+k.finish(part, __file__)
+"""
+    s1 = os.path.join(mdir, 'testrb_1.py')
+    with open(s1, 'w', encoding='utf-8') as f: f.write(part_src)
+    rc, out = run([s1], inbox, {'PYTHONPATH': ROOT})
+    check(rc == 0 and 'REPORT {' in out and os.path.exists(os.path.join(mdir, 'TESTRB_1.glb')), 'k.finish: <STEM>.glb beside the script, REPORT line, DONE')
+    feats = json.load(open(os.path.join(mdir, 'TESTRB_1.glb.features.json'), encoding='utf-8'))
+    check(feats[0].get('bind') == {'depth': 'T'} and feats[1].get('bind') == {'dia': 'HOLE_D'} and feats[0]['params']['depth'] == 10,
+          'k.bind writes "bind" (page param -> PARAMS name) into features.json')
+    check(all('bind' not in f for f in pm.clean_features(feats)), 'post_model drops "bind" before the page sees the features')
+    rc, out = run([s1], inbox, {'PYTHONPATH': ROOT, 'NAPKIN_PARAMS': '{"NOPE": 1}'})
+    check(rc != 0 and 'NOPE' in out, 'NAPKIN_PARAMS with an unknown name is refused')
+    rc, out = run(['post_model.py', '--register', 'testrb', s1, '--name', 'TESTRB - block', '--note', 'a test block'], inbox)
+    reg = json.load(open(os.path.join(mdir, 'parts.json'), encoding='utf-8')) if os.path.exists(os.path.join(mdir, 'parts.json')) else {}
+    e = reg.get('TESTRB') or {}
+    check(rc == 0 and 'DONE' in out and e.get('params') == {'f1': {'depth': 'T'}, 'f2': {'dia': 'HOLE_D'}} and e.get('version') == 1 and e.get('name') == 'TESTRB - block',
+          'post_model.py --register: parts.json entry with the feature map from the binds: %s' % out.strip().splitlines()[-1:])
+    bad_s = os.path.join(mdir, 'nopar_1.py')
+    with open(bad_s, 'w', encoding='utf-8') as f: f.write('import cad_kit as k\n')
+    rc, out = run(['post_model.py', '--register', 'TESTNP', bad_s], inbox)
+    check(rc == 1 and 'ERROR register' in out and 'PARAMS' in out, 'register refuses a script with no PARAMS')
+    edited = rb.set_params(part_src, {'T': 12})
+    check('"T": 12.0,      # thickness (Extrude1 depth)' in edited and rb.read_params(edited)[0] == {'T': 12.0, 'HOLE_D': 4.0}, 'set_params keeps comments and layout')
+    t0 = time.time()
+    err = pm.post_chat('http://127.0.0.1:9', 'TESTAB', 'hi', timeout=2)
+    check(isinstance(err, str) and err and time.time() - t0 < 10, 'post_chat never raises: a dead address gives an error text')
+
+    def room(c): return stub.tree['napkin']['rooms'].setdefault(c, {})
+    def chats(c): return [v.get('text') for k, v in sorted((room(c).get('chat') or {}).items())]
+    def set_wait(c): room(c)['wait'] = {'n': 1, 'at': 1, 'by': 'Tester'}
+    stub.add_request('TESTAK', 1); set_wait('TESTAK')
+    add_text_req('TESTAQ', 1, 'ask', {'type': 'ask', 'feature': None, 'text': 'How thick?', 'model': {'name': 'x', 'note': ''}}); set_wait('TESTAQ')
+    rc, out = run(['watch_rooms.py', '--once', '--db', stub.url], inbox)
+    check(rc == 0 and 'SKETCH TESTAK 1 ' in out and chats('TESTAK') == ['Got it - building...'] and room('TESTAK').get('wait'),
+          'SKETCH: "Got it - building..." from Claude at once; "Claude is building..." stays')
+    check('ASK TESTAQ 1 ' in out and chats('TESTAQ') == ['Got it - thinking...'] and room('TESTAQ').get('wait'), 'ASK: "Got it - thinking..."; wait stays')
+    who = [v.get('who') for v in (room('TESTAK').get('chat') or {}).values()]
+    check(who == ['Claude'], 'the ack is a Claude chat message')
+    rc, out = run(['watch_rooms.py', '--once', '--db', stub.url, '--recent', '5'], inbox)
+    check(chats('TESTAK') == ['Got it - building...'], 'restart: no second "Got it" for a request already saved')
+
+    def edit_req(n, fid, fname, changes, text=''):
+        add_text_req('TESTRB', n, 'edit', {'type': 'edit', 'feature': {'id': fid, 'name': fname, 'type': 'x', 'params': {}}, 'changes': changes,
+                                           'text': text, 'model': {'name': 'TESTRB - block', 'note': ''}})
+        set_wait('TESTRB'); room('TESTRB').pop('chat', None); room('TESTRB').pop('model', None)
+    edit_req(1, 'f1', 'Extrude1', {'depth': {'old': 10, 'new': 12}})
+    t0 = time.time()
+    rc, out = run(['watch_rooms.py', '--once', '--db', stub.url], inbox)
+    took = time.time() - t0
+    m = room('TESTRB').get('model') or {}
+    check(rc == 0 and 'AUTO TESTRB 1 OK ' in out and 'EDIT TESTRB 1 ' not in out, 'mapped number edit: AUTO TESTRB 1 OK, no EDIT line for Claude: %s' %
+          [l for l in out.splitlines() if l.startswith(('AUTO', 'EDIT', 'ERROR', 'WARN'))])
+    check(m.get('mesh', {}).get('format') == 'glb' and m.get('name') == 'TESTRB - block' and 'Last change: Extrude1 depth 10 -> 12 (auto).' in m.get('note', ''),
+          'the new model is in the room (GLB, registered name, note says what changed)')
+    check((m.get('features') or [{}])[0].get('params', {}).get('depth') == 12 and all('bind' not in f for f in m.get('features') or []), 'its features show depth 12 (no bind keys)')
+    check(chats('TESTRB') == ['Got it - building...', 'Extrude1 depth 10 -> 12 done (auto)'] and room('TESTRB').get('wait') is None,
+          'chat: "Got it", then "Extrude1 depth 10 -> 12 done (auto)"; wait cleared: %s' % chats('TESTRB'))
+    s2 = os.path.join(mdir, 'testrb_2.py')
+    check(os.path.exists(s2) and rb.read_params(open(s2, encoding='utf-8').read())[0]['T'] == 12 and open(s1, encoding='utf-8').read() == part_src,
+          'new version testrb_2.py with T = 12; testrb_1.py untouched')
+    e = json.load(open(os.path.join(mdir, 'parts.json'), encoding='utf-8'))['TESTRB']
+    check(e['version'] == 2 and e['script'].endswith('testrb_2.py') and e['glb'].endswith('TESTRB_2.glb') and e['note'] == 'a test block', 'parts.json now points at version 2 (base note kept)')
+    check(took < 10, 'request to model in %.1f s (target under 10 s)' % took)
+
+    def fallback(n, msg, env_extra=None, want_fail=False):
+        rc, out = run(['watch_rooms.py', '--once', '--db', stub.url], inbox, env_extra)
+        left = [f for f in os.listdir(mdir) if f.lower().startswith('testrb_3')]
+        reg_v = json.load(open(os.path.join(mdir, 'parts.json'), encoding='utf-8')).get('TESTRB', {}).get('version')
+        okmsg = chats('TESTRB')[-1:] in (['Got it - Claude will finish this one.'], ['The quick rebuild did not work - Claude will finish this one.'])
+        check(rc == 0 and ('EDIT TESTRB %d ' % n) in out and 'AUTO TESTRB %d OK' % n not in out and okmsg and not left and reg_v == 2 and room('TESTRB').get('wait')
+              and (not want_fail or 'AUTO TESTRB %d FAIL' % n in out),
+              '%s: EDIT for Claude, "Claude will finish this one", no new files, wait stays: %s' % (msg, [l for l in out.splitlines() if l.startswith(('AUTO', 'EDIT', 'ERROR', 'WARN'))]))
+    edit_req(2, 'f2', 'Hole1', {'dia': {'old': 5, 'new': 6}})
+    fallback(2, 'old value does not match the registered part')
+    edit_req(3, 'f2', 'Hole1', {'x': {'old': 10, 'new': 8}})
+    fallback(3, 'a value with no bind')
+    edit_req(4, 'f1', 'Extrude1', {'depth': {'old': 12, 'new': 14}}, text='and round the corners')
+    fallback(4, 'typed words with the numbers')
+    edit_req(5, 'f1', 'Extrude1', {'depth': {'old': 12, 'new': 60}})
+    fallback(5, 'the part script raises', want_fail=True)
+    edit_req(6, 'f2', 'Hole1', {'dia': {'old': 4, 'new': 35}})
+    fallback(6, 'the part comes out empty / not closed', want_fail=True)
+    edit_req(7, 'f1', 'Extrude1', {'depth': {'old': 12, 'new': 45}})
+    t0 = time.time()
+    fallback(7, 'the build times out (3 s for the test)', {'NAPKIN_REBUILD_TIMEOUT': '3'}, want_fail=True)
+    check(time.time() - t0 < 25, 'timeout stops the build (%.1f s)' % (time.time() - t0))
+    good = open(os.path.join(mdir, 'parts.json'), encoding='utf-8').read()
+    with open(os.path.join(mdir, 'parts.json'), 'w', encoding='utf-8') as f: f.write('{broken')
+    edit_req(8, 'f1', 'Extrude1', {'depth': {'old': 12, 'new': 14}})
+    rc, out = run(['watch_rooms.py', '--once', '--db', stub.url], inbox)
+    check(rc == 0 and 'EDIT TESTRB 8 ' in out and 'Traceback' not in out, 'a broken parts.json: the edit goes to Claude, the watcher keeps going')
+    with open(os.path.join(mdir, 'parts.json'), 'w', encoding='utf-8') as f: f.write(good)
+    edit_req(9, 'f2', 'Hole1', {'dia': {'old': 4, 'new': 5}})
+    rc, out = run(['watch_rooms.py', '--once', '--no-auto', '--db', stub.url], inbox)
+    check('EDIT TESTRB 9 ' in out and 'AUTO TESTRB 9' not in out, '--no-auto sends every edit to Claude')
+    rc, out = run(['rebuild.py', os.path.join(inbox, 'TESTRB_9.json'), '--check'], inbox)
+    check(rc == 0 and 'AUTO TESTRB 9 OK would build: HOLE_D=5' in out, 'rebuild.py --check says what it would build, no files: %s' % out.strip().splitlines()[:1])
+    check(pm.post_chat.__doc__ and rb.say_change('Fillet1', [('radius', 4, 5)]) == 'Fillet1 R4 -> R5' and rb.say_change('Hole1', [('dia', 5.5, 6.4)]) == 'Hole1 \u00d85.5 -> \u00d86.4',
+          'reply wording: "Fillet1 R4 -> R5", "Hole1 \u00d85.5 -> \u00d86.4"')
+    real = os.path.join(ROOT, 'models', 'parts.json')
+    if os.path.exists(real):      # the real registry (models/ is not in git): every entry maps to its script's PARAMS
+        rr = json.load(open(real, encoding='utf-8'))
+        okr = True
+        for c, en in rr.items():
+            P = rb.read_params(open(rb.full(en['script']), encoding='utf-8').read())[0]
+            okr = okr and os.path.exists(rb.full(en['glb'])) and all(v in P for mm in en['params'].values() for v in mm.values())
+        check(okr, 'models/parts.json: %s registered, every bound value is in its PARAMS' % ', '.join(sorted(rr)))
 finally:
     stub.srv.shutdown()
     shutil.rmtree(tmp, ignore_errors=True)

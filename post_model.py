@@ -4,6 +4,9 @@
     python post_model.py <CODE> --mesh part.glb|part.stl [--name NAME] [--note TEXT] [--features F.json] [--db URL]
     python post_model.py <CODE> --reply "text" [--feature f2] [--options "A text|B text"] [--keep-wait] [--db URL]
                                                                                       (a chat message, no model)
+    python post_model.py --register <CODE> models/<code>_<n>.py [--name NAME] [--note TEXT]
+                                    (no network) after building a part with the PARAMS convention: later number edits
+                                    from the page are rebuilt by the watcher in seconds (rebuild.py). Run the script first.
     Any model post can also carry --reply "text" [--feature f2] [--options "..."].
 
 Writes the model to napkin/rooms/<CODE>/model (and clears the room's "Claude is building..." marker). Everyone in the room sees it, with its "note".
@@ -134,7 +137,80 @@ def mesh_model(path, name=None, note=None):
     return model, None
 
 
+def patch_room(db, code, patch, auth=None, timeout=20):
+    """One PATCH on napkin/rooms/<CODE> (keys may be paths like chat/<key>). Quiet: returns None, or the error text
+    (the auth value hidden). auth=None uses env NAPKIN_DB_AUTH."""
+    auth = os.environ.get('NAPKIN_DB_AUTH') if auth is None else auth
+    url = '%s/napkin/rooms/%s.json%s' % (db.rstrip('/'), code, ('?' + urllib.parse.urlencode({'auth': auth})) if auth else '')
+    try:
+        req = urllib.request.Request(url, data=json.dumps(patch).encode('utf-8'), method='PATCH',
+                                     headers={'Content-Type': 'application/json', 'User-Agent': 'napkin-sketch-poster'})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            r.read()
+    except Exception as e:
+        msg = str(e)
+        if auth: msg = msg.replace(auth, '***').replace(urllib.parse.quote(auth, safe=''), '***')
+        return msg
+    return None
+
+
+def post_chat(db, code, text, keep_wait=True, feature=None, timeout=5):
+    """A short Claude chat message (the watcher's "Got it - building..."). Never raises: returns None or the error text."""
+    try:
+        patch = {'chat/' + chat_key(): chat_message(text, feature)}
+        if not keep_wait:
+            patch['wait'] = None
+        return patch_room(db, code, patch, timeout=timeout)
+    except Exception as e:
+        return str(e)
+
+
+def mesh_patch(mesh, name=None, note=None, reply=None, feature=None, feats=None):
+    """The room PATCH for a mesh post (model + wait cleared + optional chat). Returns (patch, error)."""
+    model, bad = mesh_model(mesh, name, note)
+    if bad:
+        return None, bad
+    feats = feats or (mesh + '.features.json' if os.path.exists(mesh + '.features.json') else None)
+    if feats:
+        with open(feats, encoding='utf-8') as f:
+            model['features'] = clean_features(json.load(f))
+    model['posted_at'] = int(time.time() * 1000)
+    patch = {'model': model, 'wait': None}
+    if reply is not None:
+        patch['chat/' + chat_key()] = chat_message(reply, feature)
+    return patch, None
+
+
+def register_main(argv):
+    """post_model.py --register CODE script.py [--name NAME] [--note TEXT]"""
+    import rebuild
+    args, name, note, i = [], None, None, 0
+    while i < len(argv):
+        if argv[i] == '--name':
+            name = argv[i + 1]; i += 1
+        elif argv[i] == '--note':
+            note = argv[i + 1]; i += 1
+        elif argv[i] != '--register':
+            args.append(argv[i])
+        i += 1
+    if len(args) != 2:
+        log('usage: python post_model.py --register <CODE> models/<code>_<n>.py [--name NAME] [--note TEXT]'); log('DONE (nothing registered)'); return 2
+    try:
+        code, e = rebuild.register(args[0], args[1], name, note)
+    except Exception as ex:
+        log('ERROR register: %s' % ex); log('DONE (nothing registered)'); return 1
+    n = sum(len(v) for v in e['params'].values())
+    log('registered %s -> %s (%s), %d editable value%s on %d feature%s in %s' % (code, e['script'], e['glb'], n, '' if n == 1 else 's',
+        len(e['params']), '' if len(e['params']) == 1 else 's', rebuild.registry_path()))
+    for fid, m in sorted(e['params'].items()):
+        log('    %s: %s' % (fid, ', '.join('%s=%s' % kv for kv in sorted(m.items()))))
+    log('DONE')
+    return 0
+
+
 def main(argv):
+    if '--register' in argv:
+        return register_main(argv)
     db = os.environ.get('NAPKIN_DB', DEFAULT_DB)
     args, mesh, name, note, feats, reply, feature, keep_wait, options = [], None, None, None, None, None, None, False, None
     i = 0
@@ -219,18 +295,10 @@ def main(argv):
 
 def send(db, code, patch, what):
     """One PATCH on napkin/rooms/<CODE> (keys may be paths like chat/<key>)."""
-    body = json.dumps(patch).encode('utf-8')
-    auth = os.environ.get('NAPKIN_DB_AUTH')
-    url = '%s/napkin/rooms/%s.json%s' % (db.rstrip('/'), code, ('?' + urllib.parse.urlencode({'auth': auth})) if auth else '')
-    log('2/3 sending %d bytes to room %s' % (len(body), code))
-    try:
-        req = urllib.request.Request(url, data=body, method='PATCH', headers={'Content-Type': 'application/json', 'User-Agent': 'napkin-sketch-poster'})
-        with urllib.request.urlopen(req, timeout=20) as r:
-            r.read()
-    except Exception as e:
-        msg = str(e)
-        if auth: msg = msg.replace(auth, '***').replace(urllib.parse.quote(auth, safe=''), '***')
-        log('ERROR sending: %s' % msg); log('DONE (not sent)'); return 1
+    log('2/3 sending %d bytes to room %s' % (len(json.dumps(patch).encode('utf-8')), code))
+    err = patch_room(db, code, patch)
+    if err is not None:
+        log('ERROR sending: %s' % err); log('DONE (not sent)'); return 1
     log('3/3 sent: room %s now shows %s' % (code, what))
     log('DONE')
     return 0

@@ -29,6 +29,14 @@ Face tags (pick a surface in the page)
     Every triangle carries the feature that made it (face ids; they survive moves and booleans). Profile fillets/chamfers
     get their own tag; a drafted wall stays with its revolve/extrude. export_glb writes them as mesh extras
     napkin_faces (base64 uint16 per triangle, 1 = f1, 0 = unknown). face_features(part) -> per-triangle feature index.
+Live-editable numbers (PARAMS convention; rebuild.py re-runs the script when a feature value is edited in the page)
+    P = params(PARAMS)                            PARAMS = {name: number in mm} at the top of the script; env NAPKIN_PARAMS
+                                                  (JSON) overrides known keys (unknown keys or non-numbers: ValueError)
+    bind(**{param_key: 'PARAMS_NAME'})            right after the call that made a feature: that feature's page param
+                                                  param_key IS PARAMS[name] (sets the value, adds the key if new) and is
+                                                  written as "bind" in <file>.features.json (post_model drops it from the page)
+    finish(part, __file__)                        exports <script dir>/<STEM IN CAPS>.glb + .stl, prints REPORT {json} and DONE;
+                                                  exits 1 when the part is not closed or empty (so zrsm_3.py -> ZRSM_3.glb)
 Output
     export_stl(part, path)                        binary STL
     export_glb(part, path, color=(0.25, 0.5, 0.9))  GLB: positions, normals (sharp edges kept), indices, one material
@@ -48,16 +56,50 @@ Manifold, CrossSection = m3.Manifold, m3.CrossSection
 _feats = []          # [{'type', 'detail'}]; names are given in features()
 _pending = []        # profile features waiting for the revolve/extrude that uses them
 _owner = []          # [(part, index into _feats)]: which feature made which part (refs kept so ids stay unique)
+_last = [None]       # the feature dict made last (bind() adds to it)
+_P = {}              # the PARAMS in force (params() sets it)
 TYPES = ('revolve', 'extrude', 'cut', 'hole', 'fillet', 'chamfer', 'draft', 'pattern', 'boolean', 'other')
 
 
 def reset_features():
     del _feats[:], _pending[:], _owner[:]
+    _last[0] = None
 
 
 def note(type, detail='', **params):
     """Add a feature by hand (e.g. note('pattern', '6 x 60 deg', count=6, angle_deg=60))."""
     _feats.append({'type': type if type in TYPES else 'other', 'detail': str(detail), 'params': dict(params)})
+    _last[0] = _feats[-1]
+
+
+def params(defaults):
+    """PARAMS with env NAPKIN_PARAMS (JSON {name: number}) laid over it. Unknown names or non-numbers raise ValueError."""
+    out = dict(defaults)
+    raw = os.environ.get('NAPKIN_PARAMS')
+    if raw:
+        over = json.loads(raw)
+        if not isinstance(over, dict):
+            raise ValueError('NAPKIN_PARAMS must be a JSON object')
+        for key, v in over.items():
+            if key not in defaults:
+                raise ValueError('NAPKIN_PARAMS: %s is not in PARAMS' % key)
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or abs(v) == float('inf'):
+                raise ValueError('NAPKIN_PARAMS: %s must be a number' % key)
+            out[key] = v
+    _P.clear(); _P.update(out)
+    return out
+
+
+def bind(**pairs):
+    """Tie params of the feature made last to PARAMS names: bind(radius='COVE_R'). Sets the shown value from PARAMS."""
+    f = _last[0]
+    if f is None:
+        raise ValueError('bind() comes right after the call that made a feature')
+    for key, name in pairs.items():
+        if name not in _P:
+            raise ValueError('bind: %s is not in PARAMS (call params(PARAMS) first)' % name)
+        f['params'][key] = _num(_P[name]) if not isinstance(_P[name], bool) else _P[name]
+        f.setdefault('bind', {})[key] = name
 
 
 def _num(v):
@@ -67,6 +109,7 @@ def _num(v):
 
 def _rec(type, detail, part=None, params=None):
     _feats.append({'type': type, 'detail': detail, 'params': dict(params or {})})
+    _last[0] = _feats[-1]
     me = len(_feats) - 1
     if part is not None:
         part = _tag(part, me, [(me + 1 + k, f.get('_geo')) for k, f in enumerate(_pending)], type)
@@ -150,8 +193,11 @@ def features():
         params = dict(f.get('params') or {})
         if isinstance(params.get('parent'), int):
             params['parent'] = 'f%d' % (params['parent'] + 1)
-        out.append({'id': 'f%d' % (i + 1), 'type': f['type'], 'name': '%s%d' % (f['type'].capitalize(), count[f['type']]),
-                    'detail': f['detail'], 'params': params})
+        o = {'id': 'f%d' % (i + 1), 'type': f['type'], 'name': '%s%d' % (f['type'].capitalize(), count[f['type']]),
+             'detail': f['detail'], 'params': params}
+        if f.get('bind'):
+            o['bind'] = dict(f['bind'])      # page param -> PARAMS name (for rebuild.py; post_model leaves it out)
+        out.append(o)
     return out
 
 
@@ -208,6 +254,7 @@ def hole(part, x, y, d, depth=None, z_top=None, segments=64):
     out = part - cut
     _feats.append({'type': 'hole', 'detail': '\u00d8%s %s' % (_fmt(d), 'THRU' if depth is None else 'x %s mm' % _fmt(depth)),
                    'params': {'dia': _num(d), 'depth': 'THRU' if depth is None else _num(depth), 'x': _num(x), 'y': _num(y)}})
+    _last[0] = _feats[-1]
     return out
 
 
@@ -216,6 +263,7 @@ def draft(h, deg):
     """How far a wall moves in over height h at a draft angle of deg degrees (records Draft)."""
     _pending.append({'type': 'draft', 'detail': '%s\u00b0' % _fmt(deg),
                      'params': {'angle_deg': _num(deg), 'where': 'walls over %s mm of height' % _fmt(h)}})
+    _last[0] = _pending[-1]
     return float(h) * math.tan(math.radians(deg))
 
 
@@ -246,6 +294,7 @@ def fillet(points, index, r, steps=None):
                      'params': {'radius': _num(r), 'where': 'profile corner %d at (%s, %s)' % (index, _fmt(P[0]), _fmt(P[1]))}})
     arc = [tuple(C + r * np.array([math.cos(a1 + da * k / steps), math.sin(a1 + da * k / steps)])) for k in range(steps + 1)]
     _pending[-1]['_geo'] = [tuple(map(float, q)) for q in arc]      # the profile polyline it made (for face tags)
+    _last[0] = _pending[-1]
     return pts[:index] + arc + pts[index + 1:]
 
 
@@ -269,6 +318,7 @@ def chamfer(points, index, d):
                      'params': {'distance': _num(d), 'where': 'profile corner %d at (%s, %s)' % (index, _fmt(P[0]), _fmt(P[1]))}})
     c1, c2 = tuple(map(float, P + (A - P) / la * d)), tuple(map(float, P + (B - P) / lb * d))
     _pending[-1]['_geo'] = [c1, c2]
+    _last[0] = _pending[-1]
     return pts[:index] + [c1, c2] + pts[index + 1:]
 
 
@@ -277,6 +327,7 @@ def union(*parts):
     if len(parts) < 2:
         return parts[0]
     _feats.append({'type': 'boolean', 'detail': 'union of %d bodies' % len(parts), 'params': {'op': 'union', 'bodies': len(parts)}})
+    _last[0] = _feats[-1]
     return Manifold.batch_boolean(list(parts), m3.OpType.Add)
 
 
@@ -288,7 +339,8 @@ def difference(base, *cutters):
     for c in cutters:
         for p, i in _owner:
             if p is c and _feats[i]['type'] in ('extrude', 'revolve'):
-                _feats[i] = {'type': 'cut', 'detail': _feats[i]['detail'], 'params': dict(_feats[i].get('params') or {}, op='subtract')}
+                _feats[i]['type'] = 'cut'          # changed in place: a bind() on it stays
+                _feats[i]['params'] = dict(_feats[i].get('params') or {}, op='subtract')
                 marked = True
     if not marked:
         _feats.append({'type': 'cut', 'detail': '%d bod%s' % (len(cutters), 'ies' if len(cutters) > 1 else 'y'),
@@ -393,6 +445,27 @@ def export_glb(part, path, color=(0.25, 0.5, 0.9), name='part'):
         f.write(struct.pack('<I4s', len(blob), b'BIN\x00')); f.write(blob)
     save_features(path + '.features.json')
     return path
+
+
+def finish(part, script, color=(0.25, 0.5, 0.9)):
+    """The end of a part script: <script dir>/<STEM>.glb and .stl (+ features.json), REPORT {json}, DONE.
+    Exits 1 if the part is not closed or is empty (rebuild.py then hands the edit to Claude)."""
+    base = os.path.join(os.path.dirname(os.path.abspath(script)), os.path.splitext(os.path.basename(script))[0].upper())
+    r = report(part)
+    ok = r['closed'] and r['triangles'] > 0 and r['volume_mm3'] > 0
+    if ok:
+        export_glb(part, base + '.glb', color)
+        export_stl(part, base + '.stl')
+    r['glb'] = base + '.glb'
+    try:
+        sys.stdout.reconfigure(errors='replace')
+    except Exception:
+        pass
+    print('REPORT ' + json.dumps(r), flush=True)
+    print('DONE' if ok else 'DONE (FAILED: the part is not closed or is empty; nothing written)', flush=True)
+    if not ok:
+        sys.exit(1)
+    return r
 
 
 # ---------------------------------------------------------------- demo

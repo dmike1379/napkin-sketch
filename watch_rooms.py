@@ -18,6 +18,12 @@ From the feature property panel (no picture; only inbox/<CODE>_<n>.json is saved
                                       or a plain reply from the chat box: no feature; "answers" = the chat key of the
                                       Claude message it answers (an option button or "Type your own")
   Both .json files also carry by, at and model {name, note}. Answer with post_model.py (--reply "text" for a chat message).
+Instant replies: right after saving a request it posts a Claude chat message to the room, "Got it - building..."
+(SKETCH, MARKUP, EDIT) or "Got it - thinking..." (ASK), and leaves "Claude is building..." in place. A failure only logs WARN.
+Instant edits: an EDIT whose only content is number changes on values bound in models/parts.json is rebuilt right here by
+rebuild.py (no Claude; a few seconds). It prints  AUTO <CODE> <n> OK <glb> ...  and the room gets the new model with
+"Fillet1 R4 -> R5 done (auto)". If it does not map, or the build fails or times out (60 s), it prints the usual
+EDIT line for Claude (after AUTO ... SKIP/FAIL <reason>) and tells the room "Claude will finish this one".
 Errors print "ERROR ..." and it keeps going. Ctrl+C stops it (prints DONE).
 
 The index napkin/req is write-only for the public. To list it the watcher uses the database secret in
@@ -31,9 +37,11 @@ Options:
     --interval S    seconds between checks (default 2)
     --recent M      at start, also fetch requests made in the last M minutes that are not in inbox yet (default 10)
     --once          check one time, then stop (for tests)
+    --no-ack        no "Got it" chat messages
+    --no-auto       never rebuild edits here (every EDIT goes to Claude)
 Env NAPKIN_SECRET_FILE: another place for the secret file (tests). Env NAPKIN_DB_AUTH: the secret itself (overrides the file).
 """
-import base64, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
+import base64, json, os, re, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INBOX = os.environ.get('NAPKIN_INBOX') or os.path.join(HERE, 'inbox')   # NAPKIN_INBOX: tests use a temp folder
@@ -41,6 +49,9 @@ DEFAULT_DB = 'https://family-games-c7db4-default-rtdb.firebaseio.com'
 CODE_RE = re.compile(r'^([A-Z]{4}|TEST[A-Z0-9]{2,12})$')
 SECRET_FILE = os.environ.get('NAPKIN_SECRET_FILE') or os.path.join(HERE, '.secret', 'db_secret.txt')
 TEXT_KINDS = ('edit', 'ask')      # requests from the feature property panel: no picture
+ACK = {'sketch': 'Got it - building...', 'markup': 'Got it - building...', 'edit': 'Got it - building...', 'ask': 'Got it - thinking...'}
+ACK_CLAUDE = 'Got it - Claude will finish this one.'
+REBUILD_WAIT = float(os.environ.get('NAPKIN_REBUILD_TIMEOUT') or 60) + 30      # rebuild.py's own build timeout + posting
 
 
 def load_secret(path=None):
@@ -69,7 +80,7 @@ def log(msg):
 
 
 class Watcher:
-    def __init__(self, db, codes=None, recent_min=10, auth=None):
+    def __init__(self, db, codes=None, recent_min=10, auth=None, acks=True, auto=True):
         self.db = db.rstrip('/')
         self.codes = codes or None
         self.recent_ms = recent_min * 60 * 1000
@@ -79,6 +90,7 @@ class Watcher:
         self.saved = 0
         self.errors = 0
         self.fails = {}         # (code, n) -> failed tries
+        self.acks, self.auto = acks, auto
 
     def get(self, path, shallow=False):
         q = {'auth': self.auth} if self.auth else {}
@@ -139,7 +151,61 @@ class Watcher:
             json.dump(body, f, indent=1)
         os.replace(base + '.json.part', base + '.json')     # appears whole, so have() never reads half a file
         self.saved += 1
+        if kind == 'edit':
+            return self.edit(code, n, base + '.json', body)
         log('%s %s %d %s' % (kind.upper(), code, n, base + '.json'))
+        self.ack(code, ACK.get(kind))
+
+    def ack(self, code, text):
+        """A short Claude chat message; "Claude is building..." stays. Never raises; a failure only logs WARN."""
+        if not self.acks or not text:
+            return
+        try:
+            import post_model
+            e = post_model.post_chat(self.db, code, text)
+        except Exception as ex:
+            e = str(ex)
+        if e:
+            log('WARN could not post "%s" to room %s: %s' % (text, code, mask(e, self.auth)))
+
+    def edit(self, code, n, path, body):
+        """An EDIT: rebuild it here when it maps (rebuild.py), else hand it to Claude (the EDIT line). Never raises."""
+        line = 'EDIT %s %d %s' % (code, n, path)
+        reason = None
+        if not self.auto:
+            reason = 'auto edits are off'
+        else:
+            try:
+                import rebuild
+                rebuild.plan(body)
+            except Exception as e:      # rebuild.Skip or a broken registry: Claude does it
+                reason = str(e) or e.__class__.__name__
+        if reason:
+            log(line)
+            self.ack(code, ACK_CLAUDE)
+            return
+        self.ack(code, ACK['edit'])
+        ok, why = False, 'no AUTO line'
+        try:
+            p = subprocess.run([sys.executable, os.path.join(HERE, 'rebuild.py'), path, '--db', self.db], cwd=HERE,
+                               capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=REBUILD_WAIT)
+            for l in (p.stdout or '').splitlines():
+                if l.startswith('AUTO '):
+                    log(mask(l, self.auth))
+                    ok = p.returncode == 0 and ' OK ' in l
+                    why = l.split(' ', 3)[-1]
+            if p.returncode != 0 and 'Traceback' in (p.stderr or ''):
+                why = (p.stderr.strip().splitlines() or ['?'])[-1]
+        except subprocess.TimeoutExpired:
+            why = 'rebuild.py took over %g s' % REBUILD_WAIT
+        except Exception as e:
+            why = str(e)
+        if ok:
+            return
+        if not why.startswith(('SKIP', 'FAIL')):
+            log('AUTO %s %d FAIL %s' % (code, n, mask(why, self.auth)))
+        log(line)
+        self.ack(code, 'The quick rebuild did not work - Claude will finish this one.')
 
     def save(self, code, n):
         r = self.get('napkin/rooms/%s/req/%d' % (code, n))
@@ -167,6 +233,7 @@ class Watcher:
             f.write(data)
         self.saved += 1
         log('%s %s %d %s' % (kind.upper(), code, n, base + '.png'))
+        self.ack(code, ACK.get(kind))
 
     def req_time(self, code, n):
         try:
@@ -221,6 +288,7 @@ class Watcher:
 
 def main(argv):
     db, interval, once, recent, codes = os.environ.get('NAPKIN_DB', DEFAULT_DB), 2.0, False, 10, []
+    acks, auto = True, True
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -232,6 +300,10 @@ def main(argv):
             recent = float(argv[i + 1]); i += 1
         elif a == '--once':
             once = True
+        elif a == '--no-ack':
+            acks = False
+        elif a == '--no-auto':
+            auto = False
         elif a in ('-h', '--help'):
             print(__doc__); return 0
         else:
@@ -246,9 +318,10 @@ def main(argv):
         log('     Give the room code(s) instead:  python watch_rooms.py ABCD')
         log('DONE (nothing watched)')
         return 2
-    w = Watcher(db, codes, recent, secret)
+    w = Watcher(db, codes, recent, secret, acks, auto)
     log('Watching %s for Napkin Sketch requests (%s%s), every %.1f s. Saving to %s' %
         (w.db, ', '.join(codes) if codes else 'all rooms', ', with secret' if secret else '', interval, INBOX))
+    log('    "Got it" replies %s; auto edits %s' % ('on' if acks else 'off', 'on' if auto else 'off'))
     last_note = time.time()
     try:
         while True:
