@@ -522,6 +522,10 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   check(N.dimText(dmm).text === '45' && N.dimText(dmm, 'in').text === '1.772"' && N.dimText(din, 'in').text === '2"' && N.dimText(din, 'mm').text === '50.8'
     && N.dimText({ k: 'd', p: [[0, 0], [40, 0]], q: [80, 0], v: '0.5', u: 'in' }, 'mm').text === '\u00D812.7' && N.dimText({ k: 'g', p: [[0, 0], [40, 0], [0, 40]], q: [20, 20], v: '' }, 'in').text === '90\u00b0',
     'dims show in the toggle\'s unit (typed ones converted); angles stay degrees');
+  check(N.dimText({ k: 'h', p: [[0, 0], [180, 0]], q: [90, -40], v: '25 \u00b10.1' }, 'in').text === '25 \u00b10.1' && N.dimText({ k: 'h', p: [[0, 0], [180, 0]], q: [90, -40], v: '2X 5' }, 'in').text === '2X 5'
+    && N.dimText({ k: 'd', p: [[0, 0], [40, 0]], q: [80, 0], v: 'M6' }, 'in').text === '\u00D8M6' && N.dimText({ k: 'r', p: [[0, 0], [40, 0]], q: [80, 0], v: 'R5' }, 'in').text === 'R0.197"'
+    && N.plainLength('12.5 mm') && N.plainLength('R5') && !N.plainLength('25 \u00b10.1') && !N.plainLength('2X 5'),
+    'typed notes ("25 \u00b10.1", "2X 5", "M6") are shown as typed in either unit; only a plain length (R5 too) converts');
   const dpl = N.dimsPayload([Object.assign({ id: 'x', t: 1 }, din), Object.assign({ id: 'y', t: 2 }, dmm, { v: '45' })]);
   check(dpl[0].value === 2 && dpl[0].unit === 'in' && dpl[0].value_mm === 50.8 && dpl[1].unit === 'mm' && dpl[1].value_mm === 45, 'dims payload: value + unit + value_mm');
   check(N.holeDepthMM('12') === 12 && N.holeDepthMM('12mm') === 12 && N.holeDepthMM('0.5"') === 12.7 && N.holeDepthMM('deep') === null, 'hole depth: a bare number is mm; 0.5" is 12.7 mm');
@@ -529,6 +533,8 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   const hdp = N.holesPayload([Object.assign(N.holeOk({ k: 'w', s: '6', d: '0.5"', x: 0, y: 0, g: 'a' }), { id: 'h' })]);
   check(hdp[0].depth === 12.7 && hdp[0].depth_mm === 12.7 && hdp[0].depth_typed === '0.5"' && hdp[0].dia_mm === 6, 'hole payload: depth in mm (from inches too), sizes metric');
 
+  check(N.backLabel('PNCV - block 2 x 2 x 1', 'PNCV') === 'Back to PNCV - block 2 x 2 x 1' && N.backLabel('Spacer', 'ABCD') === 'Back to Spacer (ABCD)' && N.backLabel('', 'ABCD') === 'Back to room ABCD',
+    'Back to: no second code when the name starts with it');
   console.log('8i. remember my view (N-63): small prefs the database accepts');
   const vwp = N.viewPrefs({ room: 'ABCD', cam: { p: [12.345, -60.06, 80], t: [1, 2, 3.04] }, split: 42.26, pip: { on: true, big: 'right', box: { x: 10.4, y: 20, w: 300, h: 200 } },
     kb: { float: true, x: 5, y: 6, w: 420, h: 360 }, chat: false, ftree: true });

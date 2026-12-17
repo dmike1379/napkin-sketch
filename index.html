@@ -32,8 +32,9 @@
     <!-- N-56 / accounts required: sign in (name + PIN) to start or join a room -->
     <div id="signin">
       <label for="siName">Sign in to start or join a room</label>
-      <input id="siName" maxlength="20" autocomplete="username" placeholder="Your name">
-      <input id="siPin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="current-password" placeholder="PIN (4 to 6 digits)">
+      <!-- no browser suggestions or password-manager pop-ups over these (Mike 12/17: "looks hokey"): plain text fields, the PIN masked by CSS -->
+      <input id="siName" name="napkin-who" type="text" maxlength="20" autocomplete="off" autocorrect="off" autocapitalize="words" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="Your name">
+      <input id="siPin" name="napkin-code" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="PIN (4 to 6 digits)">
       <button id="siBtn" class="go" disabled>Sign in</button>
       <div id="siMsg">First time? Pick a PIN: signing in makes your account.</div>
     </div>

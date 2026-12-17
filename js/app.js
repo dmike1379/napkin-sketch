@@ -72,7 +72,8 @@ function withTimeout(p, ms) { return Promise.race([p, new Promise((_, bad) => se
 
 // =====================================================================
 // N-56: sign in (name + PIN), recent parts, history. A convenience lock, not security (see js/users.js).
-// If the database rules do not allow napkin/users, it falls back to a name-only join ("History unavailable").
+// If the database rules do not allow napkin/users, sign-in is refused with a clear message (accounts are required, no guest way in);
+// a device signed in earlier keeps working under its name ("History unavailable").
 // =====================================================================
 const USER_KEY = 'napkin_user';
 let user = null;                 // {key, name} when signed in on this device
@@ -83,6 +84,8 @@ const siName = $('siName'), siPin = $('siPin');
 function siMsg(t, bad) { $('siMsg').textContent = t; $('siMsg').classList.toggle('bad', !!bad); }
 function hMsg(t, bad) { $('hmsg').textContent = t; $('hmsg').classList.toggle('bad', !!bad); }
 function refreshSignIn() { $('siBtn').disabled = !N.userKey(siName.value) || !N.validPin(siPin.value); }
+siName.value = ''; siPin.value = '';   // never a value the browser restored on reopen
+window.addEventListener('pageshow', e => { if (e.persisted && !user) { siName.value = ''; siPin.value = ''; refreshSignIn(); } });
 siName.addEventListener('input', refreshSignIn);
 siPin.addEventListener('input', () => { siPin.value = siPin.value.replace(/[^0-9]/g, '').slice(0, 6); refreshSignIn(); });
 siPin.addEventListener('keydown', e => { if (e.key === 'Enter' && !$('siBtn').disabled) $('siBtn').click(); });
@@ -164,6 +167,7 @@ async function signIn() {
   }
 }
 function signOut() {
+  siName.value = ''; siPin.value = '';   // a clean sign-in page, nothing left over in the fields
   user = null; userRec = null; histList = []; saveUser();
   prefsReady = false; clearTimeout(prefsTimer); pendingCam = null; myView = {}; $('reopen').hidden = true;
   $('history').hidden = true; $('recent').textContent = ''; hMsg('');
@@ -249,7 +253,7 @@ function applyPrefs(prefs) {
   rb.hidden = !st.room;
   if (st.room) {
     const r = userRec && userRec.rooms && userRec.rooms[st.room], nm = r && typeof r.name === 'string' && r.name ? r.name : '';
-    rb.textContent = 'Back to ' + (nm ? nm + ' (' + st.room + ')' : 'room ' + st.room);
+    rb.textContent = N.backLabel(nm, st.room); rb.title = rb.textContent;
     rb.dataset.code = st.room;
   }
 }
@@ -957,7 +961,7 @@ function openDimEdit(id) {
   if (dimEdit && dimEdit !== id && typed.trim() && room.dims[dimEdit]) { try { room.setDimValue(dimEdit, typed, unit); } catch (err) { /* lost the pen */ } }   // keep a value typed but not yet OK'd
   dimEdit = id; typed = room.dims[id].v || '';
   { const d = room.dims[id], L = N.parseLength(typed, d.u);   // typed in the other unit: shown converted
-    if (typed && d.k !== 'g' && isFinite(L.mm) && L.unit !== unit) typed = N.fmtLen(L.mm, unit); }
+    if (typed && d.k !== 'g' && N.plainLength(typed) && !/^\s*[RrØ⌀]/.test(typed) && isFinite(L.mm) && L.unit !== unit) typed = N.fmtLen(L.mm, unit); }
   showTyped(); keyset = NUM; buildKeys();
   $('keys').hidden = false; $('kok').hidden = false;
   $('khint').textContent = dimHint();

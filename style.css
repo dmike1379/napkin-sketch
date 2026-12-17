@@ -27,6 +27,8 @@ input { font-size: 18px; padding: 6px; border-radius: 6px; border: 0; }
 #start { overflow-y: auto; align-items: safe center; }
 #start.signed .guest { display: none !important; }
 #signin, #home { display: flex; flex-direction: column; gap: 10px; }
+#siPin { -webkit-text-security: disc; text-security: disc; letter-spacing: 2px; }
+#siPin:placeholder-shown { letter-spacing: normal; }
 #siPin { letter-spacing: 6px; font-family: Consolas, monospace; }
 #siPin::placeholder { letter-spacing: normal; font-family: Segoe UI, system-ui, sans-serif; }
 #siMsg, #hmsg { min-height: 20px; color: #aab4c0; font-size: 16px; }
@@ -34,6 +36,11 @@ input { font-size: 18px; padding: 6px; border-radius: 6px; border: 0; }
 .hrow { align-items: center; justify-content: space-between; }
 #hello { font-size: 20px; color: #9fd3ff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #start button.big { font-size: 26px; padding: 18px; }
+/* nothing on the start page runs past its button or the card (a long part name wraps; Back to wraps, smaller text) */
+#start button { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+#start #reopen { font-size: 19px; padding: 12px 14px; line-height: 1.25; }
+#start .card, #start #home, #start #signin { min-width: 0; }
+#recent li .rn, #recent li .rm, #hlist li .rn, #hlist li .rm { overflow-wrap: anywhere; }
 #start #soBtn, #start #hclose { font-size: 16px; padding: 8px 12px; }
 .rtitle { color: #aab4c0; font-size: 15px; margin-bottom: 4px; }
 #recent, #hlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -81,7 +88,7 @@ input { font-size: 18px; padding: 6px; border-radius: 6px; border: 0; }
 /* picture in picture: one pane fills, the other sits small in a corner (look only) */
 #main.pip #divider { display: none; }
 #main.pip #left, #main.pip #right { flex: 1 1 100%; }
-#main.pip .small { position: absolute; right: 10px; bottom: 10px; width: 34%; height: 34%; min-width: 160px; min-height: 110px; z-index: 3; border: 2px solid #2f7de1; border-radius: 8px; pointer-events: none; box-shadow: 0 4px 14px rgba(0,0,0,.5); }
+#main.pip .small { position: absolute; right: 10px; bottom: 10px; width: 34%; height: 34%; min-width: 160px; min-height: 110px; z-index: 5; border: 2px solid #2f7de1; border-radius: 8px; pointer-events: none; box-shadow: 0 4px 14px rgba(0,0,0,.5); }
 #main.pip .small .tag, #main.pip .small #note { font-size: 11px; }
 /* the small window floats: its top strip moves it, the upper-left corner resizes it, Dock puts it back (app.js pipApply).
    Only the strip takes touches; the rest of the small pane stays look-only. */
@@ -305,9 +312,11 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 #pens button:disabled { opacity: .38; }
 #app.viewer #pens > :not(#unit) { display: none; }
 #main.pip .small #pens { display: none; }
-@media (max-width: 430px) {
-  #pens { grid-template-columns: repeat(2, 40px); gap: 5px; top: 6px; right: 6px; }
+/* phone / short sketch pane: 4 across, 3 rows (about 130 px tall), so the Dim and Hole bars at the bottom never cover it */
+@media (max-width: 430px), (max-height: 560px) {
+  #pens { grid-template-columns: repeat(4, 40px); gap: 5px; top: 6px; right: 6px; align-items: center; }
   #pens .pen { width: 40px; height: 40px; font-size: 21px; }
-  #pens .pill { width: 85px; font-size: 14px; padding: 5px 2px; }
-  #pens #undo { font-size: 17px; padding: 8px 2px; }
+  #pens .pill { width: 85px; height: 40px; font-size: 14px; padding: 2px 2px; }
+  #pens #undo { font-size: 17px; padding: 2px; order: 1; }
+  #pens #snap, #pens #unit { order: 2; }
 }

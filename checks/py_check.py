@@ -564,12 +564,12 @@ k.finish(part, __file__)
         add_text_req('TESTRB', n, 'edit', {'type': 'edit', 'feature': {'id': fid, 'name': fname, 'type': 'x', 'params': {}}, 'changes': changes,
                                            'text': text, 'model': {'name': 'TESTRB - block', 'note': ''}})
         set_wait('TESTRB'); room('TESTRB').pop('chat', None); room('TESTRB').pop('model', None)
-    edit_req(1, 'f1', 'Extrude1', {'depth': {'old': 10, 'new': 12}})
+    edit_req(1, 'f1', 'Extrude1', {'depth': {'old': 10, 'new': 12, 'entered': {'value': 12, 'unit': 'mm'}}})   # as the page sends it (N-67: what was entered)
     t0 = time.time()
     rc, out = run(['watch_rooms.py', '--once', '--db', stub.url], inbox)
     took = time.time() - t0
     m = room('TESTRB').get('model') or {}
-    check(rc == 0 and 'AUTO TESTRB 1 OK ' in out and 'EDIT TESTRB 1 ' not in out, 'mapped number edit: AUTO TESTRB 1 OK, no EDIT line for Claude: %s' %
+    check(rc == 0 and 'AUTO TESTRB 1 OK ' in out and 'EDIT TESTRB 1 ' not in out, 'mapped number edit (page shape, with entered value + unit): AUTO TESTRB 1 OK, no EDIT line for Claude: %s' %
           [l for l in out.splitlines() if l.startswith(('AUTO', 'EDIT', 'ERROR', 'WARN'))])
     check(m.get('mesh', {}).get('format') == 'glb' and m.get('name') == 'TESTRB - block' and 'Last change: Extrude1 depth 10 -> 12 (auto).' in m.get('note', ''),
           'the new model is in the room (GLB, registered name, note says what changed)')

@@ -226,6 +226,16 @@ try:
         check(pg.evaluate('!document.getElementById("name") && !document.getElementById("startBtn")') and pg.is_visible('#siBtn') and pg.is_hidden('#code')
               and pg.is_hidden('#joinBtn') and pg.is_hidden('#newBtn'), 'signed out: only Sign in; no guest name, no Start or Join')
         check('Sign in to start or join' in pg.text_content('#signin label'), 'the sign-in box says it is needed to start or join')
+        att = pg.evaluate('["siName", "siPin"].map(i => { const e = document.getElementById(i); return [e.type, e.autocomplete, e.spellcheck, e.value]; })')
+        check(att == [['text', 'off', False, ''], ['text', 'off', False, '']] and pg.evaluate('getComputedStyle(siPin).webkitTextSecurity') == 'disc' and pg.get_attribute('#siPin', 'inputmode') == 'numeric',
+              'sign-in fields: no browser suggestions or password manager (plain text, autocomplete off), empty, the PIN masked and numeric: %s' % att)
+        for w in (1280, 390):
+            pg.set_viewport_size({'width': w, 'height': 800})
+            bs = [pg.locator(x).bounding_box() for x in ('#siName', '#siPin', '#siBtn')]
+            check(all(b['x'] >= 0 and b['x'] + b['width'] <= w and b['height'] >= 36 for b in bs) and bs[0]['y'] + bs[0]['height'] <= bs[1]['y'] and bs[1]['y'] + bs[1]['height'] <= bs[2]['y'],
+                  '%d px: name, PIN and Sign in stack inside the screen, nothing overlapping' % w)
+            shot(pg, 'signin_0_fields_%d' % w)
+        pg.set_viewport_size({'width': 1280, 'height': 800})
         pg.fill('#siName', '   '); pg.fill('#siPin', '4321')
         check(pg.is_disabled('#siBtn'), 'spaces only do not count as a name')
         check(sign_in(pg, 'Tester One'), 'signed in: the start page with Start new drawing and Join')
@@ -962,7 +972,11 @@ try:
         pg.click('#go')
         check(wait_until(pg, 'window.__napkinFakeStore.get("napkin/rooms/%s/reqn") === %d' % (code, n0 + 1), 10) and pg.evaluate('NAPKIN_DEBUG.status()') != 'Draw something first.',
               'Make it 3D with shapes and holes but no freehand lines is sent (no "Draw something first")')
-        j = lastreq()['j']
+        rq0 = lastreq(); j = rq0['j']
+        nd = pg.evaluate('''(src) => new Promise(ok => { const im = new Image(); im.onload = () => { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+            const x = c.getContext('2d', {willReadFrequently: true}); x.drawImage(im, 0, 0); const d = x.getImageData(0, 0, c.width, c.height).data; let n = 0;
+            for (let i = 0; i < d.length; i += 4) if (d[i] < 70 && d[i + 1] < 70 && d[i + 2] < 70 && d[i + 3] > 200) n++; ok(n); }; im.src = src; })''', rq0['png'])
+        check(nd > 300, 'the shapes are drawn (black) in the request picture (%d dark px)' % nd)
         sh = {x['type']: x for x in j.get('shapes') or []}
         check(sh.get('rect', {}).get('x_mm') == 30 and sh['rect']['y_mm'] == 25 and sh['rect']['w_mm'] == 45 and sh['rect']['h_mm'] == 20, 'the request lists the rectangle exactly in mm: %s' % sh.get('rect'))
         check(sh.get('circle', {}).get('cx_mm') == 100 and sh['circle']['d_mm'] == 20 and j.get('unit') == 'mm' and len(j['raw_spec']['parts']) >= 1, 'and the circle (d 20 mm), the unit, a raw spec from the closed shapes')
@@ -1440,6 +1454,13 @@ try:
         lbp = pp.locator('#left').bounding_box()
         check(min(h for h, w, r in hs) >= 40 and min(w for h, w, r in hs) >= 40 and max(r for h, w, r in hs) <= lbp['x'] + lbp['width'] + 1, 'phone: Dim fly-out buttons at least 40 px, all inside the sketch pane')
         shot(pp, 'phone_1a_dimbar')
+        def covers(a, b):
+            A, B = pp.locator(a).bounding_box(), pp.locator(b).bounding_box()
+            return A and B and A['x'] < B['x'] + B['width'] and B['x'] < A['x'] + A['width'] and A['y'] < B['y'] + B['height'] and B['y'] < A['y'] + A['height']
+        check(not covers('#dimbar', '#pens'), 'phone: the Dim fly-out does not cover the pen section')
+        pp.click('#hole')
+        check(pp.is_visible('#holebar') and not covers('#holebar', '#pens'), 'phone: the Hole bar does not cover the pen section')
+        pp.click('#dim')
         cdp0 = ph.new_cdp_session(pp)
         def touch(kind, pts): cdp0.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': [{'x': x, 'y': y, 'id': i + 1} for i, (x, y) in enumerate(pts)]})
         lb1 = pp.locator('#left').bounding_box()
@@ -1465,6 +1486,18 @@ try:
         check(not pp.evaluate('NAPKIN_DEBUG.holes().length'), 'phone: a pinch in Hole mode zooms and drops no hole')
         mclick(pp, '#fit'); pp.click('#hole')
         check(pp.is_hidden('#holebar'), 'phone: Hole again puts its bar away')
+        pp.click('#hand'); n_s = pp.evaluate('window.__napkinRoom.strokeList().length'); v0 = pp.evaluate('NAPKIN_DEBUG.view()')
+        touch('touchStart', [(cx, cy)])
+        for i in range(1, 9): touch('touchMove', [(cx + 8 * i, cy + 5 * i)])
+        touch('touchEnd', [])
+        v1 = pp.evaluate('NAPKIN_DEBUG.view()')
+        check(pp.evaluate('window.__napkinRoom.strokeList().length') == n_s and abs(v1['x'] - v0['x'] - 64) < 3 and abs(v1['y'] - v0['y'] - 40) < 3, 'phone: Hand, a one-finger swipe moves the sketch and leaves no ink')
+        pp.click('#black')
+        touch('touchStart', [(cx, cy)])
+        for i in range(1, 9): touch('touchMove', [(cx + 8 * i, cy + 5 * i)])
+        touch('touchEnd', [])
+        check(wait_until(pp, 'window.__napkinRoom.strokeList().length === %d' % (n_s + 1), 5), 'phone: the black pencil draws again with one finger')
+        pp.evaluate('window.__napkinRoom.clear("s")'); mclick(pp, '#fit')
         pp.evaluate('window.__napkinRoom.clear("s")')
         db = pp.locator('#divider').bounding_box()
         pp.mouse.move(db['x'] + db['width'] / 2, db['y'] + db['height'] / 2); pp.mouse.down(); pp.mouse.move(db['x'] + db['width'] / 2, db['y'] + 150, steps=4); pp.mouse.up()
@@ -1597,6 +1630,19 @@ try:
         mclick(up, '#leave')
         check(wait_until(up, '!document.getElementById("reopen").hidden', 5) and 'hinge bracket' in up.text_content('#reopen') and c1 in up.text_content('#reopen'),
               'Start offers "Back to" the last room: %s' % up.text_content('#reopen'))
+        t_keep = up.text_content('#reopen')
+        up.evaluate('document.getElementById("reopen").textContent = NAPKIN.backLabel("PNCV - block 2 x 2 x 1 with a very long name for the part", "PNCV")')
+        FIT_JS = '''() => { const c = document.querySelector('#start .card').getBoundingClientRect(), bad = [];
+            for (const e of document.querySelectorAll('#start button, #start li, #start #hello')) { if (!e.offsetParent) continue; const r = e.getBoundingClientRect();
+              if (r.left < c.left - 1 || r.right > c.right + 1 || e.scrollWidth > e.clientWidth + 1) bad.push(e.id || e.textContent.slice(0, 30)); }
+            return bad; }'''
+        for w in (390, 820, 1280):
+            up.set_viewport_size({'width': w, 'height': 900})
+            bad = up.evaluate(FIT_JS)
+            check(not bad, '%d px: every start-page button and list item fits inside its button and the card (a long "Back to" wraps): %s' % (w, bad))
+            if w != 1280: shot(up, 'signin_2b_fit_%d' % w)
+        up.set_viewport_size({'width': 1280, 'height': 800})
+        up.evaluate('(t) => document.getElementById("reopen").textContent = t', t_keep)
         up.evaluate('for (const k of ["napkin_layout", "napkin_keys", "napkin_chat", "napkin_ftree", "napkin_unit"]) localStorage.removeItem(k)')   # as on another device
         up.reload(wait_until='load')
         check(wait_until(up, '!document.getElementById("reopen").hidden', 10) and up.evaluate('JSON.parse(localStorage.getItem("napkin_layout") || "{}").pipBox') == lay0['pipBox'],
@@ -1612,13 +1658,17 @@ try:
         mclick(up, '#leave')
         up.reload(wait_until='load')
         check(wait_until(up, '!' + HID('home') + ' && document.querySelectorAll("#recent li").length === 2', 10) and up.text_content('#hello') == 'Signed in as Pat Lee', 'after a reload: still signed in, Recent kept')
+        check(VIS(up, '#hello') and not VIS(up, '#siName') and not VIS(up, '#siPin'), 'signed in: "Signed in as" and Sign out, no refilled name or PIN fields')
         up.click('#soBtn')
         check(VIS(up, '#signin') and not VIS(up, '#code') and not up.evaluate('localStorage.getItem("napkin_user")'), 'Sign out: back to Sign in only (no way into a room)')
+        check(up.input_value('#siName') == '' and up.input_value('#siPin') == '', 'after Sign out the name and PIN fields are empty')
         check(up.is_hidden('#reopen'), 'signed out: no "Back to" button')
         up.goto(BASE + 'index.html?fake=1&fakekeep=1&room=' + c1.lower(), wait_until='load')
         check(up.text_content('#siMsg') == 'Sign in to join room %s.' % c1 and up.is_hidden('#app'), 'a ?room= link while signed out: sign in first (%s)' % up.text_content('#siMsg'))
         up.fill('#siName', 'Pat Lee'); up.fill('#siPin', '4321'); up.click('#siBtn')
         check(wait_until(up, R + ' && %s.code === "%s" && !document.getElementById("app").hidden' % (R, c1), 15), 'then straight into that room')
+        up.goto(BASE + 'index.html?fake=1&fakekeep=1&room=' + c1.lower(), wait_until='load')
+        check(wait_until(up, R + ' && %s.code === "%s" && !document.getElementById("app").hidden' % (R, c1), 15), 'already signed in: a ?room= link goes straight into the room')
         up.click('#unit'); mclick(up, '#leave')
         check('room=' not in up.url and up.is_visible('#newBtn'), 'Leave: back to the start page, the link is used up')
         up.click('#soBtn')

@@ -348,12 +348,23 @@
   // the value shown: what was typed (exact), or the measured size (grey)
   // unit: the in | mm toggle ('mm' when not given, or d.du set by the page). A typed length (d.u = the unit it was typed in)
   // shows as typed in that unit, converted in the other; the measured size (grey) shows in the unit. Angles stay degrees.
+  // a typed dim value that is just a length (optional R / Ø, a number, optional mm / in / "): only these convert with in | mm;
+  // anything else ("25 ±0.1", "2X 5", "M6") is shown exactly as typed
+  N.plainLength = function (v) {
+    return /^\s*[RrØ⌀]?\s*\d*\.?\d+\s*(mm|in|inch|inches|")?\s*$/.test(String(v || ''));
+  };
+  // the start page's "Back to" button: no second code when the part name already starts with it
+  N.backLabel = function (name, code) {
+    name = String(name || '').trim(); code = String(code || '');
+    if (!name) return 'Back to room ' + code;
+    return 'Back to ' + (code && name.toUpperCase().indexOf(code.toUpperCase()) === 0 ? name : name + ' (' + code + ')');
+  };
   N.dimText = function (d, unit) {
     unit = N.cleanUnit(unit || d.du);
     var v = String(d.v || '').trim();
     if (v) {
-      if (d.k !== 'g') {
-        var L = N.parseLength(v, d.u);
+      if (d.k !== 'g' && N.plainLength(v)) {
+        var L = N.parseLength(v.replace(/^\s*[RrØ⌀]\s*/, ''), d.u);
         if (isFinite(L.mm) && L.unit !== unit) v = N.fmtLen(L.mm, unit) + N.unitMark(unit);
         else if (isFinite(L.mm) && unit === 'in' && /^[\d.]+$/.test(v)) v = v + '"';
       }
