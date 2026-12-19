@@ -188,6 +188,7 @@ const SIGNIN_ERR = {
   'auth/operation-not-supported-in-this-environment': 'Google sign-in does not work in this window. Open the page in Safari or Chrome.',
   'auth/unauthorized-domain': 'This web address is not switched on for sign-in yet. Tell Mike.',
   'auth/operation-not-allowed': 'Google sign-in is not switched on yet. Tell Mike.',
+  'auth/configuration-not-found': 'Google sign-in is not switched on yet. Tell Mike.',
   'auth/network-request-failed': 'Could not reach Google. Check the internet and try again.'
 };
 // the Google window must open straight from the tap: no waiting before signIn()

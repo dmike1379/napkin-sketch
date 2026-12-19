@@ -1879,7 +1879,7 @@ try:
         try:
             off_js = sp.evaluate('fetch("checks/shots/sw_probe.js").then(r => r.text(), () => "ERR")')
             sp.goto('http://localhost:%d/?room=wxyz' % PORT, wait_until='load')
-            off_ok = sp.evaluate('!!document.getElementById("vtriad")')
+            off_ok = sp.evaluate('!!document.getElementById("vtriad")') and wait_until(sp, '!document.getElementById("retryBtn").hidden && document.getElementById("siMsg").textContent.startsWith("Could not reach")', 10)
         except Exception as e:
             off_js, off_ok = 'ERR ' + str(e).splitlines()[0][:60], False
         c2.set_offline(False)
@@ -1901,7 +1901,7 @@ finally:
     srv.terminate()
     srv.wait(timeout=10)
 
-bad = [x for x in problems if 'favicon' not in x]
+bad = [x for x in problems if 'favicon' not in x and not (x.startswith('sw ') and 'ERR_INTERNET_DISCONNECTED' in x)]   # step 9 goes offline on purpose
 log('Console problems: %d' % len(bad))
 for x in bad[:20]: log('  ' + x)
 log('%d PASS, %d FAIL' % (passes[0], len(fails)))
