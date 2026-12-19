@@ -574,7 +574,7 @@ try:
         check(all(abs(a - b) < 0.01 for a, b in zip(c0['target'], c1['target'])) and abs(c1['dist'] - c0['dist']) < c0['dist'] * 0.005, 'the target and the distance stay the same')
         for v, d in (('top', [0, 0, 1]), ('right', [1, 0, 0]), ('back', [0, 1, 0]), ('bottom', [0, 0, -1]), ('iso', [0.6, -0.9, 0.9])):
             pg.click('#vbtn'); pg.click('#vmenu button[data-view="%s"]' % v)
-            ok = wait_until(pg, '!NAPKIN_DEBUG.camView().moving', 3) and near3(cam()['dir'], d)
+            ok = wait_until(pg, '!NAPKIN_DEBUG.camView().moving', 10) and near3(cam()['dir'], d)
             if v == 'top':
                 tr = {a['n']: a for a in pg.evaluate('NAPKIN_DEBUG.triad()')}
                 ok = ok and tr['X']['x'] > 0.95 and tr['Y']['y'] > 0.95
@@ -1573,9 +1573,10 @@ try:
         if xy:
             cdp = ph.new_cdp_session(pp)
             tp = [{'x': xy['x'], 'y': xy['y'], 'id': 1}]
+            # looked at inside the page, 250 ms after the touch lands: from out here a slow PC looks too late, after the long press
+            pp.evaluate('''() => { window.__early = 'not yet'; addEventListener('pointerdown', () => setTimeout(() => { window.__early = NAPKIN_DEBUG.prop(); }, 250), {capture: true, once: true}); }''')
             cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': tp})
-            pp.wait_for_timeout(250)
-            check(pp.evaluate('NAPKIN_DEBUG.prop()') is None, 'phone: a short touch does not pick yet')
+            check(wait_until(pp, 'window.__early !== "not yet"', 10) and pp.evaluate('window.__early') is None, 'phone: a short touch does not pick yet')
             pp.wait_for_timeout(600)
             cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
             pr = pp.evaluate('NAPKIN_DEBUG.prop()')
@@ -1886,7 +1887,7 @@ try:
         c2 = no_live_db(br.new_context(viewport={'width': 1000, 'height': 700}))
         sp = c2.new_page(); watch(sp, 'sw')
         sp.goto('http://localhost:%d/index.html' % PORT, wait_until='load')
-        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v16")', 20)
+        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v18")', 20)
         check(ok, 'service worker cached the app as napkin-v18')
         check(sp.evaluate('fetch("manifest.webmanifest").then(r => r.json()).then(m => m.display)') == 'fullscreen', 'manifest asks for full screen')
         # stale page fix: our page and code come network first (past the browser's HTTP cache), the cache only offline
