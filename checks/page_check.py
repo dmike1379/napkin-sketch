@@ -1741,7 +1741,7 @@ try:
         check(not pp.evaluate('NAPKIN_DEBUG.layout().pip'), 'phone: back to split view (%s)' % pp.evaluate('JSON.stringify(NAPKIN_DEBUG.layout())'))
         pp.tap('#halfChat'); pp.wait_for_timeout(200)
         pr, boxes = pp.locator('#right').bounding_box(), [pp.locator(s).bounding_box() for s in ('#cin', '#csend', '#half')]
-        check(all(b and b['x'] >= pr['x'] - 1 and b['x'] + b['width'] <= pr['x'] + pr['width'] + 1 and b['y'] >= pr['y'] - 1 and b['y'] + b['height'] <= pr['y'] + pr['height'] + 1 for b in boxes) and pp.locator('#clist').bounding_box()['height'] > 130,
+        check(all(b and b['x'] >= pr['x'] - 1 and b['x'] + b['width'] <= pr['x'] + pr['width'] + 1 and b['y'] >= pr['y'] - 1 and b['y'] + b['height'] <= pr['y'] + pr['height'] + 1 for b in boxes) and pp.locator('#clist').bounding_box()['height'] > pr['height'] - 125,
               'phone: the chat fills the lower half; the reply box and Send are on screen')
         pp.evaluate('document.getElementById("building").hidden = false'); ws = [pp.locator(s).bounding_box() for s in ('#cread', '#building', '#half')]
         check(not overlap(ws[0], ws[1]) and not overlap(ws[1], ws[2]) and not overlap(ws[0], ws[2]), 'phone: Read to me, the spinner and 3D | Chat fit side by side')
