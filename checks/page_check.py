@@ -640,6 +640,39 @@ try:
         check(not overlap(vb2, pg.locator('#chat').bounding_box()) and not overlap(vb2, pg.locator('#note').bounding_box()), 'the view cube still clears the chat (with the reply box) and the note')
         pg.evaluate('''(code) => window.__napkinFakeStore.client().ref('napkin/rooms/' + code).update({chat: null, wait: null})''', code)
 
+        log('4a5. read aloud: the speaker on a message, the "Read to me" switch')
+        pg.evaluate("""() => { window.__said = []; window.__cancels = 0; window.__hold = false;
+          SpeechSynthesis.prototype.speak = function (u) { window.__said.push(u.text); setTimeout(() => { u.onstart && u.onstart(); if (!window.__hold) u.onend && u.onend(); }, 10); };
+          SpeechSynthesis.prototype.cancel = function () { window.__cancels++; }; }""")
+        def tell(k, who, text, at, options=None):
+            pg.evaluate("""([code, k, who, text, at, options]) => { const m = {who, text, at: Date.now() + at}; if (options) m.options = options;
+              return window.__napkinFakeStore.client().ref('napkin/rooms/' + code).update({['chat/' + k]: m}); }""", [code, k, who, text, at, options])
+            wait_until(pg, '[...document.querySelectorAll("#clist li")].some(l => l.textContent.includes(%s))' % json.dumps(text), 5)
+        said = lambda: pg.evaluate('window.__said.splice(0)')
+        tell('cra1', 'Claude', 'Old line.', 1000); tell('cra2', 'Claude', 'Hi! What is your town called? \U0001F600', 2000)
+        pg.wait_for_timeout(200)
+        check(said() == [] and pg.is_visible('#cread'), 'switch off: nothing is read by itself')
+        check(pg.locator('#clist li.claude .csay').count() == 2 and pg.evaluate('NAPKIN_DEBUG.chat().items[0]') == 'Claude: Old line.', 'a speaker on each Claude message; the line text stays clean')
+        pg.click('#clist .csay[data-id="cra1"]')
+        check(said() == ['Old line.'], 'tapping a speaker reads that message')
+        pg.wait_for_timeout(100); pg.click('#cread'); got = said()
+        check(got == ['Hi!', 'What is your town called?'] and pg.get_attribute('#cread', 'aria-pressed') == 'true', 'switch on: the newest Claude line is read at once, by sentence, no emoji: %s' % got)
+        tell('cra3', 'Tester One', 'Sunny Town', 3000); tell('cra4', 'Claude', 'Got it - thinking...', 4000); tell('cra5', 'Claude', 'Great name! Pick one.', 5000, ['A park', 'A shop'])
+        pg.wait_for_timeout(200); got = said()
+        check(got == ['Great name!', 'Pick one.', 'A park, or A shop?'], 'a new Claude line is read with its choices; her own line and "Got it" are not: %s' % got)
+        tell('cra6', 'Tester One', 'ok', 6000); pg.wait_for_timeout(150)
+        check(said() == [], 'nothing is read twice')
+        pg.evaluate('window.__hold = true'); pg.click('#clist .csay[data-id="cra5"]'); wait_until(pg, 'document.querySelector(".csay.now")', 3)
+        check(pg.get_attribute('#clist .csay[data-id="cra5"]', 'aria-label') == 'Stop reading', 'while reading, the speaker turns into stop')
+        said(); pg.click('#clist .csay[data-id="cra5"]')
+        check(said() == [] and pg.locator('.csay.now').count() == 0, 'tapping it again stops')
+        cr, ca = pg.locator('#cread').bounding_box(), pg.locator('#carrow').bounding_box()
+        check(not overlap(cr, ca), 'the switch does not cover the chat title')
+        shot(pg, 'desk_2i_read_aloud')
+        pg.evaluate('window.__hold = false'); pg.click('#cread'); tell('cra7', 'Claude', 'Quiet now.', 7000); pg.wait_for_timeout(150)
+        check(said() == [], 'switch off again: quiet')
+        pg.evaluate('''(code) => window.__napkinFakeStore.client().ref('napkin/rooms/' + code).update({chat: null, wait: null})''', code)
+
         log('4b. red pen, Freeze and draw')
         pg.click('#red')
         x1, y1 = pad_xy(pg, 0.7, 0.2)
@@ -1854,7 +1887,7 @@ try:
         sp = c2.new_page(); watch(sp, 'sw')
         sp.goto('http://localhost:%d/index.html' % PORT, wait_until='load')
         ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v16")', 20)
-        check(ok, 'service worker cached the app as napkin-v16')
+        check(ok, 'service worker cached the app as napkin-v18')
         check(sp.evaluate('fetch("manifest.webmanifest").then(r => r.json()).then(m => m.display)') == 'fullscreen', 'manifest asks for full screen')
         # stale page fix: our page and code come network first (past the browser's HTTP cache), the cache only offline
         sp.reload(wait_until='load')
