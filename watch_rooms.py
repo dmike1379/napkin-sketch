@@ -140,7 +140,7 @@ class Watcher:
             key = safety.email_key(self.get('napkin/people/%s/em' % uid))
         except ValueError:
             return None
-        a = self.get('napkin/allow/' + key)
+        a = self.get('napkin/allow/' + urllib.parse.quote(key, safe=','))
         if not isinstance(a, dict) or a.get('on') is not True:
             return None
         return key, a.get('owner') is True
@@ -250,8 +250,10 @@ class Watcher:
 
     def save(self, code, n):
         r = self.get('napkin/rooms/%s/req/%d' % (code, n))
+        if r is None:      # a gap: the rules refused that one (two within 3 s). A request is written whole, so it is not just late.
+            return
         if not isinstance(r, dict):
-            raise ValueError('request %s %d is missing' % (code, n))
+            raise ValueError('request %s %d is not a record' % (code, n))
         who = self.sender(r)
         if not who:
             self.refused += 1

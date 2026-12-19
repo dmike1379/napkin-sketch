@@ -703,6 +703,11 @@ k.finish(part, __file__)
     big = bytearray(tiny_png()); big[16:20] = (90000).to_bytes(4, 'big')
     stub.tree['napkin']['req'] = {}; stub.add_request('BOMB', 1, png='data:image/png;base64,' + base64.b64encode(bytes(big)).decode()); rc, out = W()
     check('over the limit' in out and not ev(out), 'a picture that claims to be 90,000 px wide is refused')
+    stub.tree['napkin']['req'] = {}; ask_as('GAPS', 1, 'uidT'); ask_as('GAPS', 4, 'uidT')      # 2 and 3 were refused by the rules
+    import watch_rooms as wr, contextlib, io
+    w = wr.Watcher(stub.url, None, 10, FAKE_SECRET, acks=False); wr.INBOX = os.path.join(tmp, 'inbox_gap'); w.first = False; w.seen['GAPS'] = 0; buf = io.StringIO()
+    with contextlib.redirect_stdout(buf): w.poll()
+    check([l.split(' ')[:3] for l in ev(buf.getvalue())] == [['ASK', 'GAPS', '1'], ['ASK', 'GAPS', '4']] and w.errors == 0, 'a gap in the request numbers: no errors, the next request is served at once')
     # code from a room: a line break in the feature name used to end the comment in the new script, so the rest RAN on this PC
     reg_now = json.load(open(os.path.join(mdir, 'parts.json'), encoding='utf-8'))['TESTRB']
     marker = os.path.join(tmp, 'RAN.txt').replace('\\', '/')
