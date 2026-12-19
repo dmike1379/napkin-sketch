@@ -809,6 +809,18 @@ const tick = () => new Promise(r => setTimeout(r, 0));
 
   }
 
+  // eraser pieces (12/19)
+  { const ln = [[0, 0], [100, 0]];
+    check(N.strokeRub(ln, [50, 40], 10) === null, 'rub: a miss changes nothing');
+    check(JSON.stringify(N.strokeRub(ln, [50, 0], 10)) === '[[[0,0],[40,0]],[[60,0],[100,0]]]', 'rub: a hole of the eraser size');
+    check(N.strokeRub(ln, [50, 0], 80).length === 0, 'rub: all of a short line can go');
+    check(JSON.stringify(N.strokeRub([[0, 0], [50, 0], [100, 0]], [50, 0], 10)) === '[[[0,0],[40,0]],[[60,0],[100,0]]]', 'rub: over a corner point');
+    const X = [[[30, -9], [30, 9]], [[70, -9], [70, 9]]];
+    check(JSON.stringify(N.strokeTrim(ln, [50, 2], X)) === '[[[0,0],[30,0]],[[70,0],[100,0]]]', 'trim: between 2 crossings');
+    check(JSON.stringify(N.strokeTrim(ln, [90, 2], X)) === '[[[0,0],[70,0]]]', 'trim: the tail goes');
+    check(N.strokeTrim(ln, [50, 2], []).length === 0, 'trim: nothing crosses it, so the whole line goes');
+    const sq = [[0, 0], [100, 0], [100, 100], [0, 100], [0, 0]], cut = N.strokeTrim(sq, [5, 0], [[[50, -9], [50, 109]]]);
+    check(cut.length === 1 && cut[0][0][0] === 50 && cut[0][cut[0].length - 1][0] === 50 && cut[0].every(q => q[0] >= 50), 'trim: a loop loses one half, over its start point: ' + JSON.stringify(cut)); }
   console.log(pass + ' PASS, ' + fail + ' FAIL');
   console.log(fail ? 'FAILED ' + fail : 'ALL PASSED');
   console.log('DONE');

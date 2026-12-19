@@ -371,6 +371,28 @@
       if (n) { fresh(); ref.update(u); }
       return n;
     };
+    // the eraser took part of some lines: each line (or shape, which becomes plain lines) is replaced by the pieces left
+    // cut = { s: {id: [pts, ...]}, sh: {id: [pts, ...]} }; one write, and the pieces keep the line's time and color
+    R.cut = function (cut, layer) {
+      guard();
+      var u = {}, n = 0;
+      function swap(store, path, id, list) {
+        var o = store[id];
+        if (!o) return;
+        u[path + '/' + id] = null; n++;
+        list.forEach(function (pts) {
+          pts = N.thin(pts);
+          if (pts.length < 2) return;
+          var rec = { p: N.packPts(pts), t: o.t || Date.now() };
+          if (o.c === 'r') rec.c = 'r';
+          u[SP(layer) + '/' + ref.child(SP(layer)).push().key] = rec;
+        });
+      }
+      Object.keys(cut.s || {}).forEach(function (id) { swap(SS(layer), SP(layer), id, cut.s[id]); });
+      if (layer !== 'f') Object.keys(cut.sh || {}).forEach(function (id) { swap(R.shapes, 'sh', id, cut.sh[id]); });
+      if (n) { fresh(); ref.update(u); }
+      return n;
+    };
     R.undo = function (layer) {
       guard();
       var all = R.strokeList(layer).map(function (s) { return [SP(layer), s]; }).concat(R.labelList(layer).map(function (l) { return [LP(layer), l]; }));

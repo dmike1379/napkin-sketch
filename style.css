@@ -262,14 +262,14 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 @keyframes bspin { to { transform: rotate(360deg); } }
 
 /* "Dim" fly-out: pulls out along the bottom of the sketch pane (same look as the keypad); wraps on narrow screens */
-#dimbar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; display: flex; flex-wrap: wrap; gap: 5px; padding: 6px;
+#dimbar, #erasebar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; display: flex; flex-wrap: wrap; gap: 5px; padding: 6px;
   background: #2a2f36ee; border-top: 2px solid #2f7de1; animation: dimout .15s ease-out; }
-#dimbar button { font-size: 16px; padding: 8px 10px; min-height: 44px; flex: 1 1 auto; }
+#dimbar button, #erasebar button { font-size: 16px; padding: 8px 10px; min-height: 44px; flex: 1 1 auto; }
 #dimbar .short { display: none; }
 #dimclose { flex: 0 0 auto !important; }
 @keyframes dimout { from { transform: translateY(100%); } to { transform: none; } }
 @media (max-width: 700px) { #dimbar .long { display: none; } #dimbar .short { display: inline; } #dimbar button { font-size: 15px; padding: 6px 6px; min-width: 44px; } }
-#main.pip .small #dimbar, #main.pip .small #holebar { display: none; }
+#main.pip .small #dimbar, #main.pip .small #erasebar, #main.pip .small #holebar { display: none; }
 /* "Hole" fly-out: same look as Dim */
 #holebar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; display: flex; flex-wrap: wrap; gap: 5px; padding: 6px;
   background: #2a2f36ee; border-top: 2px solid #2f7de1; animation: dimout .15s ease-out; }

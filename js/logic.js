@@ -92,6 +92,64 @@
     return false;
   };
 
+  // ---------- eraser: rub out a spot, or trim a line back to what crosses it ----------
+  function lerp(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; }
+  function lineLen(pts) { var d = 0; for (var i = 1; i < pts.length; i++) d += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); return d; }
+  // the line without the part inside the circle (c, r): null = not touched, else the pieces left (may be none)
+  N.strokeRub = function (pts, c, r) {
+    var out = [], cur = [pts[0]], hit = false;
+    function close() { if (cur && cur.length > 1 && lineLen(cur) > 1) out.push(cur); cur = null; }
+    for (var i = 1; i < pts.length; i++) {
+      var a = pts[i - 1], b = pts[i], dx = b[0] - a[0], dy = b[1] - a[1], fx = a[0] - c[0], fy = a[1] - c[1];
+      var A = dx * dx + dy * dy, B = 2 * (fx * dx + fy * dy), C = fx * fx + fy * fy - r * r, D = B * B - 4 * A * C;
+      var t0 = 1, t1 = 1, inside = false;
+      if (A > 0 && D > 0) { var q = Math.sqrt(D); t0 = Math.max(0, (-B - q) / (2 * A)); t1 = Math.min(1, (-B + q) / (2 * A)); inside = t0 < t1; }
+      if (!inside) { if (A > 0) { if (!cur) cur = [a]; cur.push(b); } continue; }
+      hit = true;
+      if (t0 > 0) { if (!cur) cur = [a]; cur.push(lerp(a, b, t0)); }
+      close();
+      if (t1 < 1) cur = [lerp(a, b, t1), b];
+    }
+    close();
+    return hit ? out : null;
+  };
+  // where the line is crossed, as positions (segment number + fraction), by itself and by the other lines
+  function crossings(pts, others) {
+    var cuts = [];
+    function seg(i, p, q) {
+      var a = pts[i], b = pts[i + 1], rx = b[0] - a[0], ry = b[1] - a[1], sx = q[0] - p[0], sy = q[1] - p[1], d = rx * sy - ry * sx;
+      if (Math.abs(d) < 1e-9) return;
+      var t = ((p[0] - a[0]) * sy - (p[1] - a[1]) * sx) / d, u = ((p[0] - a[0]) * ry - (p[1] - a[1]) * rx) / d;
+      if (t >= 0 && t <= 1 && u >= 0 && u <= 1) cuts.push(i + t);
+    }
+    for (var i = 0; i + 1 < pts.length; i++) {
+      for (var j = 0; j + 1 < pts.length; j++) if (Math.abs(i - j) > 1 && !(Math.min(i, j) === 0 && Math.max(i, j) === pts.length - 2)) seg(i, pts[j], pts[j + 1]);
+      others.forEach(function (o) { for (var k = 0; k + 1 < o.length; k++) seg(i, o[k], o[k + 1]); });
+    }
+    return cuts.sort(function (x, y) { return x - y; });
+  }
+  function between(pts, a, b) {
+    var at = function (t) { var i = Math.min(Math.floor(t), pts.length - 2); return lerp(pts[i], pts[i + 1], t - i); }, out = [at(a)];
+    for (var i = Math.floor(a) + 1; i < b; i++) out.push(pts[i]);
+    out.push(at(b));
+    return out;
+  }
+  // trim at p: the part of the line around p goes, back to the nearest crossing on each side (or the end). Returns the pieces left.
+  N.strokeTrim = function (pts, p, others) {
+    var best = 1e18, at = 0, last = pts.length - 1;
+    for (var i = 0; i < last; i++) {
+      var a = pts[i], b = pts[i + 1], dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy;
+      var t = L ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L)) : 0, q = lerp(a, b, t), d = Math.hypot(p[0] - q[0], p[1] - q[1]);
+      if (d < best) { best = d; at = i + t; }
+    }
+    var cuts = crossings(pts, others), lo = null, hi = null;
+    cuts.forEach(function (c) { if (c <= at) lo = c; else if (hi === null) hi = c; });
+    var out = [], loop = last > 2 && Math.hypot(pts[0][0] - pts[last][0], pts[0][1] - pts[last][1]) < 0.02 * lineLen(pts) + 1;
+    if (loop && cuts.length && (lo === null || hi === null)) out = [between(pts, hi === null ? cuts[0] : hi, lo === null ? cuts[cuts.length - 1] : lo)];   // the start of a loop is not an end
+    else { if (lo !== null) out.push(between(pts, 0, lo)); if (hi !== null) out.push(between(pts, hi, last)); }
+    return out.filter(function (x) { return lineLen(x) > 1; });
+  };
+
   // ---------- sketch -> 3D spec (the raw gray version) ----------
   // strokes: list of point lists (sketch px). Closed-ish loops become plates; loops inside a plate become holes.
   N.sketchToSpec = function (strokes, depth) {

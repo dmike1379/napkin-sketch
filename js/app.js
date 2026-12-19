@@ -523,6 +523,8 @@ $('roomChip').onclick = async () => {
 // sketch pad (v1, with strokes and labels kept in the room)
 // =====================================================================
 const pad = $('pad'), ctx = pad.getContext('2d');
+// eraser: 'r' rub out what is under the pen, 't' trim to the nearest crossing, 'w' the whole line. rub = the touch in progress
+let eraseKind = 'r', rub = null;
 let drag = null, moving = false, cur = null, erasing = false, typing = false, typed = '', holeDraft = null;
 let scaling = null;                                 // "Set scale": {pts: [[x, y], ...]} while picking 2 points
 let penColor = 'k';                                // 'k' black, 'r' red (redline: "change this")
@@ -547,7 +549,9 @@ const layer = () => (room && room.frozen ? 'f' : 's');
 const INK = { k: '#111', r: '#d0021b' }, TEXT = { k: '#0a3d91', r: '#d0021b' };
 function strokes() {
   if (!room) return [];
-  return room.strokeList(layer()).map(s => (drag && drag.kind === 's' && drag.id === s.id) ? Object.assign({}, s, { pts: drag.pts }) : s);
+  const S = room.strokeList(layer()).map(s => (drag && drag.kind === 's' && drag.id === s.id) ? Object.assign({}, s, { pts: drag.pts }) : s);
+  if (!rub || rub.layer !== layer()) return S;
+  return S.filter(s => !rub.s[s.id]).concat(...['s', 'sh'].map(k => Object.keys(rub[k]).map(id => rub[k][id].map((pts, i) => ({ id: id + '~' + i, pts, c: rub.c[id], t: 0 })))).flat());   // being rubbed out
 }
 function labels() {
   if (!room) return [];
@@ -564,7 +568,7 @@ function dims() {
 }
 function shapes() {
   if (!room || layer() !== 's') return [];
-  return room.shapeList().map(x => (drag && drag.kind === 'sh' && drag.id === x.id) ? Object.assign({}, x, { p: drag.p }) : x);
+  return room.shapeList().filter(x => !(rub && rub.sh[x.id])).map(x => (drag && drag.kind === 'sh' && drag.id === x.id) ? Object.assign({}, x, { p: drag.p }) : x);
 }
 // the frozen still as a picture (loaded once per still)
 let stillImg = null, stillSrc = null;
@@ -719,6 +723,52 @@ function eraseAt(p) {
   const shIds = shapes().filter(x => N.shapeHit(x, p, v.s)).map(x => x.id);
   if (sIds.length || lIds.length || dIds.length || shIds.length) room.erase(sIds, lIds, layer(), dIds, [], shIds);
 }
+const RUB_R = 11;   // rub-out radius on the screen, so zooming in makes it finer
+function rubAt(p) {
+  const r = RUB_R / v.s, take = (k, o, pts) => {
+    let any = false; const left = (rub[k][o.id] || [pts]).flatMap(q => { const x = N.strokeRub(q, p, r); if (x) any = true; return x || [q]; });
+    if (any) { rub[k][o.id] = left; rub.c[o.id] = o.c; } };
+  room.strokeList(rub.layer).forEach(s => take('s', s, s.pts));
+  if (rub.layer === 's') room.shapeList().forEach(x => take('sh', x, N.shapePts(x)));
+}
+function trimAt(p) {
+  const S = hitStroke(p), X = !S && hitShape(p), o = S || X;
+  if (!o) return;
+  const others = strokes().filter(s => s !== S).map(s => s.pts).concat(shapes().filter(x => x.id !== o.id).map(x => N.shapePts(x)));
+  room.cut({ [S ? 's' : 'sh']: { [o.id]: N.strokeTrim(S ? S.pts : N.shapePts(X), p, others) } }, layer());
+}
+function rubStart(e) { const p = toWorld(e); rub = { id: e.pointerId, p0: p, last: p, sx: e.clientX, sy: e.clientY, going: false, layer: layer(), s: {}, sh: {}, c: {} }; }
+// nothing happens until the pen moves or lifts, so the first finger of a two-finger zoom erases nothing
+function rubMove(e) {
+  const p = toWorld(e);
+  if (!rub.going && Math.hypot(e.clientX - rub.sx, e.clientY - rub.sy) < 4) return;
+  rub.going = true;
+  if (eraseKind === 'w') eraseAt(p);
+  else if (eraseKind === 'r' && room.canDraw() && rub.layer === layer()) {
+    const n = Math.max(1, Math.ceil(Math.hypot(p[0] - rub.last[0], p[1] - rub.last[1]) * v.s / (RUB_R / 2)));
+    for (let i = 0; i <= n; i++) rubAt([rub.last[0] + (p[0] - rub.last[0]) * i / n, rub.last[1] + (p[1] - rub.last[1]) * i / n]);
+    redraw();
+  }
+  rub.last = p;
+}
+function rubEnd(e) {
+  const r = rub;
+  try {
+    if (e.type === 'pointerup' && room && room.canDraw() && r.layer === layer()) {
+      const p = r.p0, one = hitHole(p) || hitLabel(p) || hitDim(p, true);
+      if (r.going) { if (eraseKind === 'r') room.cut({ s: r.s, sh: r.sh }, r.layer); else if (eraseKind === 't') trimAt(toWorld(e)); }
+      else if (eraseKind === 'w' || one) eraseOne(p, eraseKind !== 'w');   // a tap on text, a hole or a size takes it away in every mode
+      else if (eraseKind === 't') trimAt(p);
+      else { rubAt(p); room.cut({ s: r.s, sh: r.sh }, r.layer); }
+    }
+  } catch (err) { /* lost the pen */ }
+  rub = null; redraw();
+}
+function eraseOne(p, single) {
+  if (!single) { eraseAt(p); return; }
+  const h = hitHole(p), L = !h && hitLabel(p), d = !h && !L && hitDim(p, true);
+  room.erase([], L ? [L.id] : [], layer(), d ? [d.id] : [], h ? [h.id] : []);
+}
 // one finger / pen / mouse = draw or erase (pen holder) or look around (others); two fingers = pinch zoom + pan; wheel = zoom
 const ptrs = new Map(); let pinch = null, pan = null;
 function pinchState() { const [a, b] = [...ptrs.values()]; const r = pad.getBoundingClientRect();
@@ -727,7 +777,7 @@ pad.addEventListener('pointerdown', e => {
   if (!room) return;
   try { pad.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ }
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (ptrs.size === 2) { cur = null; drag = null; pan = null; dimDraft = null; holeDraft = null; shapeDraft = null; if (scaling) scaling.down = null; pinch = pinchState(); redraw(); return; }
+  if (ptrs.size === 2) { cur = null; drag = null; pan = null; dimDraft = null; holeDraft = null; shapeDraft = null; rub = null; if (scaling) scaling.down = null; pinch = pinchState(); redraw(); return; }
   if (ptrs.size > 2 || e.button === 2) return;
   // Hand, a viewer, or the sketch is the small picture-in-picture window: look around only (pan; two fingers / wheel zoom), no ink, no tools
   if (!room.canDraw() || e.button === 1 || handing || $('left').classList.contains('small')) { pan = { x: e.clientX, y: e.clientY }; return; }
@@ -752,7 +802,7 @@ pad.addEventListener('pointerdown', e => {
     if (typed.trim()) { const [x, y] = toWorld(e); room.addLabel(typed, x, y, 24 / v.s, penColor, layer()); typed = ''; showTyped(); }
     return;
   }
-  if (erasing) eraseAt(toWorld(e)); else cur = [toWorld(e)];
+  if (erasing) rubStart(e); else cur = [toWorld(e)];
   if (cur) cur.sx = e.clientX, cur.sy = e.clientY;
 });
 pad.addEventListener('pointermove', e => {
@@ -775,7 +825,7 @@ pad.addEventListener('pointermove', e => {
     else for (const q of drag.pts) { q[0] += dx; q[1] += dy; }
     redraw(); return; }
   if (ptrs.size !== 1 || typing || moving) return;
-  if (erasing) { eraseAt(toWorld(e)); return; }
+  if (erasing) { if (rub && rub.id === e.pointerId) rubMove(e); return; }
   if (cur) { cur.push(toWorld(e)); redraw(); }
 });
 function scaleTap(p) {
@@ -788,6 +838,7 @@ function scaleTap(p) {
 const end = e => {
   if (scaling && scaling.down && scaling.down.id === e.pointerId) { const d = scaling.down; scaling.down = null; if (e.type === 'pointerup' && scaling.pts.length < 2) scaleTap(d.p); }
   ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = null; pan = null;
+  if (rub && rub.id === e.pointerId) rubEnd(e);
   if (holeDraft && holeDraft.id === e.pointerId) { const hd = holeDraft; holeDraft = null;
     if (e.type === 'pointerup' && room && room.canDraw() && Math.hypot(e.clientX - hd.sx, e.clientY - hd.sy) < 12) holeTap(hd.p0); }
   if (dimDraft && dimDraft.id === e.pointerId) { const dd = dimDraft; dimDraft = null; if (e.type === 'pointerup' && room && room.canDraw()) dimUp(dd, toWorld(e)); }
@@ -820,7 +871,7 @@ pad.addEventListener('wheel', e => { e.preventDefault(); const r = pad.getBoundi
 pad.addEventListener('contextmenu', e => e.preventDefault());
 
 function setMode(m, quiet) {
-  erasing = m === 'erase'; typing = m === 'type'; moving = m === 'move';
+  erasing = m === 'erase'; rub = null; $('erasebar').hidden = !erasing; typing = m === 'type'; moving = m === 'move';
   shaping = m === 'shape'; handing = m === 'hand'; shapeDraft = null;
   dimming = m === 'dim'; dimDraft = null; dimPick = null; dimEdit = null;
   $('dimbar').hidden = !dimming; $('dim').classList.toggle('go', dimming);
@@ -842,8 +893,9 @@ function setMode(m, quiet) {
   if (handing) { if (!quiet) status('Hand: one finger moves the sketch, two fingers zoom. No ink. Tap a pencil or a shape to draw again.'); return; }
   if (dimming) { refreshDimBar(); if (!quiet) status(DIM_HINT[dimKind]); return; }
   if (holing) { if (!quiet) status(holeHint()); return; }
-  if (!quiet) status(scaling ? 'Set scale: tap 2 points on the drawing whose real distance you know.' : erasing ? 'Eraser: touch any line or text to remove it.' : typing ? 'Type: enter text, tap the sketch to place it. Drag any text to move it.' : moving ? 'Move: drag any line, shape or text.' : 'Draw mode.');
+  if (!quiet) status(scaling ? 'Set scale: tap 2 points on the drawing whose real distance you know.' : erasing ? ERASE_HINT[eraseKind] : typing ? 'Type: enter text, tap the sketch to place it. Drag any text to move it.' : moving ? 'Move: drag any line, shape or text.' : 'Draw mode.');
 }
+const ERASE_HINT = { r: 'Rub out: only what is under the pen goes. Zoom in for a finer eraser.', t: 'Trim: tap a piece of a line. It goes back to the nearest line that crosses it.', w: 'Whole line: touch a line and all of it goes.' };
 const SHAPE_HINT = { l: 'Line: drag from one end to the other.', r: 'Rectangle: drag from one corner to the opposite corner.', c: 'Circle: drag from the center out.' };
 const padCursor = () => room && !room.canDraw() ? 'grab' : handing ? 'grab' : erasing ? 'cell' : typing ? 'text' : moving ? 'move' : 'crosshair';
 // the pen section: which pencil, shape or Hand is on; Snap / Freeform; in | mm
@@ -911,6 +963,12 @@ const DIM_HINT = {
   g: 'Dim (Angle): tap 2 lines, or tap 3 points (the corner first).'
 };
 function refreshDimBar() { for (const b of $('dimbar').querySelectorAll('button[data-dk]')) b.classList.toggle('go', b.dataset.dk === dimKind); }
+$('erasebar').addEventListener('click', e => {
+  const b = e.target.closest('button[data-ek]'); if (!b) return;
+  eraseKind = b.dataset.ek;
+  for (const x of $('erasebar').querySelectorAll('button')) x.classList.toggle('go', x === b);
+  status(ERASE_HINT[eraseKind]);
+});
 $('dimbar').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.dk) { dimKind = b.dataset.dk; dimPick = null; refreshDimBar(); status(DIM_HINT[dimKind]); redraw(); }
