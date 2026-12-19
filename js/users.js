@@ -1,67 +1,46 @@
-/* Napkin Sketch - users.js (N-56: sign-in and history)
-   A light sign-in: a name and a 4-6 digit PIN. This is a convenience lock for a demo, not security: the record
-   (with a salted SHA-256 of the PIN, never the PIN) can be read by anyone who knows the name.
+/* Napkin Sketch - users.js (the signed-in person, recent parts, history)
+   Sign-in is Google (Firebase Auth, set up in app.js). WHO may use the app is decided by the database rules, not here:
+   only people on the list napkin/allow (kept by Mike with napkin_admin.py) can read or write anything.
    Works with the same database object as room.js (the real Firebase "compat" one, or the test fake).
 
    Layout (all small):
-     napkin/users/<key>   {name, salt, pinHash, created, prefs: {}, rooms: {<CODE>: {name, last}}}
-                           key = the name in lower case, safe characters only (N.userKey)
-     napkin/rooms/<CODE>/mb/<key>  {n, at}   members: every signed-in person who was ever in the room (kept on
-                           Leave and Start over), so everyone sees who else worked on a part.
+     napkin/people/<uid>  {em, name, created, prefs: {}, rooms: {<CODE>: {name, last}}}
+                           only that person can read it; em = their verified email (the rules check it), so the home PC can look a
+                           sender up on the list
+     napkin/rooms/<CODE>/mb/<uid>  {n, at}   members: every person who was ever in the room (kept on Leave and Start over).
    History reads only rooms/<CODE>/mb and rooms/<CODE>/model/name, never a whole room (it can hold big pictures).
-   If the database rules do not allow napkin/users, every call here rejects (or resolves empty) and the page
-   falls back to a name-only join ("History unavailable"). */
+   Someone who is not on the list gets "permission denied" from every call here; the page then shows "Ask Mike to add you". */
 (function (G) {
   'use strict';
   var N = G.NAPKIN = G.NAPKIN || (typeof require === 'function' ? require('./logic.js') : {});
-  var USERS = 'napkin/users/';
+  var USERS = 'napkin/people/';
   var ROOMS = 'napkin/rooms/';
   N.HISTORY_MAX = 100;        // rooms kept per person (oldest dropped)
   N.RECENT_N = 6;
 
-  // "Pat Lee" -> "pat_lee"; '' when nothing usable is left
-  N.userKey = function (name) {
-    return String(N.cleanName(name) || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 20);
-  };
-  N.validPin = function (pin) { return /^[0-9]{4,6}$/.test(String(pin || '')); };
-  N.newSalt = function () {
-    var a = new Uint8Array(16), c = G.crypto;
-    if (c && c.getRandomValues) c.getRandomValues(a); else for (var i = 0; i < 16; i++) a[i] = Math.floor(Math.random() * 256);
-    return Array.prototype.map.call(a, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
-  };
-  // SHA-256 of "<salt>:<pin>" as 64 hex characters (SubtleCrypto; needs https or localhost in a browser)
-  N.hashPin = function (pin, salt) {
-    var c = G.crypto;
-    if (!c || !c.subtle || typeof TextEncoder === 'undefined') return Promise.reject(new Error('nocrypto'));
-    return c.subtle.digest('SHA-256', new TextEncoder().encode(String(salt) + ':' + String(pin))).then(function (buf) {
-      return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
-    });
+  // the name shown to others: the Google name, cleaned (max 20). "Claude" is kept for Claude's own messages.
+  N.personName = function (displayName) {
+    var n = N.cleanName(displayName);
+    return !n || /claude/i.test(n) ? 'Guest' : n;
   };
   function isDenied(e) { return /permission|denied/i.test(String(e && (e.code || e.message) || e)); }
   N.isDenied = isDenied;
 
-  // Sign in, or make the account the first time. Resolves {key, name, created: bool}.
-  // Rejects: 'noname', 'pin' (not 4-6 digits), 'badpin' (wrong PIN), 'nocrypto', or the database error (permission).
-  N.signIn = function (db, name, pin) {
-    name = N.cleanName(name);
-    var key = N.userKey(name);
-    if (!key) return Promise.reject(new Error('noname'));
-    if (!N.validPin(pin)) return Promise.reject(new Error('pin'));
-    var salt = N.newSalt(), made = false;
-    return N.hashPin(pin, salt).then(function (hash) {
-      // create-if-absent: the hash is ready before the transaction (SubtleCrypto is async)
-      return db.ref(USERS + key).transaction(function (cur) {
-        if (cur) { made = false; return; }   // already there: leave it, check the PIN below
-        made = true;
-        return { name: name, salt: salt, pinHash: hash, created: Date.now() };   // a plain number: server time markers inside a transaction are avoided
-      });
-    }).then(function (r) {
-      var rec = r && r.snapshot ? r.snapshot.val() : null;
-      if (!rec || typeof rec.salt !== 'string' || typeof rec.pinHash !== 'string') throw new Error('broken');
-      if (r.committed && made) return { key: key, name: rec.name || name, created: true };
-      return N.hashPin(pin, rec.salt).then(function (h) {
-        if (h !== rec.pinHash) throw new Error('badpin');
-        return { key: key, name: rec.name || name, created: false };
+  // After Google sign-in: read my record, or make it the first time. g = {uid, email, name} from Google.
+  // Resolves {key: uid, name, rec, created: bool}. Rejects with a permission error when the person is not on Mike's list.
+  N.openPerson = function (db, g) {
+    var me = db.ref(USERS + g.uid), em = String(g.email || '').toLowerCase(), name = N.personName(g.name);
+    return me.once('value').then(function (sn) {
+      var rec = sn.val();
+      if (!rec) {
+        rec = { em: em, name: name, created: Date.now() };
+        return Promise.resolve(me.set(rec)).then(function () { return { key: g.uid, name: name, rec: rec, created: true }; });
+      }
+      // the Google name or address changed: keep my record the same (requests must carry the recorded name)
+      var same = rec.name === name && rec.em === em;
+      return Promise.resolve(same ? null : me.update({ em: em, name: name })).then(function () {
+        rec.name = name; rec.em = em;
+        return { key: g.uid, name: name, rec: rec, created: false };
       });
     });
   };
@@ -72,7 +51,7 @@
   };
 
   // "I was in this room": my history gets the room, the room's member list gets me. Two separate writes:
-  // the room write works even when napkin/users is not allowed. partName: the model's name, if any.
+  // one failing does not stop the other. partName: the model's name, if any.
   N.noteRoom = function (db, user, code, partName, TS) {
     var at = TS !== undefined ? TS : Date.now();
     var mine = { last: at };
@@ -113,7 +92,8 @@
       var mb = db.ref(ROOMS + r.code + '/mb').once('value').then(function (sn) { return sn.val() || {}; }, function () { return {}; });
       var nm = db.ref(ROOMS + r.code + '/model/name').once('value').then(function (sn) { return sn.val(); }, function () { return null; });
       return Promise.all([mb, nm]).then(function (x) {
-        var people = Object.keys(x[0]).map(function (k) { return N.cleanName(x[0][k] && x[0][k].n) || k; }).sort();
+        var people = Object.keys(x[0]).map(function (k) { return N.cleanName(x[0][k] && x[0][k].n) || '?'; }).sort()
+          .filter(function (n, i, all) { return i === 0 || all[i - 1] !== n; });   // two tabs or two people with one name
         return { code: r.code, name: (typeof x[1] === 'string' && x[1]) || r.name || '', last: r.last, people: people };
       });
     }));

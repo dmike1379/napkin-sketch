@@ -26,20 +26,20 @@ input { font-size: 18px; padding: 6px; border-radius: 6px; border: 0; }
 /* N-56: sign in, recent parts, history */
 #start { overflow-y: auto; align-items: safe center; }
 #start.signed .guest { display: none !important; }
-#signin, #home { display: flex; flex-direction: column; gap: 10px; }
-#siPin { -webkit-text-security: disc; text-security: disc; letter-spacing: 2px; }
-#siPin:placeholder-shown { letter-spacing: normal; }
-#siPin { letter-spacing: 6px; font-family: Consolas, monospace; }
-#siPin::placeholder { letter-spacing: normal; font-family: Segoe UI, system-ui, sans-serif; }
+#signin, #home, #noaccess { display: flex; flex-direction: column; gap: 10px; }
 #siMsg, #hmsg { min-height: 20px; color: #aab4c0; font-size: 16px; }
 #siMsg.bad, #hmsg.bad { color: #ffb37a; }
+#appHint { color: #aab4c0; font-size: 15px; }
+#start #gBtn { display: flex; align-items: center; justify-content: center; gap: 12px; background: #fff; color: #1f1f1f; }
+#noaccess p { margin: 0; font-size: 18px; }
+#noaccess #naMail { font-size: 20px; color: #9fd3ff; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .hrow { align-items: center; justify-content: space-between; }
 #hello { font-size: 20px; color: #9fd3ff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #start button.big { font-size: 26px; padding: 18px; }
 /* nothing on the start page runs past its button or the card (a long part name wraps; Back to wraps, smaller text) */
 #start button { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
 #start #reopen { font-size: 19px; padding: 12px 14px; line-height: 1.25; }
-#start .card, #start #home, #start #signin { min-width: 0; }
+#start .card, #start #home, #start #signin, #start #noaccess { min-width: 0; }
 #recent li .rn, #recent li .rm, #hlist li .rn, #hlist li .rm { overflow-wrap: anywhere; }
 #start #soBtn, #start #hclose { font-size: 16px; padding: 8px 12px; }
 .rtitle { color: #aab4c0; font-size: 15px; margin-bottom: 4px; }

@@ -57,7 +57,7 @@
     if (s.type === 'child_changed') { for (k in b) if (k in a && JSON.stringify(a[k]) !== JSON.stringify(b[k])) s.fn(snap(k, b[k])); }
   };
   FakeStore.prototype.client = function () { return new FakeClient(this); };
-  // tests: paths the "rules" refuse (store.deny = ['napkin/users'], or the page global __napkinFakeDeny)
+  // tests: paths the "rules" refuse (store.deny = ['napkin'], or the page global __napkinFakeDeny)
   FakeStore.prototype.denied = function (path) {
     var list = this.deny || G.__napkinFakeDeny || [];
     return list.some(function (p) { return path === p || path.indexOf(p + '/') === 0; });
@@ -121,7 +121,26 @@
     return Promise.resolve({ committed: true, snapshot: snap(self.key, clone(self.c.store.get(self.path))) });
   };
 
+  // a stand-in for Google sign-in (same calls app.js uses). The "Google account" is window.__napkinFakeGoogle = {uid, email, name}.
+  function FakeAuth(tab) {
+    this.tab = tab || null; this.subs = []; this.user = null;
+    try { this.user = JSON.parse((tab && tab.getItem('napkin_fake_user')) || 'null'); } catch (e) { /* ignore */ }
+  }
+  FakeAuth.prototype._set = function (u) {
+    this.user = u;
+    try { if (this.tab) { if (u) this.tab.setItem('napkin_fake_user', JSON.stringify(u)); else this.tab.removeItem('napkin_fake_user'); } } catch (e) { /* ignore */ }
+    this.subs.forEach(function (f) { f(u); });
+  };
+  FakeAuth.prototype.onUser = function (f) { var self = this; this.subs.push(f); Promise.resolve().then(function () { f(self.user); }); };
+  FakeAuth.prototype.signIn = function () {
+    if (G.__napkinFakeAuthError) { var e = new Error(G.__napkinFakeAuthError); e.code = G.__napkinFakeAuthError; return Promise.reject(e); }
+    this._set(G.__napkinFakeGoogle || { uid: 'uTest', email: 'test@example.com', name: 'Test Person' });
+    return Promise.resolve();
+  };
+  FakeAuth.prototype.signOut = function () { this._set(null); return Promise.resolve(); };
+
   N.FakeStore = FakeStore;
+  N.FakeAuth = FakeAuth;
   N.FAKE_TS = TS_MARK;
   if (typeof module !== 'undefined' && module.exports) module.exports = N;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

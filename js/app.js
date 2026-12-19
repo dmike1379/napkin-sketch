@@ -22,7 +22,7 @@ const NAME_KEY = 'napkin_name';
 let room = null;                                   // the shared room once joined
 
 // =====================================================================
-// start screen: an account is required (sign in with name + PIN) to Start or Join a room.
+// start screen: Google sign-in is required to Start or Join a room, and the person must be on Mike's list.
 // A ?room=CODE link goes to sign-in first, then straight into that room.
 // =====================================================================
 const codeIn = $('code');
@@ -35,9 +35,11 @@ function refreshStart() {
 codeIn.addEventListener('input', () => { codeIn.value = N.cleanCode(codeIn.value).slice(0, 16); refreshStart(); });
 codeIn.addEventListener('keydown', e => { if (e.key === 'Enter' && !$('joinBtn').disabled) $('joinBtn').click(); });
 
-// the database: real Firebase (loaded only when needed) or the test fake
+// the database and the sign-in: real Firebase or the test fakes. Loaded when the page opens, because the Google window may
+// only open straight from the tap (a browser blocks it after a wait).
 const SDK = 'https://www.gstatic.com/firebasejs/10.12.2/';
 let dbPromise = null;
+let auth = null;                                   // {onUser(fn), signIn(), signOut()} once loaded
 function addScript(src) {
   return new Promise((ok, bad) => { const s = document.createElement('script'); s.src = src; s.async = false;
     s.onload = () => ok(); s.onerror = () => bad(new Error('load ' + src)); document.head.appendChild(s); });
@@ -54,51 +56,63 @@ function getDb() {
           addEventListener('pagehide', () => { try { tabStore.setItem('napkin_fake_data', JSON.stringify(window.__napkinFakeStore.data)); } catch (e) { /* ignore */ } });
         }
       }
+      auth = new N.FakeAuth(params.get('fakekeep') === '1' ? tabStore : null);
       return { db: window.__napkinFakeStore.client(), TS: N.FAKE_TS };
     });
   } else {
-    dbPromise = (window.firebase && window.firebase.database ? Promise.resolve() :
-      addScript(SDK + 'firebase-app-compat.js').then(() => addScript(SDK + 'firebase-database-compat.js')))
+    dbPromise = (window.firebase && window.firebase.database && window.firebase.auth ? Promise.resolve() :
+      addScript(SDK + 'firebase-app-compat.js').then(() => addScript(SDK + 'firebase-auth-compat.js')).then(() => addScript(SDK + 'firebase-database-compat.js')))
       .then(() => {
         const cfg = window.FAMILY_GAMES_FIREBASE;
         if (!cfg) throw new Error('no config');
         let app; try { app = firebase.app('napkin'); } catch (e) { app = firebase.initializeApp(cfg, 'napkin'); }
+        auth = googleAuth(app.auth());
         return { db: app.database(), TS: firebase.database.ServerValue.TIMESTAMP };
       });
   }
   dbPromise.catch(() => { dbPromise = null; });
   return dbPromise;
 }
+// Google sign-in in a popup window, on every device. Not the redirect way: the page is on github.io and Firebase's sign-in page is
+// on firebaseapp.com, and today's browsers do not let those two share storage, so a redirect comes back signed out.
+// The sign-in is remembered on the device (Firebase keeps it) until Sign out.
+function googleAuth(fa) {
+  const google = new firebase.auth.GoogleAuthProvider();
+  google.setCustomParameters({ prompt: 'select_account' });
+  return {
+    onUser: f => fa.onAuthStateChanged(u => f(u ? { uid: u.uid, email: u.email || '', name: u.displayName || '' } : null)),
+    signIn: () => fa.signInWithPopup(google),
+    signOut: () => fa.signOut()
+  };
+}
 function withTimeout(p, ms) { return Promise.race([p, new Promise((_, bad) => setTimeout(() => bad(new Error('timeout')), ms))]); }
 
 // =====================================================================
-// N-56: sign in (name + PIN), recent parts, history. A convenience lock, not security (see js/users.js).
-// If the database rules do not allow napkin/users, sign-in is refused with a clear message (accounts are required, no guest way in);
-// a device signed in earlier keeps working under its name ("History unavailable").
+// Sign in with Google, recent parts, history. The page only shows the right screen; the database rules do the locking:
+// someone who is not on Mike's list can read and write nothing, whatever the page does.
 // =====================================================================
-const USER_KEY = 'napkin_user';
-let user = null;                 // {key, name} when signed in on this device
+const APP_MODE = (() => { try { return matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches || navigator.standalone === true; } catch (e) { return false; } })();
+let google = null;               // {uid, email, name} of the Google account signed in on this device (maybe not on the list)
+let user = null;                 // {key: uid, name} once the database let them in
 let userRec = null;              // the loaded record (rooms, prefs), or null
 let historyOk = true;
 let histList = [];
-const siName = $('siName'), siPin = $('siPin');
+let gate = 'wait';               // wait (loading or checking) | out (signed out) | no (not on the list) | fail (no internet) | in
+try { if (store) store.removeItem('napkin_user'); } catch (e) { /* the old name + PIN sign-in */ }
 function siMsg(t, bad) { $('siMsg').textContent = t; $('siMsg').classList.toggle('bad', !!bad); }
 function hMsg(t, bad) { $('hmsg').textContent = t; $('hmsg').classList.toggle('bad', !!bad); }
-function refreshSignIn() { $('siBtn').disabled = !N.userKey(siName.value) || !N.validPin(siPin.value); }
-siName.value = ''; siPin.value = '';   // never a value the browser restored on reopen
-window.addEventListener('pageshow', e => { if (e.persisted && !user) { siName.value = ''; siPin.value = ''; refreshSignIn(); } });
-siName.addEventListener('input', refreshSignIn);
-siPin.addEventListener('input', () => { siPin.value = siPin.value.replace(/[^0-9]/g, '').slice(0, 6); refreshSignIn(); });
-siPin.addEventListener('keydown', e => { if (e.key === 'Enter' && !$('siBtn').disabled) $('siBtn').click(); });
-siName.addEventListener('keydown', e => { if (e.key === 'Enter') siPin.focus(); });
-try { const u = JSON.parse((store && store.getItem(USER_KEY)) || 'null'); if (u && u.key && u.name) user = { key: String(u.key), name: N.cleanName(u.name) }; } catch (e) { /* ignore */ }
-function saveUser() { try { if (store) { if (user) store.setItem(USER_KEY, JSON.stringify(user)); else store.removeItem(USER_KEY); } } catch (e) { /* ignore */ } }
-function showHome() {
+function showHome(g) {
+  if (g) gate = g;
   $('start').classList.toggle('signed', !!user);
-  $('signin').hidden = !!user; $('home').hidden = !user;
+  $('home').hidden = gate !== 'in'; $('noaccess').hidden = gate !== 'no'; $('signin').hidden = gate === 'in' || gate === 'no';
+  $('gBtn').hidden = gate === 'fail'; $('retryBtn').hidden = gate !== 'fail'; $('gBtn').disabled = gate !== 'out';
   if (user) $('hello').textContent = 'Signed in as ' + user.name;
-  else if (wantRoom && !$('siMsg').classList.contains('bad')) siMsg('Sign in to join room ' + wantRoom + '.');
-  refreshStart(); refreshSignIn();
+  if (gate === 'no') $('naMail').textContent = google ? google.email : '';
+  if (gate === 'wait') siMsg('One moment...');
+  else if (gate === 'fail') siMsg('Could not reach the server. Check the internet.', true);
+  else if (gate === 'out' && !$('siMsg').classList.contains('bad')) siMsg(wantRoom ? 'Sign in to join room ' + wantRoom + '.' : '');
+  $('appHint').hidden = !(APP_MODE && gate === 'out');
+  refreshStart();
 }
 // a ?room=CODE link: once signed in, straight into that room (once)
 function goWanted() {
@@ -107,11 +121,8 @@ function goWanted() {
   codeIn.value = c; refreshStart(); enter('join');
   return true;
 }
-function noHistory() {
-  historyOk = false; userRec = null;
-  $('recentBox').hidden = true; $('histBtn').disabled = true;
-  hMsg('History unavailable (sign-in is not switched on yet). You can still start and join rooms.', true);
-}
+// the list said no (never added, or taken off it)
+function notOnList() { user = null; userRec = null; prefsReady = false; $('history').hidden = true; showHome('no'); }
 function itemButton(r, meta) {
   const li = document.createElement('li'), b = document.createElement('button'), a = document.createElement('span'), m = document.createElement('span');
   b.type = 'button'; b.dataset.code = r.code;
@@ -125,57 +136,75 @@ function renderRecent() {
   if (!userRec) return;
   N.recentRooms(userRec.rooms).forEach(r => ol.append(itemButton(r, 'Room ' + r.code + ' \u00b7 ' + N.agoText(r.last))));
 }
+function gotRecord(db, rec) {
+  historyOk = true; userRec = rec;
+  applyPrefs(rec.prefs); prefsReady = true;
+  if ($('hmsg').classList.contains('bad')) hMsg('');
+  renderRecent();
+  const extra = N.extraRooms(rec.rooms);   // keep the record small: the newest HISTORY_MAX rooms
+  if (extra.length) N.dropRooms(db, user, extra).catch(() => { /* fine */ });
+}
 async function loadRecord() {
   if (!user) return;
   try {
     const { db } = await withTimeout(getDb(), 20000);
     const rec = await withTimeout(N.loadUser(db, user.key), 15000);
-    if (!user) return;
-    if (!rec) { signOut(); siMsg('Please sign in again.', true); return; }
-    historyOk = true; userRec = rec;
-    applyPrefs(rec.prefs); prefsReady = true;
-    $('recentBox').hidden = false; $('histBtn').disabled = false;
-    if ($('hmsg').classList.contains('bad')) hMsg('');
-    renderRecent();
-    const extra = N.extraRooms(rec.rooms);   // keep the record small: the newest HISTORY_MAX rooms
-    if (extra.length) N.dropRooms(db, user, extra).catch(() => { /* fine */ });
+    if (user && rec) gotRecord(db, rec);
   } catch (e) {
-    if (N.isDenied(e)) noHistory();
+    if (N.isDenied(e)) notOnList();
     else hMsg('Could not load your parts. Check the internet.', true);
   }
 }
-async function signIn() {
-  const name = N.cleanName(siName.value), pin = siPin.value;
-  $('siBtn').disabled = true; siMsg('Signing in...');
+// signed in with Google: does the database let this person in?
+async function checkAccess() {
+  const g = google;
+  if (!g) return;
+  showHome('wait');
   try {
-    const { db, TS } = await withTimeout(getDb(), 20000);
-    const u = await withTimeout(N.signIn(db, name, pin), 20000);
-    user = { key: u.key, name: u.name }; saveUser(); siPin.value = '';
-    historyOk = true; userRec = null; showHome();
-    hMsg(u.created ? 'Welcome, ' + u.name + '. Your account is made.' : '');
-    siMsg('First time? Pick a PIN: signing in makes your account.');
+    const { db } = await withTimeout(getDb(), 20000);
+    const p = await withTimeout(N.openPerson(db, g), 20000);
+    if (google !== g) return;      // signed out or switched meanwhile
+    user = { key: p.key, name: p.name };
+    showHome('in'); hMsg(p.created ? 'Welcome, ' + p.name + '.' : '');
+    gotRecord(db, p.rec);
     goWanted();
-    await loadRecord();
   } catch (e) {
-    const m = String(e && e.message || e);
-    if (m === 'badpin') { siPin.value = ''; siMsg('Wrong PIN for ' + name + '. Try again.', true); siPin.focus(); }
-    else if (m === 'pin') siMsg('A PIN is 4 to 6 digits.', true);
-    else if (m === 'noname') siMsg('Type a name with letters or digits.', true);
-    else if (m === 'nocrypto') siMsg('Sign-in needs a secure (https) page, so rooms cannot open here.', true);
-    else if (N.isDenied(e)) siMsg('Sign-in is not switched on yet (the database rules need the users part), so rooms cannot open. Ask the owner to switch it on.', true);
-    else siMsg('Could not reach the server. Check the internet and try again.', true);
-    refreshStart(); refreshSignIn();
+    if (google !== g) return;
+    if (N.isDenied(e)) notOnList(); else showHome('fail');
   }
 }
-function signOut() {
-  siName.value = ''; siPin.value = '';   // a clean sign-in page, nothing left over in the fields
-  user = null; userRec = null; histList = []; saveUser();
+function onGoogle(g) {
+  if (g && google && g.uid === google.uid && user) return;   // the same person again (a token refresh)
+  if (room) $('leave').onclick();
+  google = g; user = null; userRec = null; histList = [];
   prefsReady = false; clearTimeout(prefsTimer); pendingCam = null; myView = {}; $('reopen').hidden = true;
-  $('history').hidden = true; $('recent').textContent = ''; hMsg('');
-  showHome();
+  $('history').hidden = true; $('recent').textContent = ''; hMsg(''); $('startMsg').textContent = '';
+  if (g) checkAccess(); else showHome('out');
 }
-$('siBtn').onclick = signIn;
-$('soBtn').onclick = () => { signOut(); siMsg('Signed out.'); };
+const SIGNIN_ERR = {
+  'auth/popup-closed-by-user': 'The Google window was closed. Tap to try again.',
+  'auth/cancelled-popup-request': '',
+  'auth/popup-blocked': 'The browser blocked the Google window. Allow pop-ups for this page, then tap again.',
+  'auth/operation-not-supported-in-this-environment': 'Google sign-in does not work in this window. Open the page in Safari or Chrome.',
+  'auth/unauthorized-domain': 'This web address is not switched on for sign-in yet. Tell Mike.',
+  'auth/operation-not-allowed': 'Google sign-in is not switched on yet. Tell Mike.',
+  'auth/network-request-failed': 'Could not reach Google. Check the internet and try again.'
+};
+// the Google window must open straight from the tap: no waiting before signIn()
+$('gBtn').onclick = () => {
+  if (!auth) return;
+  siMsg('Choose your account in the Google window.');
+  auth.signIn().catch(e => { const m = SIGNIN_ERR[e && e.code]; siMsg(m === undefined ? 'Could not sign in. Try again.' : m, true); });
+};
+function startSignIn() {
+  showHome('wait');
+  withTimeout(getDb(), 20000).then(() => { if (!auth.heard) { auth.heard = true; auth.onUser(onGoogle); } else if (google) checkAccess(); else showHome('out'); }, () => showHome('fail'));
+}
+function signOut(msg) { if (auth) auth.signOut().then(() => siMsg(msg || 'Signed out.'), () => siMsg('Could not sign out. Try again.', true)); }
+$('retryBtn').onclick = startSignIn;
+$('naRetry').onclick = checkAccess;
+$('naOut').onclick = () => signOut(' ');
+$('soBtn').onclick = async () => { await flushPrefs(); signOut(); };
 $('newBtn').onclick = () => { if (!$('newBtn').disabled) enter('start'); };
 function rejoin(code) { $('history').hidden = true; codeIn.value = code; refreshStart(); enter('join'); }
 function renderHistory() {
@@ -193,7 +222,7 @@ $('histBtn').onclick = async () => {
     const rec = await withTimeout(N.loadUser(db, user.key), 15000);
     userRec = rec || userRec;
     histList = await withTimeout(N.loadHistory(db, rec && rec.rooms), 20000);
-  } catch (e) { histList = []; if (N.isDenied(e)) noHistory(); }
+  } catch (e) { histList = []; if (N.isDenied(e)) { notOnList(); return; } }
   renderHistory();
 };
 $('hsearch').addEventListener('input', renderHistory);
@@ -265,19 +294,17 @@ function camBack() {
   pendingCam = null; return true;
 }
 $('reopen').onclick = () => { if ($('reopen').dataset.code) rejoin($('reopen').dataset.code); };
-showHome();
-goWanted();
-loadRecord();
+startSignIn();
 
 async function enter(mode) {
-  if (!user) { showHome(); siName.focus(); return; }   // accounts required: no guest rooms
+  if (!user) return;   // signed in and on the list: no guest rooms
   const name = user.name;
   try { if (store) store.setItem(NAME_KEY, name); } catch (e) { /* ignore */ }
   $('joinBtn').disabled = $('newBtn').disabled = true;
   $('startMsg').textContent = mode === 'start' ? 'Making a room...' : 'Joining...';
   try {
     const { db, TS } = await withTimeout(getDb(), 20000);
-    const me = { id: N.deviceId(tabStore), name };
+    const me = { id: N.deviceId(tabStore), name, uid: user.key };
     room = await withTimeout(N.openRoom(db, { mode, code: mode === 'join' ? codeIn.value : null, me, TS, onChange }), 20000);
     window.__napkinRoom = room;
     noteMine(room);
@@ -294,7 +321,7 @@ async function enter(mode) {
       m === 'noroom' ? 'No room with that code. Check the letters.' :
       m === 'taken' ? 'Could not get a free code. Try again.' :
       m === 'badcode' ? 'A code is 4 letters.' :
-      /permission/i.test(m) ? 'The room server said no (database rules do not allow Napkin rooms yet).' :
+      N.isDenied(e) ? 'The server said no. Ask Mike to check that you are on the list.' :
       'Could not reach the room server. Check the internet and try again.';
     room = null;
     refreshStart();
@@ -327,6 +354,7 @@ function onChange(kind, extra) {
   if (!r) return;
   if (kind === 'strokes' || kind === 'shapes') snapCache = null;      // lines moved, added or erased: snap to where they are now
   if (kind === 'redo') return refreshRedo();
+  if (kind === 'denied') { status('The server no longer accepts your changes. Leave the room and sign in again, or ask Mike.'); return; }
   if (kind === 'strokes' || kind === 'labels' || kind === 'dims' || kind === 'shapes') redraw();
   else if (kind === 'frozen') frozenChanged();
   else if (kind === 'bg') { refreshPen(); redraw(); }
@@ -1394,6 +1422,8 @@ function drawingShot(b, S, L, D, HL, SH) {
   }
   throw new Error('toobig');
 }
+const cantSend = (e, what) => N.isDenied(e) ? 'Not sent: wait a few seconds between requests, then try again. If it keeps happening, ask Mike.'
+  : String(e && e.message) === 'toobig' ? 'Too big to send. Remove some lines or the drawing and try again.' : what + ' Check the internet and try again.';
 async function sendDrawingMarkup() {
   const b = bgPic();
   if (!b) { status('The drawing is still loading. Try again in a moment.'); return; }
@@ -1407,7 +1437,7 @@ async function sendDrawingMarkup() {
       background: { x: b.x, y: b.y, s: b.s, w: b.w, h: b.h, scale_set: !!room.bg.sc },
       model: room.model ? { name: room.model.name || '', note: room.model.note || '' } : null });
     status('Marked-up drawing sent as request ' + n + '. Waiting for the model...');
-  } catch (e) { status(String(e && e.message) === 'toobig' ? 'The marked-up drawing is too big to send.' : 'Could not send. Check the internet and try again.'); }
+  } catch (e) { status(cantSend(e, 'Could not send.')); }
 }
 
 // =====================================================================
@@ -1661,7 +1691,7 @@ $('fpapply').onclick = async () => {
     const n = await room.featureRequest('edit', { feature: featureOut(f), changes: ch, summary: summary + (note ? '. ' + note : ''), text: note, surface: surfaceOut(), unit });
     $('fpask').value = '';
     status('Sent to Claude as request ' + n + ': ' + summary);
-  } catch (e) { status('Could not send the change. Check the internet and try again.'); }
+  } catch (e) { status(cantSend(e, 'Could not send the change.')); }
 };
 function surfaceOut() { return surface ? { feature: surface.feature, point: surface.point, normal: surface.normal } : null; }
 async function sendAsk() {
@@ -1672,7 +1702,7 @@ async function sendAsk() {
     const n = await room.featureRequest('ask', { feature: featureOut(f), text, surface: surfaceOut() });
     $('fpask').value = '';
     status('Asked Claude (request ' + n + ').');
-  } catch (e) { status('Could not send the question. Check the internet and try again.'); }
+  } catch (e) { status(cantSend(e, 'Could not send the question.')); }
 }
 $('fpsend').onclick = sendAsk;
 $('fpask').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sendAsk(); } });
@@ -1734,7 +1764,7 @@ async function sendReply(text, answers, fromBox) {
     const n = await room.featureRequest('ask', { feature: null, text, answers: answers || undefined });
     if (fromBox) { $('cin').value = ''; replyAnswers = null; $('cin').placeholder = 'Reply to Claude...'; }
     status('Sent to Claude (request ' + n + ').');
-  } catch (e) { status('Could not send the reply. Check the internet and try again.'); }
+  } catch (e) { status(cantSend(e, 'Could not send the reply.')); }
 }
 $('csend').onclick = () => sendReply($('cin').value, replyAnswers, true);
 $('cin').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sendReply($('cin').value, replyAnswers, true); } });
@@ -1910,7 +1940,7 @@ $('go').onclick = async () => {
       labels: L.map(lb => ({ text: lb.text, x: lb.x, y: lb.y, size: lb.size, c: lb.c })), dims: N.dimsPayload(D), holes: N.holesPayload(H),
       shapes: N.shapesPayload(SH, unit), unit, raw_spec: spec });
     status(`Sent as sketch ${n}. Claude is building the model...`);
-  } catch (e) { status('Could not send the sketch. Check the internet and try again.'); }
+  } catch (e) { status(cantSend(e, 'Could not send the sketch.')); }
 };
 // "Freeze and draw": a still of the live 3D view becomes a temporary sheet on the left (the 3D stays live)
 $('freeze').onclick = async () => {
@@ -1937,7 +1967,7 @@ $('send').onclick = async () => {
       labels: L.map(lb => ({ text: lb.text, x: lb.x, y: lb.y, size: lb.size, c: lb.c })),
       model: room.model ? { name: room.model.name || '', note: room.model.note || '' } : null });
     status(`Markup sent as request ${n}. Waiting for the updated model...`);
-  } catch (e) { status('Could not send. Check the internet and try again.'); }
+  } catch (e) { status(cantSend(e, 'Could not send.')); }
 };
 $('unfreeze').onclick = () => { if (room && room.canDraw()) room.unfreeze(); };
 $('stl').onclick = () => {

@@ -2,9 +2,13 @@
    One shared sketch per room code, kept in the Firebase Realtime Database at napkin/rooms/<CODE>.
    Works with any object that looks like the Firebase "compat" database (the real one in the page, a fake one in tests).
 
+   Who may do what is decided by the database rules (rules_full.json): only people on Mike's list, signed in with Google.
+
    Room layout (all small):
+     owner    uid              who made the room (set once, never changed)
+     mb/<uid> {n, at}          everyone who was ever here (users.js)
      h        {at, v}          last sign of life (any member writes it every 30 s)
-     p/<id>   {n, at}          who is here (each removes their own entry on disconnect); at = last sign of life
+     p/<id>   {n, at, u}       who is here (u = their uid) (each removes their own entry on disconnect); at = last sign of life
                                (rewritten every 30 s), so an entry older than PRESENCE_STALE is a dead session
      pen      <id>             who holds the pen (only they draw, erase, type, move)
      pn       name             the pen holder's name (so a rejoin with the same name gets the pen back when the
@@ -28,26 +32,28 @@
      raw      {j, by, at}      old rooms only: a raw 3D spec (JSON text). No longer written or shown (the raw spec is in each request)
      wait     {n, at, by, k}   "Claude is building...": set by every "Make it 3D" / Send / feature edit; k = 'ask' shows
                                "Claude is thinking..." instead. Cleared when the model or a chat reply is posted
-     chat/<key> {who, text, at, feature?, k?, options?, answers?}  the room's chat with Claude: questions and edits from the
+     chat/<key> {who, text, at, uid, feature?, k?, options?, answers?}  the room's chat with Claude: questions and edits from the
                                property panel or the chat reply box (who = the sender's name, k = 'ask' | 'edit'; no feature
                                for a plain reply; answers = the chat key of the Claude message it answers) and Claude's
                                replies (who = 'Claude', from post_model.py; options = answer buttons, a list of short texts)
      reqn     number           how many "Make it 3D" requests so far
-     req/<n>  {n,png,j,by,at}  each request: 1:1 sketch picture + strokes/labels (JSON text)
-              {n,type,j,by,at} type 'edit' or 'ask' (from the feature property panel, or 'ask' from the chat reply box
+     req/<n>  {n,png,j,by,at,uid}  each request (uid = the signed-in sender, checked by the rules; never changed or deleted): 1:1 sketch picture + strokes/labels (JSON text)
+              {n,type,j,by,at,uid} type 'edit' or 'ask' (from the feature property panel, or 'ask' from the chat reply box
                                with no feature): no picture; j = feature, changes, text, surface, answers, model name
      model    {...}            the model, written by post_model.py: a parts spec (shown blue) or
                                {name, note, units, mesh: {format: 'glb'|'stl', data: base64}}
      fz       {src,w,h,by,at}  "Freeze and draw": a still of the 3D view (data URL), shown in the sketch pane
      fs/<id>, fl/<id>          marks on that still (same format as s and l); removed with it
    Plus a tiny index at napkin/req/<CODE> = {n, at} so a watcher can see new requests without reading pictures.
-   The pen is a polite rule kept by the page; the database rules cannot check it (no sign-in). */
+   and napkin/last/<uid> = {at, r: "<CODE>/<n>", c: <chat key>}: the sender's stamp, written together with each request
+   (the rules allow one every 3 s per person).
+   The pen is a polite rule kept by the page; the database rules do not check it. */
 (function (G) {
   'use strict';
   var N = G.NAPKIN = G.NAPKIN || (typeof require === 'function' ? require('./logic.js') : {});
   var ROOT = 'napkin/rooms/';
-  var INDEX = 'napkin/req/';
-  var CLAIM_STALE = 12 * 3600 * 1000;   // a code nobody has used for 12 hours can be reused
+  N.REQ_JSON_MAX = 1000000;             // the rules' limit for the JSON text of a sketch request
+  N.ASK_JSON_MAX = 20000;               // and of an edit or a question
   var BEAT_MS = 30000;
   // a presence entry not rewritten for this long is a dead session (hidden tabs beat at most once a minute)
   var PRESENCE_STALE = 150000;
@@ -66,7 +72,7 @@
 
   // opts: { mode: 'start' | 'join', code, me: {id, name}, TS (server time marker), onChange(kind), rnd }
   N.openRoom = function (db, opts) {
-    var me = { id: opts.me.id, name: N.cleanName(opts.me.name) };
+    var me = { id: opts.me.id, name: N.cleanName(opts.me.name), uid: String(opts.me.uid || opts.me.id) };
     if (!me.name) return Promise.reject(new Error('noname'));
     var TS = opts.TS !== undefined ? opts.TS : Date.now();
     var offset = 0, tries = 0;
@@ -76,16 +82,12 @@
       var c = opts.code || N.makeCode(opts.rnd);
       if (!N.validCode(c)) return Promise.reject(new Error('badcode'));
       return db.ref(ROOT + c + '/h').once('value').then(function (sn) {
-        var h = sn.val();
-        if (h && h.at && serverNow() - h.at < CLAIM_STALE) {
+        // a code that has a room is never taken over: the old sketch stays
+        if (sn.val()) {
           if (opts.code || ++tries > 10) throw new Error('taken');
           return claim();
         }
-        // a fresh room (an old unused one with this code is replaced). Request numbers keep counting up,
-        // so the home PC never mixes up an old room's sketch with a new one.
-        return db.ref(ROOT + c + '/reqn').once('value').then(function (rn) {
-          return db.ref(ROOT + c).set({ h: { at: TS, v: 1 }, pen: me.id, pn: me.name, d: 10, reqn: +rn.val() || 0 });
-        }).then(function () { return c; });
+        return db.ref(ROOT + c).set({ owner: me.uid, h: { at: TS, v: 1 }, pen: me.id, pn: me.name, d: 10 }).then(function () { return c; });
       });
     }
     function find() {
@@ -198,11 +200,12 @@
     });
 
     // being here: my entry goes away by itself if my connection drops; put it back when it returns
-    var pRef = ref.child('p/' + me.id);
+    var pRef = ref.child('p/' + me.id), mine = { n: me.name, at: TS, u: me.uid };
     function hello() {
       pRef.onDisconnect().remove();
-      return pRef.set({ n: me.name, at: TS });
+      return pRef.set(mine);
     }
+    function refused(e) { if (!R.closed && /permission|denied/i.test(String(e && (e.code || e.message) || e))) onChange('denied'); }
     var conn = db.ref('.info/connected'), wasOn = false;
     var onConn = function (sn) {
       if (R.closed) return;
@@ -212,7 +215,7 @@
     conn.on('value', onConn);
     listeners.push(function () { conn.off('value', onConn); });
     // a sign of life for the room (h) and for me (my whole presence entry, so a removed entry comes back whole)
-    beat = setInterval(function () { if (!R.closed) { ref.child('h/at').set(TS); pRef.set({ n: me.name, at: TS }); } }, BEAT_MS);
+    beat = setInterval(function () { if (!R.closed) { Promise.resolve(ref.child('h/at').set(TS)).catch(refused); Promise.resolve(pRef.set(mine)).catch(refused); } }, BEAT_MS);
     if (beat && beat.unref) beat.unref();
     // a dead pen holder's entry turns stale without any database event: look again now and then
     check = setInterval(checkReclaim, 15000);
@@ -451,6 +454,14 @@
         return Promise.resolve(ref.update({ rq: null, pn: me.name })).then(function () { return true; });
       });
     };
+    // one write for a whole request: the request, the wait marker, the chat line (if any), the watcher's index and my stamp.
+    // All of it lands or none of it (the rules refuse a second request within 3 s).
+    function post(n, rec, wait, line) {
+      var u = {}, room = 'rooms/' + code + '/', stamp = { at: TS, r: code + '/' + n };
+      if (line) { stamp.c = ref.child('chat').push().key; u[room + 'chat/' + stamp.c] = line; }
+      u[room + 'req/' + n] = rec; u[room + 'wait'] = wait; u['req/' + code] = { n: n, at: TS }; u['last/' + me.uid] = stamp;
+      return Promise.resolve(db.ref('napkin').update(u)).then(function () { return n; });
+    }
     // "Make it 3D": a request the home PC can pick up, and "Claude is building..." for everyone (wait)
     // req.type: 'sketch' (default) or 'markup' (marks on a frozen 3D still, or with over = 'drawing' marks on a
     // background drawing; either way the raw gray shape is left alone)
@@ -472,11 +483,9 @@
           body.px_per_mm = req.px_per_mm; body.png_px_per_mm = req.png_px_per_mm; body.origin_px = req.origin_px; body.depth = req.depth;
           body.background = req.background || null;   // placement only; the picture itself is in png
         }
-        return ref.child('req/' + n).set({ n: n, type: type, png: req.png, j: JSON.stringify(body), by: me.name, at: TS })
-          .then(function () { return ref.child('wait').set({ n: n, at: TS, by: me.name }); })
-          // the index is a help for the home PC; if the rules do not allow it, the request still counts
-          .then(function () { return Promise.resolve(db.ref(INDEX + code).set({ n: n, at: TS })).catch(function () { /* fine */ }); })
-          .then(function () { return n; });
+        var j = JSON.stringify(body);
+        if (j.length > N.REQ_JSON_MAX) throw new Error('toobig');
+        return post(n, { n: n, type: type, png: req.png, j: j, by: me.name, at: TS, uid: me.uid }, { n: n, at: TS, by: me.name });
       });
     };
     // the chat, oldest first
@@ -513,16 +522,12 @@
         if (req.surface) body.surface = req.surface;
         if (answers) body.answers = answers;
         if (req.unit) body.unit = req.unit === 'in' ? 'in' : 'mm';   // the panel's in | mm toggle (changes are in mm, each with its entered value)
-        var line = { who: me.name, text: (kind === 'edit' ? req.summary || text : text).slice(0, 1000) || '(edit)', at: TS, k: kind };
+        var line = { who: me.name, text: (kind === 'edit' ? req.summary || text : text).slice(0, 1000) || '(edit)', at: TS, k: kind, uid: me.uid };
         if (feature) line.feature = feature.id;
         if (answers) line.answers = answers;
-        var u = {};
-        u['req/' + n] = { n: n, type: kind, j: JSON.stringify(body), by: me.name, at: TS };
-        u['chat/' + ref.child('chat').push().key] = line;
-        u.wait = { n: n, at: TS, by: me.name, k: kind };
-        return ref.update(u)
-          .then(function () { return Promise.resolve(db.ref(INDEX + code).set({ n: n, at: TS })).catch(function () { /* fine */ }); })
-          .then(function () { return n; });
+        var j = JSON.stringify(body);
+        if (j.length > N.ASK_JSON_MAX) throw new Error('toobig');
+        return post(n, { n: n, type: kind, j: j, by: me.name, at: TS, uid: me.uid }, { n: n, at: TS, by: me.name, k: kind }, line);
       });
     };
     R.leave = function () {

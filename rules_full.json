@@ -1,0 +1,495 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "emberlight": {
+      "rooms": {
+        "$code": {
+          ".read": true,
+          ".write": true,
+          ".validate": "$code.matches(/^([A-Z]{4}|TEST[A-Z0-9]{2,12})$/)"
+        }
+      }
+    },
+    "napkin": {
+      "rooms": {
+        "$code": {
+          ".read": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && $code.matches(/^([A-Z]{4}|TEST[A-Z0-9]{2,12})$/)",
+          ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && $code.matches(/^([A-Z]{4}|TEST[A-Z0-9]{2,12})$/) && !data.exists() && newData.hasChildren(['h', 'owner', 'pen', 'pn', 'd']) && newData.child('owner').val() === auth.uid && !newData.child('req').exists() && !newData.child('reqn').exists() && !newData.child('model').exists() && !newData.child('chat').exists() && !newData.child('raw').exists() && !newData.child('wait').exists()",
+          ".validate": "$code.matches(/^([A-Z]{4}|TEST[A-Z0-9]{2,12})$/)",
+          "owner": {
+            ".validate": "newData.isString() && newData.val() === auth.uid"
+          },
+          "h": {
+            ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && root.child('napkin/rooms/' + $code + '/h').exists() && newData.exists()",
+            ".validate": "newData.hasChildren(['at'])",
+            "at": {
+              ".validate": "newData.isNumber() && newData.val() === now"
+            },
+            "v": {
+              ".validate": "newData.isNumber()"
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
+          "mb": {
+            "$u": {
+              ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && root.child('napkin/rooms/' + $code + '/h').exists() && $u === auth.uid",
+              ".validate": "newData.hasChildren(['n', 'at'])",
+              "n": {
+                ".validate": "newData.isString() && newData.val() === root.child('napkin/people/' + auth.uid + '/name').val()"
+              },
+              "at": {
+                ".validate": "newData.isNumber() && newData.val() === now"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "p": {
+            "$id": {
+              ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && root.child('napkin/rooms/' + $code + '/h').exists() && $id.length <= 60",
+              ".validate": "newData.hasChildren(['n', 'at', 'u'])",
+              "n": {
+                ".validate": "newData.isString() && newData.val() === root.child('napkin/people/' + auth.uid + '/name').val()"
+              },
+              "at": {
+                ".validate": "newData.isNumber() && newData.val() === now"
+              },
+              "u": {
+                ".validate": "newData.isString() && newData.val() === auth.uid"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "pen": {
+            ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && root.child('napkin/rooms/' + $code + '/h').exists()",
+            ".validate": "newData.isString() && newData.val().length <= 60"
+          },
+          "pn": {
+            ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && root.child('napkin/rooms/' + $code + '/h').exists()",
+            ".validate": "newData.isString() && newData.val().length <= 40"
+          },
+          "rq": {
+            ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && root.child('napkin/rooms/' + $code + '/h').exists() && !newData.exists()",
+            "$id": {
+              ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && root.child('napkin/rooms/' + $code + '/h').exists() && $id.length <= 60",
+              ".validate": "newData.hasChildren(['n', 'at'])",
+              "n": {
+                ".validate": "newData.isString() && newData.val().length <= 40 && newData.val().length >= 1"
+              },
+              "at": {
+                ".validate": "newData.isNumber()"
+              },
+              "no": {
+                ".validate": "newData.isNumber()"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "d": {
+            ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && root.child('napkin/rooms/' + $code + '/h').exists()",
+            ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= 100000"
+          },
+          "s": {
+            ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && root.child('napkin/rooms/' + $code + '/h').exists()",
+            "$id": {
+              ".validate": "$id.length <= 60 && newData.hasChildren(['p'])",
+              "p": {
+                ".validate": "newData.isString() && newData.val().length <= 400000"
+              },
+              "t": {
+                ".validate": "newData.isNumber()"
+              },
+              "c": {
+                ".validate": "newData.val() === 'r'"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "fs": {
+            ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && root.child('napkin/rooms/' + $code + '/h').exists()",
+            "$id": {
+              ".validate": "$id.length <= 60 && newData.hasChildren(['p'])",
+              "p": {
+                ".validate": "newData.isString() && newData.val().length <= 400000"
+              },
+              "t": {
+                ".validate": "newData.isNumber()"
+              },
+              "c": {
+                ".validate": "newData.val() === 'r'"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "l": {
+            ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && root.child('napkin/rooms/' + $code + '/h').exists()",
+            "$id": {
+              ".validate": "$id.length <= 60 && newData.hasChildren(['w'])",
+              "x": {
+                ".validate": "newData.isNumber()"
+              },
+              "y": {
+                ".validate": "newData.isNumber()"
+              },
+              "z": {
+                ".validate": "newData.isNumber()"
+              },
+              "w": {
+                ".validate": "newData.isString() && newData.val().length <= 160"
+              },
+              "t": {
+                ".validate": "newData.isNumber()"
+              },
+              "c": {
+                ".validate": "newData.val() === 'r'"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "fl": {
+            ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && root.child('napkin/rooms/' + $code + '/h').exists()",
+            "$id": {
+              ".validate": "$id.length <= 60 && newData.hasChildren(['w'])",
+              "x": {
+                ".validate": "newData.isNumber()"
+              },
+              "y": {
+                ".validate": "newData.isNumber()"
+              },
+              "z": {
+                ".validate": "newData.isNumber()"
+              },
+              "w": {
+                ".validate": "newData.isString() && newData.val().length <= 160"
+              },
+              "t": {
+                ".validate": "newData.isNumber()"
+              },
+              "c": {
+                ".validate": "newData.val() === 'r'"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "dm": {
+            ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && root.child('napkin/rooms/' + $code + '/h').exists()",
+            "$id": {
+              ".validate": "$id.length <= 60 && newData.hasChildren(['k', 'p', 'q'])",
+              "k": {
+                ".validate": "newData.isString() && newData.val().length <= 1 && newData.val().length >= 1"
+              },
+              "p": {
+                ".validate": "newData.isString() && newData.val().length <= 400"
+              },
+              "q": {
+                ".validate": "newData.isString() && newData.val().length <= 60"
+              },
+              "z": {
+                ".validate": "newData.isNumber()"
+              },
+              "t": {
+                ".validate": "newData.isNumber()"
+              },
+              "v": {
+                ".validate": "newData.isString() && newData.val().length <= 80"
+              },
+              "u": {
+                ".validate": "newData.isString() && newData.val().length <= 2"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "ho": {
+            ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && root.child('napkin/rooms/' + $code + '/h').exists()",
+            "$id": {
+              ".validate": "$id.length <= 60 && newData.hasChildren(['k', 's', 'x', 'y'])",
+              "k": {
+                ".validate": "newData.isString() && newData.val().length <= 1 && newData.val().length >= 1"
+              },
+              "s": {
+                ".validate": "newData.isString() && newData.val().length <= 10"
+              },
+              "f": {
+                ".validate": "newData.isString() && newData.val().length <= 4"
+              },
+              "d": {
+                ".validate": "newData.isString() && newData.val().length <= 20"
+              },
+              "x": {
+                ".validate": "newData.isNumber()"
+              },
+              "y": {
+                ".validate": "newData.isNumber()"
+              },
+              "g": {
+                ".validate": "newData.isString() && newData.val().length <= 40"
+              },
+              "t": {
+                ".validate": "newData.isNumber()"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "sh": {
+            ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && root.child('napkin/rooms/' + $code + '/h').exists()",
+            "$id": {
+              ".validate": "$id.length <= 60 && newData.hasChildren(['k', 'p'])",
+              "k": {
+                ".validate": "newData.isString() && newData.val().length <= 1 && newData.val().length >= 1"
+              },
+              "p": {
+                ".validate": "newData.isString() && newData.val().length <= 100"
+              },
+              "c": {
+                ".validate": "newData.val() === 'r'"
+              },
+              "t": {
+                ".validate": "newData.isNumber()"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "bg": {
+            ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && root.child('napkin/rooms/' + $code + '/h').exists()",
+            ".validate": "newData.hasChildren(['src', 's'])",
+            "src": {
+              ".validate": "newData.isString() && newData.val().length < 4500000 && newData.val().beginsWith('data:image/')"
+            },
+            "x": {
+              ".validate": "newData.isNumber()"
+            },
+            "y": {
+              ".validate": "newData.isNumber()"
+            },
+            "s": {
+              ".validate": "newData.isNumber()"
+            },
+            "w": {
+              ".validate": "newData.isNumber()"
+            },
+            "h": {
+              ".validate": "newData.isNumber()"
+            },
+            "sc": {
+              ".validate": "newData.isNumber()"
+            },
+            "at": {
+              ".validate": "newData.isNumber()"
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
+          "fz": {
+            ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && root.child('napkin/rooms/' + $code + '/h').exists()",
+            ".validate": "newData.hasChildren(['src', 'w', 'h'])",
+            "src": {
+              ".validate": "newData.isString() && newData.val().length < 4500000 && newData.val().beginsWith('data:image/')"
+            },
+            "w": {
+              ".validate": "newData.isNumber()"
+            },
+            "h": {
+              ".validate": "newData.isNumber()"
+            },
+            "by": {
+              ".validate": "newData.isString() && newData.val().length <= 40"
+            },
+            "at": {
+              ".validate": "newData.isNumber()"
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
+          "raw": {
+            ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && root.child('napkin/rooms/' + $code + '/h').exists() && !newData.exists()"
+          },
+          "model": {
+            ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && root.child('napkin/rooms/' + $code + '/h').exists() && !newData.exists()"
+          },
+          "wait": {
+            ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && root.child('napkin/rooms/' + $code + '/h').exists()",
+            ".validate": "newData.hasChildren(['n', 'at', 'by'])",
+            "n": {
+              ".validate": "newData.isNumber()"
+            },
+            "at": {
+              ".validate": "newData.isNumber() && newData.val() === now"
+            },
+            "by": {
+              ".validate": "newData.isString() && newData.val() === root.child('napkin/people/' + auth.uid + '/name').val()"
+            },
+            "k": {
+              ".validate": "newData.val() === 'ask' || newData.val() === 'edit'"
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
+          "chat": {
+            ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && root.child('napkin/rooms/' + $code + '/h').exists() && !newData.exists()",
+            "$k": {
+              ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && root.child('napkin/rooms/' + $code + '/h').exists() && !data.exists() && $k.length <= 60 && newData.parent().parent().parent().parent().child('last').child(auth.uid).child('at').val() === now && newData.parent().parent().parent().parent().child('last').child(auth.uid).child('c').val() === $k",
+              ".validate": "newData.hasChildren(['who', 'text', 'at', 'uid', 'k'])",
+              "who": {
+                ".validate": "newData.isString() && newData.val() === root.child('napkin/people/' + auth.uid + '/name').val()"
+              },
+              "text": {
+                ".validate": "newData.isString() && newData.val().length <= 1000 && newData.val().length >= 1"
+              },
+              "at": {
+                ".validate": "newData.isNumber() && newData.val() === now"
+              },
+              "uid": {
+                ".validate": "newData.isString() && newData.val() === auth.uid"
+              },
+              "feature": {
+                ".validate": "newData.isString() && newData.val().length <= 12"
+              },
+              "answers": {
+                ".validate": "newData.isString() && newData.val().length <= 40"
+              },
+              "k": {
+                ".validate": "newData.val() === 'ask' || newData.val() === 'edit'"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "reqn": {
+            ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && root.child('napkin/rooms/' + $code + '/h').exists() && newData.exists()",
+            ".validate": "newData.isNumber() && newData.val() === (data.exists() ? data.val() : 0) + 1"
+          },
+          "req": {
+            "$n": {
+              ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && root.child('napkin/rooms/' + $code + '/h').exists() && !data.exists() && newData.exists() && newData.parent().parent().parent().parent().child('last').child(auth.uid).child('at').val() === now && newData.parent().parent().parent().parent().child('last').child(auth.uid).child('r').val() === $code + '/' + $n",
+              ".validate": "newData.hasChildren(['n', 'type', 'j', 'by', 'at', 'uid']) && (newData.child('png').exists() || newData.child('type').val() === 'edit' || newData.child('type').val() === 'ask')",
+              "n": {
+                ".validate": "newData.isNumber() && '' + newData.val() === $n && newData.val() <= root.child('napkin/rooms/' + $code + '/reqn').val()"
+              },
+              "type": {
+                ".validate": "newData.isString() && newData.val().matches(/^(sketch|markup|edit|ask)$/)"
+              },
+              "png": {
+                ".validate": "newData.isString() && newData.val().length < 5000000 && newData.val().beginsWith('data:image/png;base64,') && !(newData.parent().child('type').val() === 'edit' || newData.parent().child('type').val() === 'ask')"
+              },
+              "j": {
+                ".validate": "newData.isString() && newData.val().length <= ((newData.parent().child('type').val() === 'edit' || newData.parent().child('type').val() === 'ask') ? 20000 : 1000000)"
+              },
+              "by": {
+                ".validate": "newData.isString() && newData.val() === root.child('napkin/people/' + auth.uid + '/name').val()"
+              },
+              "at": {
+                ".validate": "newData.isNumber() && newData.val() === now"
+              },
+              "uid": {
+                ".validate": "newData.isString() && newData.val() === auth.uid"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      },
+      "req": {
+        "$code": {
+          ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && root.child('napkin/rooms/' + $code + '/h').exists() && newData.exists()",
+          ".validate": "newData.hasChildren(['n', 'at'])",
+          "n": {
+            ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= root.child('napkin/rooms/' + $code + '/reqn').val()"
+          },
+          "at": {
+            ".validate": "newData.isNumber() && newData.val() === now"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      },
+      "last": {
+        "$uid": {
+          ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && $uid === auth.uid && newData.exists()",
+          ".validate": "newData.hasChildren(['at', 'r']) && (!data.exists() || now - data.child('at').val() >= 3000)",
+          "at": {
+            ".validate": "newData.isNumber() && newData.val() === now"
+          },
+          "r": {
+            ".validate": "newData.isString() && newData.val().length <= 40 && newData.val().length >= 1"
+          },
+          "c": {
+            ".validate": "newData.isString() && newData.val().length <= 60 && newData.val().length >= 1"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      },
+      "people": {
+        "$uid": {
+          ".write": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && $uid === auth.uid && newData.exists()",
+          ".validate": "newData.hasChildren(['em', 'name'])",
+          "em": {
+            ".validate": "newData.isString() && newData.val() === auth.token.email.toLowerCase()"
+          },
+          "name": {
+            ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40 && !newData.val().matches(/claude/i)"
+          },
+          "created": {
+            ".validate": "newData.isNumber()"
+          },
+          "prefs": {
+            "$p": {
+              ".validate": "$p.matches(/^[A-Za-z0-9_]{1,30}$/) && (newData.isNumber() || newData.isBoolean() || (newData.isString() && newData.val().length <= 200))"
+            }
+          },
+          "rooms": {
+            "$code": {
+              ".validate": "newData.hasChildren(['last']) && $code.matches(/^([A-Z]{4}|TEST[A-Z0-9]{2,12})$/)",
+              "last": {
+                ".validate": "newData.isNumber()"
+              },
+              "name": {
+                ".validate": "newData.isString() && newData.val().length <= 60"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "$other": {
+            ".validate": false
+          },
+          ".read": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email.matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/) && root.child('napkin/allow/' + auth.token.email.toLowerCase().replace('.', ',') + '/on').val() === true && $uid === auth.uid"
+        }
+      }
+    }
+  }
+}
