@@ -19,17 +19,20 @@ Register after building:  python post_model.py --register <CODE> models/<code>_<
 Usage:
     python rebuild.py inbox/<CODE>_<n>.json [--db URL] [--timeout S] [--check]
     --check   only say whether it would run (SKIP reason or "OK would build"), no files, no network
-Env: NAPKIN_DB (database), NAPKIN_DB_AUTH (optional, as post_model), NAPKIN_REBUILD_TIMEOUT (seconds, default 60).
+Room data only ever supplies numbers: names come from the registered part, and the new script must be the same program as the
+old one apart from the numbers in PARAMS (same_code), or it is not run.
+Env: NAPKIN_DB (database), NAPKIN_DB_AUTH (as post_model), NAPKIN_REBUILD_TIMEOUT (seconds, default 60).
 """
 import ast, json, math, os, re, subprocess, sys, time
+import safety
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_DB = 'https://family-games-c7db4-default-rtdb.firebaseio.com'
-CODE_RE = re.compile(r'^([A-Z]{4}|TEST[A-Z0-9]{2,12})$')
+DEFAULT_DB = safety.DEFAULT_DB
+MAX_VALUE = 10000      # mm or degrees: a bigger number goes to Claude
 
 
 def log(msg):
-    print(msg, flush=True)
+    print(safety.one_line(msg), flush=True)
 
 
 class Skip(Exception):
@@ -147,7 +150,7 @@ def out_glb(script):
 def register(code, script, name=None, note=None, reg=None):
     """Add or update CODE in parts.json. Returns (code, entry). Raises ValueError with a plain reason."""
     code = re.sub(r'[^A-Z0-9]', '', str(code).upper())
-    if not CODE_RE.match(code):
+    if not safety.valid_code(code):
         raise ValueError('not a room code: %s' % code)
     script = full(script)
     if not os.path.exists(script):
@@ -188,6 +191,8 @@ def plan(edit, reg=None):
     if not isinstance(edit, dict) or edit.get('type') != 'edit':
         raise Skip('not an edit request')
     code = str(edit.get('code') or '')
+    if not safety.valid_code(code) or type(edit.get('n')) is not int:
+        raise Skip('bad room code or request number')
     if str(edit.get('text') or '').strip():
         raise Skip('the edit has typed words')
     ch = edit.get('changes')
@@ -200,7 +205,7 @@ def plan(edit, reg=None):
     fid = str((edit.get('feature') or {}).get('id') or '')
     fmap = (entry.get('params') or {}).get(fid)
     if not fmap:
-        raise Skip('no editable values on feature %s' % (fid or '?'))
+        raise Skip('no editable values on that feature')      # never repeat room text here
     script = full(entry.get('script') or '')
     try:
         with open(script, encoding='utf-8') as f:
@@ -215,12 +220,14 @@ def plan(edit, reg=None):
     for key, c in ch.items():
         var = fmap.get(key)
         if not var or var not in P:
-            raise Skip('%s is not bound to a PARAMS value' % key)
+            raise Skip('a changed value is not bound to a PARAMS value')
         if not isinstance(c, dict) or not _isnum(c.get('new')) or not _isnum(c.get('old')):
             raise Skip('%s: old/new are not plain numbers' % key)
         if not close(c['old'], P[var]):
             raise Skip('%s was %r on the page but the registered part has %r (a newer build is not registered)' % (key, c['old'], P[var]))
         v = c['new']
+        if abs(v) > MAX_VALUE:
+            raise Skip('%s is out of range' % key)
         if isinstance(P[var], int):
             if v != int(v):
                 raise Skip('%s must be a whole number' % key)
@@ -249,6 +256,28 @@ def say_change(fname, rows):
     return '%s %s' % (fname, ', '.join(out))
 
 
+def feature_name(entry, fid):
+    """The feature's name from the registered part's own file. Never from the request: that text is written by someone else, and
+    what is said here goes into a script that is run, the log and the chat."""
+    try:
+        with open(full(entry['glb']) + '.features.json', encoding='utf-8') as f:
+            for ft in json.load(f):
+                if str(ft.get('id')) == fid:
+                    return re.sub(r'[^A-Za-z0-9 _-]', '', str(ft.get('name')))[:40] or fid
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return re.sub(r'[^A-Za-z0-9_-]', '', fid)[:12]
+
+
+def same_code(a, b):
+    """True when two scripts are the same program apart from the numbers in PARAMS."""
+    def rest(src):
+        t = ast.parse(src)
+        t.body = [n for n in t.body if not (isinstance(n, ast.Assign) and any(isinstance(x, ast.Name) and x.id == 'PARAMS' for x in n.targets))]
+        return ast.dump(t)
+    return list(read_params(a)[0]) == list(read_params(b)[0]) and rest(a) == rest(b)
+
+
 def next_version(script, code):
     d = os.path.dirname(os.path.abspath(script))
     rx = re.compile(r'^%s_(\d+)' % re.escape(code), re.I)
@@ -268,14 +297,17 @@ def build(edit, db, timeout, reg=None):
     outs = [new_script, glb, glb + '.features.json', glb[:-4] + '.stl', glb[:-4] + '.stl.features.json']
     if any(os.path.exists(p) for p in outs):
         raise Skip('%s already exists' % rel(new_script))
-    fname = str((edit.get('feature') or {}).get('name') or edit.get('feature', {}).get('id'))
-    what = say_change(fname, rows)
+    fid = str((edit.get('feature') or {}).get('id') or '')      # plan() found it in the registry
+    what = say_change(feature_name(entry, fid), rows)
     body = set_params(src, new)
     head = '# AUTO (rebuild.py %s): %s, from %s (request %s %s)\n' % (time.strftime('%Y-%m-%d %H:%M'), what, os.path.basename(script), code, edit.get('n'))
+    if len(head.splitlines()) != 1 or not same_code(src, head + body):
+        raise RuntimeError('the new script would differ in more than its numbers')
     try:
         with open(new_script, 'w', encoding='utf-8') as f:
             f.write(head + body)
         env = dict(os.environ, PYTHONPATH=HERE + os.pathsep + os.environ.get('PYTHONPATH', ''), PYTHONIOENCODING='utf-8')
+        env.pop('NAPKIN_DB_AUTH', None)         # the part script never needs the secret
         env.pop('NAPKIN_PARAMS', None)          # the new values are written into the script itself
         try:
             p = subprocess.run([sys.executable, new_script], cwd=HERE, env=env, capture_output=True, text=True,
@@ -296,7 +328,7 @@ def build(edit, db, timeout, reg=None):
             raise RuntimeError('the build failed (%s)' % tail[:200])
         reply = '%s done (auto)' % what
         note = ((entry.get('note') or '').strip() + ' Last change: %s (auto).' % what).strip()
-        patch, bad = post_model.mesh_patch(glb, entry.get('name'), note, reply, (edit.get('feature') or {}).get('id'))
+        patch, bad = post_model.mesh_patch(glb, entry.get('name'), note, reply, fid)
         if bad:
             raise RuntimeError('mesh: %s' % bad)
         err = post_model.patch_room(db, code, patch)

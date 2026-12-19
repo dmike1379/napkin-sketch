@@ -23,17 +23,18 @@ Without --features, --mesh uses <mesh>.features.json
 when cad_kit wrote one beside the mesh. Works in spec mode too (otherwise the page lists Extrude1..n from the parts). The file must be under 3 MB (about 4 MB as base64).
 Spec format (same as v1 model.json): {"name", "units": "mm", "note", "parts": [{"type": "extrude",
   "outline": [[x,y],...] or "circle": {"cx","cy","r"}, "holes": [...], "depth", "color", "z"}]}
-Env NAPKIN_DB overrides the database address; NAPKIN_DB_AUTH (optional) is sent as ?auth=...
+Env NAPKIN_DB overrides the database address; posting needs the database secret
+(.secret/db_secret.txt or env NAPKIN_DB_AUTH; sent only to the project database, never printed).
 """
 import base64, json, os, re, sys, time, urllib.parse, urllib.request
+import safety
 
-DEFAULT_DB = 'https://family-games-c7db4-default-rtdb.firebaseio.com'
-CODE_RE = re.compile(r'^([A-Z]{4}|TEST[A-Z0-9]{2,12})$')
+DEFAULT_DB = safety.DEFAULT_DB
 MESH_MAX_BYTES = 3 * 1024 * 1024      # base64 makes it 4/3 bigger: keeps the model node under ~4 MB
 
 
 def log(msg):
-    print(msg, flush=True)
+    print(msg if msg is __doc__ else safety.one_line(msg), flush=True)
 
 
 def check_spec(spec):
@@ -139,8 +140,8 @@ def mesh_model(path, name=None, note=None):
 
 def patch_room(db, code, patch, auth=None, timeout=20):
     """One PATCH on napkin/rooms/<CODE> (keys may be paths like chat/<key>). Quiet: returns None, or the error text
-    (the auth value hidden). auth=None uses env NAPKIN_DB_AUTH."""
-    auth = os.environ.get('NAPKIN_DB_AUTH') if auth is None else auth
+    (the auth value hidden). auth=None uses the database secret: the rules let only the secret post models and Claude's messages."""
+    auth = safety.secret_for(db) if auth is None else auth
     url = '%s/napkin/rooms/%s.json%s' % (db.rstrip('/'), code, ('?' + urllib.parse.urlencode({'auth': auth})) if auth else '')
     try:
         req = urllib.request.Request(url, data=json.dumps(patch).encode('utf-8'), method='PATCH',
@@ -148,9 +149,7 @@ def patch_room(db, code, patch, auth=None, timeout=20):
         with urllib.request.urlopen(req, timeout=timeout) as r:
             r.read()
     except Exception as e:
-        msg = str(e)
-        if auth: msg = msg.replace(auth, '***').replace(urllib.parse.quote(auth, safe=''), '***')
-        return msg
+        return safety.mask(e, auth)
     return None
 
 
@@ -248,7 +247,7 @@ def main(argv):
     if not reply_only and len(args) != (1 if mesh else 2):
         log(__doc__); log('DONE (nothing sent)'); return 2
     code = re.sub(r'[^A-Z0-9]', '', args[0].upper())
-    if not CODE_RE.match(code):
+    if not safety.valid_code(code):
         log('ERROR not a room code: %s' % args[0]); log('DONE (nothing sent)'); return 2
     if reply_only:
         log('1/3 a chat reply from Claude%s%s' % (' about %s' % feature if feature else '', ' with %d answer buttons' % len(options) if options else ''))

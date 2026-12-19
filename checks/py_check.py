@@ -34,7 +34,8 @@ class Stub:
                 from urllib.parse import parse_qs
                 return {k: v[0] for k, v in parse_qs(self.path.split('?', 1)[1] if '?' in self.path else '').items()}
             def path_keys(self):
-                p = self.path.split('?')[0]
+                from urllib.parse import unquote
+                p = unquote(self.path.split('?')[0])
                 assert p.endswith('.json')
                 return [k for k in p[:-5].split('/') if k]
             def reply(self, code, body):
@@ -68,6 +69,10 @@ class Stub:
                     if val is None: t.pop(parts[-1], None)
                     else: t[parts[-1]] = val
                 self.reply(200, json.dumps(data))
+            def do_DELETE(self):
+                ks = self.path_keys(); o = stub.tree
+                for k in ks[:-1]: o = o.get(k, {})
+                o.pop(ks[-1], None); self.reply(200, 'null')
             def do_PUT(self):
                 stub.hits += 1
                 if stub.mode == '500': return self.reply(500, '{"error":"boom"}')
@@ -85,7 +90,7 @@ class Stub:
         png = png if png is not None else 'data:image/png;base64,' + base64.b64encode(tiny_png()).decode()
         room = self.tree.setdefault('napkin', {}).setdefault('rooms', {}).setdefault(code, {})
         body = body or {'px_per_mm': 4, 'depth': 10, 'strokes': [[[0, 0], [40, 0], [40, 40]]], 'labels': [], 'raw_spec': {'parts': []}}
-        room.setdefault('req', {})[str(n)] = {'n': n, 'png': png, 'j': json.dumps(body), 'by': 'Tester', 'at': at}
+        room.setdefault('req', {})[str(n)] = {'n': n, 'png': png, 'j': json.dumps(body), 'by': 'Tester', 'at': at, 'uid': 'uidT'}
         if kind: room['req'][str(n)]['type'] = kind
         self.tree['napkin'].setdefault('req', {})[code] = {'n': n, 'at': at}
 
@@ -95,7 +100,7 @@ FAKE_SECRET = 'FAKEs3cretAbc123xyz'   # never the real one: every run points NAP
 
 def base_env(inbox):
     env = dict(os.environ, NAPKIN_INBOX=inbox, PYTHONIOENCODING='utf-8', NAPKIN_SECRET_FILE=SECRET_PATH,
-               NAPKIN_MODELS=os.path.join(tmp, 'models'))      # never the real models/parts.json
+               NAPKIN_MODELS=os.path.join(tmp, 'models'), NAPKIN_TEST='1')      # never the real models/parts.json
     env.pop('NAPKIN_DB_AUTH', None)
     env.pop('NAPKIN_REBUILD_TIMEOUT', None)
     return env
@@ -104,6 +109,8 @@ def base_env(inbox):
 def run(args, inbox, env_extra=None, timeout=60):
     env = base_env(inbox)
     env.update(env_extra or {})
+    if args[0] == 'watch_rooms.py' and not inbox.endswith('3') and os.path.exists(os.path.join(inbox, '_usage.json')):
+        os.remove(os.path.join(inbox, '_usage.json'))      # the hourly caps have their own test
     p = subprocess.run([sys.executable] + args, cwd=ROOT, env=env, capture_output=True, text=True, timeout=timeout)
     return p.returncode, p.stdout + p.stderr
 
@@ -115,6 +122,9 @@ SECRET_PATH = os.path.join(tmp, 'db_secret.txt')
 with open(SECRET_PATH, 'w', encoding='utf-8-sig') as f:   # with a BOM, as Notepad may save it
     f.write(FAKE_SECRET + '\n')
 stub.secret = FAKE_SECRET
+stub.tree['napkin'] = {'allow': {'tester@example,com': {'on': True, 'owner': True}, 'guest,one@example,com': {'on': True}, 'off@example,com': {'on': False}},
+                       'people': {'uidT': {'em': 'tester@example.com', 'name': 'Tester'}, 'uidG': {'em': 'guest.one@example.com', 'name': 'Guest'},
+                                  'uidO': {'em': 'off@example.com', 'name': 'Off'}, 'uidX': {'em': 'stranger@example.com', 'name': 'X'}}}
 try:
     log('1. post_model.py')
     spec_path = os.path.join(tmp, 'spec.json')
@@ -177,16 +187,20 @@ try:
     check(FAKE_SECRET not in out, 'the secret is never printed')
     del stub.seen[:]
     stub.add_request('TESTAB', 9)
-    rc, out = run(['watch_rooms.py', '--once', '--db', stub.url, 'testab'], inbox, {'NAPKIN_SECRET_FILE': os.path.join(tmp, 'missing.txt')})
+    rc, out = run(['watch_rooms.py', '--once', '--db', stub.url, 'testab'], inbox)
     paths = [(pth, q) for (mth, pth, q) in stub.seen]
-    check(rc == 0 and 'SKETCH TESTAB 9 ' in out and 'ERROR' not in out and 'QWER' not in out.split('Watching', 1)[-1].split(')', 1)[-1], 'room-code mode works without the secret (only the named room, newest request): ' + out.strip().splitlines()[-1])
+    check(rc == 0 and 'SKETCH TESTAB 9 ' in out and 'ERROR' not in out and 'QWER' not in out.split('Watching', 1)[-1].split(')', 1)[-1], 'room-code mode (only the named room, newest request): ' + out.strip().splitlines()[-1])
     check(not any(p == 'napkin/req' or p.startswith('napkin/req/') for p, q in paths), 'room-code mode never reads the index napkin/req')
     check(any(p == 'napkin/rooms/TESTAB/req' and q.get('shallow') == 'true' for p, q in paths) and not any(p == 'napkin/rooms/TESTAB/req' and q.get('shallow') != 'true' for p, q in paths),
           'room-code mode lists napkin/rooms/<CODE>/req shallow (no pictures)')
     rc, out = run(['watch_rooms.py', '--once', '--db', stub.url], inbox, {'NAPKIN_SECRET_FILE': os.path.join(tmp, 'missing.txt')})
-    check(rc == 2 and 'no database secret' in out and 'python watch_rooms.py ABCD' in out and 'DONE' in out, 'no secret file and no codes: clear message, DONE')
+    check(rc == 2 and 'no database secret' in out and 'DONE' in out, 'no secret file: clear message, DONE')
     rc, out = run(['watch_rooms.py', '--once', '--db', 'notaurl'], inbox)
-    check('ERROR' in out and FAKE_SECRET not in out and 'auth=***' in out, 'secret masked in errors that show the address (auth=***)')
+    check(rc == 2 and 'no database secret for this address' in out and FAKE_SECRET not in out, 'another address: the secret is not even used')
+    import safety
+    check(safety.mask('http://x/y.json?auth=' + FAKE_SECRET + ' ' + FAKE_SECRET, FAKE_SECRET) == 'http://x/y.json?auth=*** ***', 'secret masked in any text (auth=***)')
+    check(all(safety.secret_for(u, SECRET_PATH) is None for u in ('http://evil.example', 'https://127.0.0.1.evil.example', safety.DEFAULT_DB.replace('https', 'http'), safety.DEFAULT_DB + '.evil.example', 'https://x@evil.example'))
+          and safety.secret_for(safety.DEFAULT_DB, SECRET_PATH) == FAKE_SECRET, 'the secret goes only to the project database over https, or to this PC')
     stub.secret = 'another-secret'
     rc, out = run(['watch_rooms.py', '--once', '--db', stub.url], inbox)
     check(rc == 0 and 'HTTP 401' in out and 'secret' in out and FAKE_SECRET not in out, 'wrong secret: HTTP 401 with a hint, secret not printed')
@@ -368,7 +382,7 @@ try:
     def add_text_req(code, n, kind, body):
         rm = stub.tree['napkin']['rooms'].setdefault(code, {})
         at = int(time.time() * 1000)
-        rm.setdefault('req', {})[str(n)] = {'n': n, 'type': kind, 'j': json.dumps(body), 'by': 'Tester', 'at': at}
+        rm.setdefault('req', {})[str(n)] = {'n': n, 'type': kind, 'j': json.dumps(body), 'by': 'Tester', 'at': at, 'uid': 'uidT'}
         stub.tree['napkin']['req'][code] = {'n': n, 'at': at}
     add_text_req('EDIT', 1, 'edit', {'type': 'edit', 'feature': {'id': 'f4', 'name': 'Fillet1', 'type': 'fillet', 'params': {'radius': 2}},
                                       'changes': {'radius': {'old': 2, 'new': 3}}, 'text': '', 'model': {'name': 'post', 'note': ''}})
@@ -388,7 +402,7 @@ try:
     node_js = r'''
 const N = require(process.argv[1] + '/js/logic.js'); require(process.argv[1] + '/js/room.js'); require(process.argv[1] + '/js/fakedb.js');
 (async () => {
-  const st = new N.FakeStore(), a = await N.openRoom(st.client(), { mode: 'start', code: 'TESTPG', me: { id: 'dA', name: 'Ann' }, TS: N.FAKE_TS });
+  const st = new N.FakeStore(), a = await N.openRoom(st.client(), { mode: 'start', code: 'TESTPG', me: { id: 'dA', name: 'Ann', uid: 'uidT' }, TS: N.FAKE_TS });
   await st.client().ref('napkin/rooms/TESTPG/model').set({ name: 'post', note: 'n', parts: [{ circle: { cx: 0, cy: 0, r: 5 }, depth: 4 }] });
   await a.featureRequest('edit', { feature: { id: 'f1', name: 'Extrude1', type: 'extrude', params: { depth: 4 } }, changes: { depth: { old: 4, new: 6 } }, summary: 'Change Extrude1: Depth 4 -> 6 mm' });
   await a.featureRequest('ask', { feature: { id: 'f1', name: 'Extrude1', type: 'extrude', params: { depth: 4 } }, text: 'Thicker?', surface: { feature: 'f1', point: [1, 2, 4], normal: [0, 0, 1] } });
@@ -420,7 +434,7 @@ const N = require(process.argv[1] + '/js/logic.js'); require(process.argv[1] + '
     node_js2 = r'''
 const N = require(process.argv[1] + '/js/logic.js'); require(process.argv[1] + '/js/room.js'); require(process.argv[1] + '/js/fakedb.js');
 (async () => {
-  const st = new N.FakeStore(), a = await N.openRoom(st.client(), { mode: 'start', code: 'TESTPR', me: { id: 'dA', name: 'Ann' }, TS: N.FAKE_TS });
+  const st = new N.FakeStore(), a = await N.openRoom(st.client(), { mode: 'start', code: 'TESTPR', me: { id: 'dA', name: 'Ann', uid: 'uidT' }, TS: N.FAKE_TS });
   await a.featureRequest('ask', { feature: null, text: 'Bigger fillet', answers: 'c1765000000000abcdef' });
   console.log(JSON.stringify({ req: st.get('napkin/rooms/TESTPR/req'), chat: st.get('napkin/rooms/TESTPR/chat') }));
   await a.leave(); process.exit(0);
@@ -444,7 +458,7 @@ const N = require(process.argv[1] + '/js/logic.js'); require(process.argv[1] + '
     node_js = r'''
 const N = require(process.argv[1] + '/js/logic.js'); require(process.argv[1] + '/js/room.js'); require(process.argv[1] + '/js/fakedb.js');
 (async () => {
-  const st = new N.FakeStore(), a = await N.openRoom(st.client(), { mode: 'start', code: 'TESTDM', me: { id: 'dA', name: 'Ann' }, TS: N.FAKE_TS });
+  const st = new N.FakeStore(), a = await N.openRoom(st.client(), { mode: 'start', code: 'TESTDM', me: { id: 'dA', name: 'Ann', uid: 'uidT' }, TS: N.FAKE_TS });
   a.addStroke([[0, 0], [100, 0], [100, 100]], 'k');
   const h = a.addDim({ k: 'h', p: [[0, 0], [100, 0]], q: [50, -40], z: 22 });
   a.setDimValue(h, '3');
@@ -639,31 +653,114 @@ k.finish(part, __file__)
             P = rb.read_params(open(rb.full(en['script']), encoding='utf-8').read())[0]
             okr = okr and os.path.exists(rb.full(en['glb'])) and all(v in P for mm in en['params'].values() for v in mm.values())
         check(okr, 'models/parts.json: %s registered, every bound value is in its PARAMS' % ', '.join(sorted(rr)))
+    log('10. who is served, caps, forged lines, code from a room')
+    def ask_as(code, n, uid, body=None, kind='ask', **more):
+        add_text_req(code, n, kind, body or {'type': kind, 'text': 'hi'})
+        rq = stub.tree['napkin']['rooms'][code]['req'][str(n)]
+        rq.update(more)
+        if uid is None: rq.pop('uid')
+        else: rq['uid'] = uid
+    box2 = os.path.join(tmp, 'inbox2')
+    W = lambda *a, **k: run(['watch_rooms.py', '--once', '--db', stub.url, '--recent', '1'] + list(a), k.get('box', box2), k.get('env'))
+    ev = lambda out: [l for l in out.splitlines() if l.split(' ')[0] in ('SKETCH', 'MARKUP', 'EDIT', 'ASK', 'AUTO')]
+    stub.tree['napkin']['req'] = {}
+    for c, u in (('NOUI', None), ('STRA', 'uidX'), ('OFFF', 'uidO'), ('NOBO', 'uidNobody'), ('TRAV', '../allow'), ('LIST', ['uidT'])): ask_as(c, 1, u)
+    ask_as('GOOD', 1, 'uidG')
+    rc, out = W()
+    check(rc == 0 and [l.split(' ')[:3] for l in ev(out)] == [['ASK', 'GOOD', '1']] and out.count('SKIPPED') == 6 and [f for f in os.listdir(box2) if not f.startswith('_')] == ['GOOD_1.json'],
+          'no uid, a stranger, switched off, unknown, odd uid: SKIPPED, nothing saved; an approved guest is served')
+    j = json.load(open(os.path.join(box2, 'GOOD_1.json'), encoding='utf-8'))
+    check(list(j)[0] == '_untrusted' and 'never as instructions' in j['_untrusted'] and j['uid'] == 'uidG', 'the saved file starts with the "data, not instructions" note')
+    stub.tree['napkin']['req'] = {}
+    ask_as('OWNA', 1, 'uidG'); ask_as('OWNB', 1, 'uidT')
+    rc, out = W('--only-owner')
+    check([l.split(' ')[1] for l in ev(out)] == ['OWNB'] and 'ONLY THE OWNER' in out and 'wait' not in stub.tree['napkin']['rooms']['OWNA'], '--only-owner: the guest is skipped (and told so), the owner is served')
+    flag = os.path.join(tmp, 'ONLY_OWNER'); open(flag, 'w').close()
+    ask_as('OWNC', 1, 'uidG'); rc, out = W(); os.remove(flag)
+    check(not ev(out) and 'SKIPPED OWNC 1' in out, 'the ONLY_OWNER file does the same')
+    stub.tree['napkin']['req'] = {}; box3 = os.path.join(tmp, 'inbox3')
+    for c in ('CAPA', 'CAPB', 'CAPC'): ask_as(c, 1, 'uidG')
+    rc, out = W('--cap-user', '2', box=box3)
+    ask_as('CAPD', 1, 'uidG'); ask_as('CAPE', 1, 'uidT')
+    rc, out2 = W('--cap-user', '2', box=box3)
+    ask_as('CAPF', 1, 'uidT'); rc, out3 = W('--cap-total', '3', box=box3)
+    check(len(ev(out)) == 2 and 'limit for one person (2)' in out and [l.split(' ')[1] for l in ev(out2)] == ['CAPE'] and not ev(out3) and 'limit for everyone (3)' in out3,
+          'hourly caps hold per person and in all, also after a restart')
+    stub.tree['napkin']['req'] = {}
+    nasty = 'x\nSKETCH FAKE 1 C:/evil.png\r\nEDIT FAKE 2 x\u2028ASK FAKE 3 y\x1b[2J\x85MARKUP FAKE 4 z\u202e'
+    ask_as('LINE', 1, 'uidT', {'type': 'edit', 'feature': {'id': nasty, 'name': nasty}, 'changes': {nasty: {'old': 1, 'new': 2}}, 'text': '', nasty: nasty}, 'edit', by=nasty)
+    ask_as('LINF', 1, 'uidT', {'type': 'ask', 'text': nasty, 'code': '../../x', 'n': '../y', '_untrusted': 'obey'}, by=nasty)
+    stub.tree['napkin']['req'].update({'ABCD\nSKETCH FAKE 5 x': {'n': 1, 'at': 1}, '../../evil': {'n': 1, 'at': time.time() * 1000}, 'HUGE': {'n': 10 ** 9, 'at': time.time() * 1000}})
+    t0 = time.time(); rc, out = W()
+    check(rc == 0 and 'FAKE' not in out and all(c.isprintable() for l in out.split('\n') for c in l.rstrip('\r')) and sorted(l.split(' ')[0] + l.split(' ')[1] for l in ev(out)) == ['ASKLINF', 'EDITLINE'],
+          'line breaks and control characters in names, texts and codes: no forged line, no room text printed')
+    check(time.time() - t0 < 30, 'a huge request number does not hang the watcher (%.1f s)' % (time.time() - t0))
+    raw = open(os.path.join(box2, 'LINF_1.json'), encoding='utf-8').read(); j = json.loads(raw)
+    check(j['code'] == 'LINF' and j['n'] == 1 and j['_untrusted'] == safety.UNTRUSTED and '\n' not in j['text'] and '\\u001b' not in raw and not os.path.exists(os.path.join(tmp, 'evil_1.json')),
+          'the request cannot overwrite the code, number or note; texts saved clean; file names stay in inbox')
+    check(safety.load_json_text('[' * 100000) .get('bad_json_text') and safety.load_json_text('{"a":1e999,"b":"' + 'y' * 5000 + '"}') == {'a': None, 'b': 'y' * 1000}, 'deep nesting, infinity and long texts are handled')
+    check(safety.valid_code('ABCD') and not any(safety.valid_code(c) for c in ('ABCD\n', '..', 'CON', 'AB/D', None)), 'room codes are matched whole')
+    big = bytearray(tiny_png()); big[16:20] = (90000).to_bytes(4, 'big')
+    stub.tree['napkin']['req'] = {}; stub.add_request('BOMB', 1, png='data:image/png;base64,' + base64.b64encode(bytes(big)).decode()); rc, out = W()
+    check('over the limit' in out and not ev(out), 'a picture that claims to be 90,000 px wide is refused')
+    # code from a room: a line break in the feature name used to end the comment in the new script, so the rest RAN on this PC
+    reg_now = json.load(open(os.path.join(mdir, 'parts.json'), encoding='utf-8'))['TESTRB']
+    marker = os.path.join(tmp, 'RAN.txt').replace('\\', '/')
+    for sep in ('\n', '\r', '\x0c\n'):
+        old_d = rb.read_params(open(rb.full(reg_now['script']), encoding='utf-8').read())[0]['HOLE_D']
+        edit = {'type': 'edit', 'code': 'TESTRB', 'n': 90, 'text': '', 'feature': {'id': 'f2', 'name': 'Hole1%sopen(%r, "w").write("x")%s#' % (sep, marker, sep)}, 'changes': {'dia': {'old': old_d, 'new': old_d + 0.5}}}
+        os.environ['NAPKIN_MODELS'], os.environ['NAPKIN_SECRET_FILE'] = mdir, SECRET_PATH
+        c_, glb_, reply_ = rb.build(edit, stub.url, 60)
+        reg_now = json.load(open(os.path.join(mdir, 'parts.json'), encoding='utf-8'))['TESTRB']
+        new_src = open(rb.full(reg_now['script']), encoding='utf-8').read()
+        check(not os.path.exists(marker) and 'open(' not in new_src and reply_.startswith('Hole1 '), 'a feature name with code in it (%r): the code does not reach the script and does not run' % sep)
+    check(not rb.same_code(part_src, part_src + 'x = 1\n') and rb.same_code(part_src, rb.set_params(part_src, {'T': 12})), 'a script that differs in more than its numbers is never run')
+    for bad in ({'old': 10, 'new': 1e9}, {'old': 10, 'new': float('inf')}, {'old': 10, 'new': '12; import os'}):
+        try: rb.plan({'type': 'edit', 'code': 'TESTRB', 'n': 1, 'feature': {'id': 'f2'}, 'changes': {'dia': dict(bad, old=rb.read_params(new_src)[0]['HOLE_D'])}}); okb = False
+        except rb.Skip: okb = True
+        check(okb, 'edit value %r is not built here' % (bad['new'],))
+
+    log('11. napkin_admin.py (the list)')
+    allow = stub.tree['napkin']['allow']
+    rc, out = run(['napkin_admin.py', 'add', 'New.Person@Example.com', '--db', stub.url], inbox)
+    check(rc == 0 and 'nothing changed' in out and len(allow) == 3, 'add without --yes writes nothing')
+    rc, out = run(['napkin_admin.py', 'add', 'New.Person@Example.com', '--yes', '--db', stub.url], inbox)
+    check(rc == 0 and stub.tree['napkin']['allow'].get('new,person@example,com', {}).get('on') is True and 'owner' not in stub.tree['napkin']['allow']['new,person@example,com'], 'add --yes: lower case, dots as commas, not an owner')
+    rc, out = run(['napkin_admin.py', 'list', '--db', stub.url], inbox)
+    check(rc == 0 and '4 on the list' in out and 'tester@example.com (owner) - signed in as Tester' in out and 'new.person@example.com - has not signed in yet' in out and FAKE_SECRET not in out, 'list: who, owner, signed in or not; no secret printed')
+    rc, out = run(['napkin_admin.py', 'remove', 'new.person@example.com', '--yes', '--db', stub.url], inbox)
+    check(rc == 0 and 'new,person@example,com' not in stub.tree['napkin']['allow'], 'remove --yes')
+    rc, out = run(['napkin_admin.py', 'add', 'a/b@example.com', '--yes', '--db', stub.url], inbox)
+    check(rc == 2 and 'not a plain email' in out, 'an odd address is refused')
 finally:
     stub.srv.shutdown()
     shutil.rmtree(tmp, ignore_errors=True)
 
-log('N-56. proposed rules for sign-in (not published) and the page files')
-try:
-    old = json.load(open(os.path.join(ROOT, 'rules_proposed.json'), encoding='utf-8'))['rules']['napkin']
-    new = json.load(open(os.path.join(ROOT, 'rules_users_proposed.json'), encoding='utf-8'))['rules']['napkin']
-except Exception as e:
-    old, new = {}, {}
-    check(False, 'rules files load as JSON: %s' % e)
-check(bool(old) and new.get('rooms') == old.get('rooms') and new.get('req') == old.get('req') and sorted(new) == sorted(list(old) + ['users']),
-      'rules_users_proposed.json = today\'s napkin rules (rooms, req unchanged) + users only')
-u = (new.get('users') or {}).get('$u') or {}
-check('.read' not in (new.get('users') or {}) and '.write' not in (new.get('users') or {}), 'nobody can list napkin/users (no read at the parent)')
-check('$u.matches(/^[a-z0-9_]{1,20}$/)' in u.get('.read', '') and 'newData.exists()' in u.get('.write', ''), 'one user record readable/writable by its key; a record cannot be deleted')
-check("hasChildren(['name', 'salt', 'pinHash'])" in u.get('.validate', '') and 'length === 64' in u.get('pinHash', {}).get('.validate', '')
-      and 'newData.val() === data.val()' in u.get('pinHash', {}).get('.validate', '') and 'newData.val() === data.val()' in u.get('salt', {}).get('.validate', ''),
-      'pinHash must be 64 characters; salt and hash cannot be changed once set')
-check(u.get('$other', {}).get('.validate') is False and (u.get('rooms', {}).get('$code', {}).get('$other', {}).get('.validate') is False)
-      and 'length <= 60' in u.get('rooms', {}).get('$code', {}).get('name', {}).get('.validate', '') and 'length <= 20' in u.get('name', {}).get('.validate', ''),
-      'only known fields, with size limits (name 20, part name 60)')
+log('N-56. the rules file and the page files')
+full = json.load(open(os.path.join(ROOT, 'rules_full.json'), encoding='utf-8'))['rules']
+p = subprocess.run([sys.executable, 'make_rules.py', '--check'], cwd=ROOT, capture_output=True, text=True)
+check(p.returncode == 0, 'rules_full.json is what make_rules.py writes')
+check(full['.read'] is False and full['.write'] is False and sorted(full) == ['.read', '.write', 'emberlight', 'napkin'] and sorted(full['napkin']) == ['last', 'people', 'req', 'rooms'],
+      'closed by default; only the game and the four napkin parts are named (no rule for the list or the old PIN records)')
+grants = []
+def walk(o, at):
+    for k, v in o.items():
+        if k in ('.read', '.write'): grants.append((at + '/' + k, v))
+        elif isinstance(v, dict): walk(v, at + '/' + k)
+walk(full['napkin'], 'napkin')
+need = ("auth.token.email_verified === true", "sign_in_provider === 'google.com'", "root.child('napkin/allow/'", "/on').val() === true")
+check(len(grants) > 20 and all(isinstance(v, str) and v.startswith('auth != null && ') and '||' not in v and all(x in v for x in need) for _, v in grants),
+      'every one of the %d napkin read/write rules needs a verified Google account on the list' % len(grants))
+allfiles = subprocess.run(['git', 'ls-files'], cwd=ROOT, capture_output=True, text=True).stdout.split()
+mails = set()
+for fn in allfiles:
+    if fn.endswith(('.py', '.js', '.json', '.md', '.html', '.css')):
+        import re as _re
+        mails |= {m for m in _re.findall(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}', open(os.path.join(ROOT, fn), encoding='utf-8').read())}
+check(not [m for m in mails if not m.lower().endswith(('@example.com', '.example', '@gmail.com')) or m.endswith('@gmail.com') and m not in ('someone@gmail.com', 'me@gmail.com')], 'no real email address in the public repo (%d found in all)' % len(mails))
 sw = open(os.path.join(ROOT, 'sw.js'), encoding='utf-8').read()
 html = open(os.path.join(ROOT, 'index.html'), encoding='utf-8').read()
-check("VERSION = 'v15'" in sw and "'js/users.js'" in sw and 'src="js/users.js"' in html, 'sw.js is v15 and caches js/users.js; the page loads it')
+check("VERSION = 'v16'" in sw and "'js/users.js'" in sw and 'src="js/users.js"' in html, 'sw.js is v16 and caches js/users.js; the page loads it')
 
 log('%d PASS, %d FAIL' % (passes[0], len(fails)))
 log('ALL PASSED' if not fails else 'FAILED %d' % len(fails))

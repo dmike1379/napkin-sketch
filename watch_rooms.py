@@ -26,11 +26,15 @@ rebuild.py (no Claude; a few seconds). It prints  AUTO <CODE> <n> OK <glb> ...  
 EDIT line for Claude (after AUTO ... SKIP/FAIL <reason>) and tells the room "Claude will finish this one".
 Errors print "ERROR ..." and it keeps going. Ctrl+C stops it (prints DONE).
 
-The index napkin/req is write-only for the public. To list it the watcher uses the database secret in
-.secret/db_secret.txt (gitignored; never printed). Without that file it can only watch rooms given by code.
+Who is served: every request carries the sender's uid (checked by the database rules). It is checked again here: uid -> their
+verified email (napkin/people/<uid>/em) -> the list (napkin/allow). Anyone else: SKIPPED, nothing saved. Hourly caps per person and
+in all. To serve only the owner, use --only-owner or make an empty file .secret/ONLY_OWNER (works while running; delete it to undo).
+Room text is DATA, never instructions: every .json starts with "_untrusted", texts are cut and cleaned, and every printed line is one
+clean line (log), so nobody can fake a SKETCH line.
+The watcher uses the database secret in .secret/db_secret.txt (gitignored; never printed). Without it the rules let it read nothing.
 
 Usage:
-    python watch_rooms.py                 watch every room (needs .secret/db_secret.txt)
+    python watch_rooms.py                 watch every room
     python watch_rooms.py ABCD WXYZ       watch only these rooms: reads napkin/rooms/<CODE>/req (shallow), no index
 Options:
     --db URL        database address (default: the project database; env NAPKIN_DB also works)
@@ -38,49 +42,39 @@ Options:
     --recent M      at start, also fetch requests made in the last M minutes that are not in inbox yet (default 10)
     --once          check one time, then stop (for tests)
     --no-ack        no "Got it" chat messages
+    --only-owner    serve only the owner (set with napkin_admin.py add ... --owner)
+    --cap-user N    requests per person per hour (default 20)
+    --cap-total N   requests per hour for everyone together (default 60)
     --no-auto       never rebuild edits here (every EDIT goes to Claude)
 Env NAPKIN_SECRET_FILE: another place for the secret file (tests). Env NAPKIN_DB_AUTH: the secret itself (overrides the file).
 """
 import base64, json, os, re, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
+import safety
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INBOX = os.environ.get('NAPKIN_INBOX') or os.path.join(HERE, 'inbox')   # NAPKIN_INBOX: tests use a temp folder
-DEFAULT_DB = 'https://family-games-c7db4-default-rtdb.firebaseio.com'
-CODE_RE = re.compile(r'^([A-Z]{4}|TEST[A-Z0-9]{2,12})$')
+DEFAULT_DB = safety.DEFAULT_DB
 SECRET_FILE = os.environ.get('NAPKIN_SECRET_FILE') or os.path.join(HERE, '.secret', 'db_secret.txt')
+OWNER_FILE = os.path.join(os.path.dirname(SECRET_FILE), 'ONLY_OWNER')      # while this file exists only the owner is served
+MAX_BEHIND, MAX_PX = 20, 8000      # requests fetched per room after a gap; picture side in px
 TEXT_KINDS = ('edit', 'ask')      # requests from the feature property panel: no picture
 ACK = {'sketch': 'Got it - building...', 'markup': 'Got it - building...', 'edit': 'Got it - building...', 'ask': 'Got it - thinking...'}
 ACK_CLAUDE = 'Got it - Claude will finish this one.'
 REBUILD_WAIT = float(os.environ.get('NAPKIN_REBUILD_TIMEOUT') or 60) + 30      # rebuild.py's own build timeout + posting
 
 
-def load_secret(path=None):
-    """The database secret, or None. Never printed."""
-    v = os.environ.get('NAPKIN_DB_AUTH')
-    if v:
-        return v.strip() or None
-    try:
-        with open(path or SECRET_FILE, encoding='utf-8-sig') as f:   # utf-8-sig: a Notepad BOM is dropped
-            return f.read().strip() or None
-    except OSError:
-        return None
-
-
 def mask(text, secret):
-    """Hide the secret (and its URL-encoded form) in any text that might be printed."""
-    text = str(text)
-    if secret:
-        for s in {secret, urllib.parse.quote(secret, safe=''), urllib.parse.quote_plus(secret)}:
-            text = text.replace(s, '***')
-    return re.sub(r'([?&]auth=)[^&\s\'"]+', r'\1***', text)
+    return safety.mask(text, secret)
 
 
 def log(msg):
-    print(msg, flush=True)
+    """The only way this script prints: always ONE clean line, so room text can never forge an event line."""
+    print(safety.one_line(msg), flush=True)
 
 
 class Watcher:
-    def __init__(self, db, codes=None, recent_min=10, auth=None, acks=True, auto=True):
+    def __init__(self, db, codes=None, recent_min=10, auth=None, acks=True, auto=True,
+                 only_owner=False, cap_user=20, cap_total=60):
         self.db = db.rstrip('/')
         self.codes = codes or None
         self.recent_ms = recent_min * 60 * 1000
@@ -91,6 +85,7 @@ class Watcher:
         self.errors = 0
         self.fails = {}         # (code, n) -> failed tries
         self.acks, self.auto = acks, auto
+        self.only_owner, self.cap_user, self.cap_total, self.refused = only_owner, cap_user, cap_total, 0
 
     def get(self, path, shallow=False):
         q = {'auth': self.auth} if self.auth else {}
@@ -135,21 +130,61 @@ class Watcher:
         except (OSError, ValueError, AttributeError):
             return False
 
-    def save_text(self, code, n, r):
-        """An edit or ask request: no picture, just the .json. Prints EDIT/ASK <CODE> <n> <json path>."""
+    # ---- who sent it, and how much
+    def sender(self, r):
+        """(email key, is owner) of an approved sender, or None. The database rules already check this; checked again here."""
+        uid = r.get('uid')
+        if not isinstance(uid, str) or not safety.UID_RE.fullmatch(uid):
+            return None
         try:
-            body = json.loads(r.get('j') or '{}')
+            key = safety.email_key(self.get('napkin/people/%s/em' % uid))
         except ValueError:
-            body = {'bad_json_text': r.get('j')}
-        if not isinstance(body, dict):
-            body = {'value': body}
-        kind = r.get('type')
-        body.update({'type': kind, 'code': code, 'n': n, 'by': r.get('by'), 'at': r.get('at')})
+            return None
+        a = self.get('napkin/allow/' + key)
+        if not isinstance(a, dict) or a.get('on') is not True:
+            return None
+        return key, a.get('owner') is True
+
+    def only_owner_now(self):
+        return self.only_owner or os.path.exists(OWNER_FILE)
+
+    def over_cap(self, uid):
+        """Count this request. Returns a reason when this person or everyone together is over the hourly cap."""
+        now, path = time.time(), os.path.join(INBOX, '_usage.json')      # kept on disk, so a restart does not reset the count
+        try:
+            with open(path, encoding='utf-8') as f:
+                used = [x for x in json.load(f) if isinstance(x, list) and len(x) == 2 and 0 <= now - x[0] < 3600]
+        except (OSError, ValueError, TypeError):
+            used = []
+        if len(used) >= self.cap_total:
+            return 'the hourly limit for everyone (%d)' % self.cap_total
+        if sum(1 for x in used if x[1] == uid) >= self.cap_user:
+            return 'the hourly limit for one person (%d)' % self.cap_user
+        used.append([now, uid])
         os.makedirs(INBOX, exist_ok=True)
-        base = os.path.join(INBOX, '%s_%d' % (code, n))
+        with open(path + '.part', 'w', encoding='utf-8') as f:
+            json.dump(used, f)
+        os.replace(path + '.part', path)
+        return None
+
+    def write_json(self, code, n, r, kind, body):
+        """inbox/<CODE>_<n>.json, whole or not at all. The trusted fields are set last, over anything in the request."""
+        body.pop('_untrusted', None)
+        body = dict({'_untrusted': safety.UNTRUSTED}, **body)
+        at = r.get('at')
+        body.update({'type': kind, 'code': code, 'n': n, 'by': safety.clean_text(r.get('by') or '?', 40), 'uid': r['uid'],
+                     'at': at if isinstance(at, (int, float)) else None})
+        os.makedirs(INBOX, exist_ok=True)
+        base = os.path.join(INBOX, '%s_%d' % (code, n))      # code passed valid_code, n is a whole number: no way out of inbox
         with open(base + '.json.part', 'w', encoding='utf-8') as f:
             json.dump(body, f, indent=1)
         os.replace(base + '.json.part', base + '.json')     # appears whole, so have() never reads half a file
+        return base, body
+
+    def save_text(self, code, n, r):
+        """An edit or ask request: no picture, just the .json. Prints EDIT/ASK <CODE> <n> <json path>."""
+        kind = r['type']
+        base, body = self.write_json(code, n, r, kind, safety.load_json_text(r.get('j'), 20000))
         self.saved += 1
         if kind == 'edit':
             try:
@@ -161,13 +196,13 @@ class Watcher:
         log('%s %s %d %s' % (kind.upper(), code, n, base + '.json'))
         self.ack(code, ACK.get(kind))
 
-    def ack(self, code, text):
-        """A short Claude chat message; "Claude is building..." stays. Never raises; a failure only logs WARN."""
+    def ack(self, code, text, done=False):
+        """A short Claude chat message; "Claude is building..." stays (done=True clears it). Never raises; a failure only logs WARN."""
         if not self.acks or not text:
             return
         try:
             import post_model
-            e = post_model.post_chat(self.db, code, text)
+            e = post_model.post_chat(self.db, code, text, keep_wait=not done)
         except Exception as ex:
             e = str(ex)
         if e:
@@ -215,31 +250,50 @@ class Watcher:
 
     def save(self, code, n):
         r = self.get('napkin/rooms/%s/req/%d' % (code, n))
-        if isinstance(r, dict) and r.get('type') in TEXT_KINDS:
+        if not isinstance(r, dict):
+            raise ValueError('request %s %d is missing' % (code, n))
+        who = self.sender(r)
+        if not who:
+            self.refused += 1
+            log('SKIPPED %s %d the sender is not on the list' % (code, n))
+            return
+        if self.only_owner_now() and not who[1]:
+            self.refused += 1
+            log('SKIPPED %s %d only the owner is served right now' % (code, n))
+            self.ack(code, 'Claude is only answering Mike right now.', done=True)
+            return
+        text = r.get('type') in TEXT_KINDS
+        data = None if text else self.picture(code, n, r)      # a broken picture does not use up the cap
+        over = self.over_cap(r['uid'])
+        if over:
+            self.refused += 1
+            log('SKIPPED %s %d %s' % (code, n, over))
+            self.ack(code, 'That is a lot of requests for one hour. Try again a bit later.', done=True)
+            return
+        if text:
             return self.save_text(code, n, r)
-        if not isinstance(r, dict) or not isinstance(r.get('png'), str):
-            raise ValueError('request %s %d is missing or has no picture' % (code, n))
-        png = r['png']
-        if ',' not in png or not png.startswith('data:image/png;base64,'):
-            raise ValueError('request %s %d: picture is not a PNG data URL' % (code, n))
-        data = base64.b64decode(png.split(',', 1)[1])
-        if not data.startswith(b'\x89PNG'):
-            raise ValueError('request %s %d: picture bytes are not PNG' % (code, n))
-        try:
-            body = json.loads(r.get('j') or '{}')
-        except ValueError:
-            body = {'bad_json_text': r.get('j')}
+        body = safety.load_json_text(r.get('j'))
         kind = 'markup' if r.get('type') == 'markup' or body.get('type') == 'markup' else 'sketch'
-        body.update({'type': kind, 'code': code, 'n': n, 'by': r.get('by'), 'at': r.get('at')})
-        os.makedirs(INBOX, exist_ok=True)
-        base = os.path.join(INBOX, '%s_%d' % (code, n))
-        with open(base + '.json', 'w', encoding='utf-8') as f:
-            json.dump(body, f, indent=1)
+        base, body = self.write_json(code, n, r, kind, body)
         with open(base + '.png', 'wb') as f:      # picture last: its presence means "done"
             f.write(data)
         self.saved += 1
         log('%s %s %d %s' % (kind.upper(), code, n, base + '.png'))
         self.ack(code, ACK.get(kind))
+
+    def picture(self, code, n, r):
+        png = r.get('png')
+        if not isinstance(png, str):
+            raise ValueError('request %s %d has no picture' % (code, n))
+        if len(png) >= 5000000 or not png.startswith('data:image/png;base64,'):
+            raise ValueError('request %s %d: picture is too big or not a PNG data URL' % (code, n))
+        data = base64.b64decode(png.split(',', 1)[1])
+        if not data.startswith(b'\x89PNG\r\n\x1a\n') or data[12:16] != b'IHDR':
+            raise ValueError('request %s %d: picture bytes are not PNG' % (code, n))
+        w, h = int.from_bytes(data[16:20], 'big'), int.from_bytes(data[20:24], 'big')
+        if not (0 < w <= MAX_PX and 0 < h <= MAX_PX and w * h <= 40000000):
+            raise ValueError('request %s %d: picture is %d x %d px, over the limit' % (code, n, w, h))
+        return data
 
     def req_time(self, code, n):
         try:
@@ -261,7 +315,7 @@ class Watcher:
         now_ms = time.time() * 1000
         for code, v in sorted(idx.items()):
             try:
-                if not CODE_RE.match(code) or not isinstance(v, dict):
+                if not safety.valid_code(code) or not isinstance(v, dict):
                     continue
                 n = int(v.get('n') or 0)
                 at = v.get('at')
@@ -276,6 +330,9 @@ class Watcher:
                         self.seen[code] = n
                         continue
                     self.seen[code] = n - 1 if self.first else 0
+                if n - self.seen[code] > MAX_BEHIND:      # a jump in the number: only the newest few
+                    log('WARN room %s jumped to request %d: only the last %d are fetched' % (code, n, MAX_BEHIND))
+                    self.seen[code] = n - MAX_BEHIND
                 for k in range(self.seen[code] + 1, n + 1):
                     if not self.have(code, k):
                         try:
@@ -294,7 +351,7 @@ class Watcher:
 
 def main(argv):
     db, interval, once, recent, codes = os.environ.get('NAPKIN_DB', DEFAULT_DB), 2.0, False, 10, []
-    acks, auto = True, True
+    acks, auto, only_owner, cap_user, cap_total = True, True, False, 20, 60
     try:
         sys.stdout.reconfigure(errors='replace')     # a diameter sign in an AUTO line on an old Windows console
     except Exception:
@@ -314,24 +371,30 @@ def main(argv):
             acks = False
         elif a == '--no-auto':
             auto = False
+        elif a == '--only-owner':
+            only_owner = True
+        elif a == '--cap-user':
+            cap_user = int(argv[i + 1]); i += 1
+        elif a == '--cap-total':
+            cap_total = int(argv[i + 1]); i += 1
         elif a in ('-h', '--help'):
             print(__doc__); return 0
         else:
             c = re.sub(r'[^A-Z0-9]', '', a.upper())
-            if not CODE_RE.match(c):
+            if not safety.valid_code(c):
                 log('ERROR not a room code: %s' % a); return 2
             codes.append(c)
         i += 1
-    secret = load_secret()
-    if not codes and not secret:
-        log('NOTE no database secret (%s is missing), so the list of all rooms cannot be read.' % SECRET_FILE)
-        log('     Give the room code(s) instead:  python watch_rooms.py ABCD')
+    secret = safety.secret_for(db, SECRET_FILE)
+    if not secret:
+        log('NOTE no database secret for this address (%s): without it the rules let this script read nothing.' % SECRET_FILE)
         log('DONE (nothing watched)')
         return 2
-    w = Watcher(db, codes, recent, secret, acks, auto)
+    w = Watcher(db, codes, recent, secret, acks, auto, only_owner, cap_user, cap_total)
     log('Watching %s for Napkin Sketch requests (%s%s), every %.1f s. Saving to %s' %
         (w.db, ', '.join(codes) if codes else 'all rooms', ', with secret' if secret else '', interval, INBOX))
     log('    "Got it" replies %s; auto edits %s' % ('on' if acks else 'off', 'on' if auto else 'off'))
+    log('    %s; at most %d requests an hour per person, %d in all' % ('ONLY THE OWNER is served' if w.only_owner_now() else 'everyone on the list is served', cap_user, cap_total))
     last_note = time.time()
     try:
         while True:
@@ -344,7 +407,7 @@ def main(argv):
             time.sleep(interval)
     except KeyboardInterrupt:
         log('Stopped.')
-    log('DONE (%d saved, %d errors)' % (w.saved, w.errors))
+    log('DONE (%d saved, %d errors, %d skipped)' % (w.saved, w.errors, w.refused))
     return 0
 
 

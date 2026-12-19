@@ -238,15 +238,11 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   await ra.leave(); await rb.leave();
   check(!store.get('napkin/rooms/' + ra.code + '/p'), 'everyone left: no one listed; the sketch stays for the watcher');
   check(store.subs.length === 0, 'all listeners removed (' + store.subs.length + ')');
-  // 13 hours later someone starts a room with the same code: request numbers keep counting
+  // a code that has a room is never taken over, however old the room is: its sketch stays
   store._put('napkin/rooms/' + ra.code + '/h/at', Date.now() - 13 * 3600 * 1000);
-  const reqnOld = +store.get('napkin/rooms/' + ra.code + '/reqn');
-  const D1 = store.client();
-  const rd = await N.openRoom(D1, { mode: 'start', code: ra.code, me: { id: 'dD', name: 'Dee' }, TS: N.FAKE_TS });
-  check(rd.code === ra.code && Object.keys(rd.strokes).length === 0 && !rd.model, 'an unused code can be reused after 12 hours (fresh, empty room)');
-  const n3 = await rd.makeIt3D({ png: 'data:image/png;base64,DDDD', px_per_mm: 4, depth: 3, strokes: [], labels: [], raw_spec: { parts: [] } });
-  check(n3 === reqnOld + 1 && n3 > 1, 'its first request is number ' + (reqnOld + 1) + ', not 1 (no mix-up with old files): ' + n3);
-  await rd.leave();
+  const keep = JSON.stringify(store.get('napkin/rooms/' + ra.code));
+  err = null; try { await N.openRoom(store.client(), { mode: 'start', code: ra.code, me: { id: 'dD', name: 'Dee' }, TS: N.FAKE_TS }); } catch (e) { err = e.message; }
+  check(err === 'taken' && JSON.stringify(store.get('napkin/rooms/' + ra.code)) === keep, 'an old room is never replaced by a new one with the same code');
 
   console.log('8b. Request pen: ask, queue, pass, not now, leaving');
   const q = new N.FakeStore(), QA = q.client(), QB = q.client(), QC = q.client();
@@ -742,51 +738,44 @@ const tick = () => new Promise(r => setTimeout(r, 0));
     await xa.leave(); await xb.leave();
   }
 
-  { console.log('10. sign-in and history (N-56)');
-  check(N.userKey('  Pat  Lee ') === 'pat_lee' && N.userKey('A.B-C') === 'a_b_c' && N.userKey('***') === '' && N.userKey('x'.repeat(40)).length === 20, 'user key: lower case, safe characters, max 20, blank when nothing usable');
-  check(N.validPin('1234') && N.validPin('123456') && !N.validPin('123') && !N.validPin('1234567') && !N.validPin('12a4') && !N.validPin(''), 'PIN is 4 to 6 digits');
-  const h1 = await N.hashPin('1234', 'abc');
-  check(/^[0-9a-f]{64}$/.test(h1) && h1 === await N.hashPin('1234', 'abc') && h1 !== await N.hashPin('1234', 'abd') && h1 !== await N.hashPin('1235', 'abc'), 'PIN hash: 64 hex, same in = same out, salt and PIN both change it');
-  check(N.newSalt() !== N.newSalt() && /^[0-9a-f]{32}$/.test(N.newSalt()), 'a new random salt per user (32 hex)');
+  { console.log('10. my record and history (after Google sign-in)');
+  check(N.personName('  Pat   Lee ') === 'Pat Lee' && N.personName('') === 'Guest' && N.personName('The CLAUDE bot') === 'Guest' && N.personName('x'.repeat(40)).length === 20, 'shown name: the Google name, max 20; blank or "Claude" = Guest');
+  check(!N.signIn && !N.hashPin && !N.validPin, 'the name + PIN sign-in is gone');
   const us = new N.FakeStore(), ua = us.client(), ub = us.client();
-  const s1 = await N.signIn(ua, 'Pat Lee', '4321');
-  const rec1 = us.get('napkin/users/pat_lee');
-  check(s1.created && s1.key === 'pat_lee' && s1.name === 'Pat Lee', 'first sign-in makes the account');
-  check(rec1 && rec1.name === 'Pat Lee' && rec1.pinHash.length === 64 && rec1.salt.length === 32 && typeof rec1.created === 'number', 'record: name, salt, 64-char hash, created');
-  check(!JSON.stringify(us.data).includes('4321'), 'the PIN itself is stored nowhere');
-  check(rec1.pinHash === await N.hashPin('4321', rec1.salt), 'stored hash = SHA-256 of salt:PIN');
-  const s2 = await N.signIn(ub, 'pat lee', '4321');
-  check(!s2.created && s2.key === 'pat_lee' && s2.name === 'Pat Lee', 'second sign-in (other device, other case) finds the same account');
-  check(us.get('napkin/users/pat_lee/pinHash') === rec1.pinHash && us.get('napkin/users/pat_lee/salt') === rec1.salt, 'signing in again never changes the salt or hash');
-  let err = '';
-  try { await N.signIn(ub, 'Pat Lee', '9999'); } catch (e) { err = e.message; }
-  check(err === 'badpin', 'wrong PIN is refused (' + err + ')');
-  err = ''; try { await N.signIn(ub, 'Pat Lee', '12'); } catch (e) { err = e.message; }
-  check(err === 'pin', 'a short PIN is refused before any database call');
-  err = ''; try { await N.signIn(ub, '***', '1234'); } catch (e) { err = e.message; }
-  check(err === 'noname', 'a name with no letters or digits is refused');
+  const gp = { uid: 'uPat', email: 'Pat.Lee@Example.com', name: 'Pat Lee' };
+  const s1 = await N.openPerson(ua, gp), rec1 = us.get('napkin/people/uPat');
+  check(s1.created && s1.key === 'uPat' && rec1.name === 'Pat Lee' && rec1.em === 'pat.lee@example.com' && Object.keys(rec1).sort().join() === 'created,em,name', 'first time: a record under the uid with email (lower case), name, created; no PIN, no hash');
+  const s2 = await N.openPerson(ub, Object.assign({}, gp, { name: 'Pat L' }));
+  check(!s2.created && us.get('napkin/people/uPat/name') === 'Pat L' && us.get('napkin/people/uPat/created') === rec1.created, 'next time (other device, new Google name): the same record, the name follows');
+  await N.openPerson(ub, gp);
+  let err = null;
   // shared history: two signed-in people in one room
-  const pat = { key: 'pat_lee', name: 'Pat Lee' };
-  const s3 = await N.signIn(ub, 'Sam Ray', '1111');
+  const pat = { key: 'uPat', name: 'Pat Lee' };
+  const s3 = await N.openPerson(ub, { uid: 'uSam', email: 'sam@example.com', name: 'Sam Ray' });
   const sam = { key: s3.key, name: s3.name };
-  const ra = await N.openRoom(ua, { mode: 'start', me: { id: 'u1', name: 'Pat Lee' }, TS: N.FAKE_TS });
+  const ra = await N.openRoom(ua, { mode: 'start', me: { id: 'u1', name: 'Pat Lee', uid: 'uPat' }, TS: N.FAKE_TS });
+  check(us.get('napkin/rooms/' + ra.code + '/owner') === 'uPat' && us.get('napkin/rooms/' + ra.code + '/p/u1/u') === 'uPat', 'the room records who made it, and the uid of who is here');
   await N.noteRoom(ua, pat, ra.code, '', N.FAKE_TS);
-  const rb = await N.openRoom(ub, { mode: 'join', code: ra.code, me: { id: 'u2', name: 'Sam Ray' }, TS: N.FAKE_TS });
+  const rb = await N.openRoom(ub, { mode: 'join', code: ra.code, me: { id: 'u2', name: 'Sam Ray', uid: 'uSam' }, TS: N.FAKE_TS });
   await N.noteRoom(ub, sam, rb.code, '', N.FAKE_TS);
-  check(us.get('napkin/users/pat_lee/rooms/' + ra.code + '/last') > 0 && us.get('napkin/users/sam_ray/rooms/' + ra.code + '/last') > 0, 'each person gets the room in their own history');
+  check(us.get('napkin/people/uPat/rooms/' + ra.code + '/last') > 0 && us.get('napkin/people/uSam/rooms/' + ra.code + '/last') > 0, 'each person gets the room in their own history');
   const mb = us.get('napkin/rooms/' + ra.code + '/mb') || {};
-  check(mb.pat_lee && mb.pat_lee.n === 'Pat Lee' && mb.sam_ray && mb.sam_ray.n === 'Sam Ray', 'the room keeps a member list of both');
+  check(mb.uPat && mb.uPat.n === 'Pat Lee' && mb.uSam && mb.uSam.n === 'Sam Ray', 'the room keeps a member list of both');
+  const qn = await rb.featureRequest('ask', { feature: null, text: 'Thicker?' }), qr = us.get('napkin/rooms/' + ra.code + '/req/' + qn), st = us.get('napkin/last/uSam');
+  check(qr.uid === 'uSam' && st.r === ra.code + '/' + qn && us.get('napkin/rooms/' + ra.code + '/chat/' + st.c).uid === 'uSam', 'a request carries the uid, and the sender\'s stamp names that request and chat line');
+  err = null; try { await ra.makeIt3D({ png: 'x', px_per_mm: 4, depth: 1, strokes: ['y'.repeat(N.REQ_JSON_MAX)], labels: [] }); } catch (e) { err = e.message; }
+  check(err === 'toobig', 'a request over the rules\' limit is stopped in the page');
   await ua.ref('napkin/rooms/' + ra.code + '/model').set({ name: 'hinge bracket', note: '', parts: [{ circle: { cx: 0, cy: 0, r: 5 }, depth: 2 }] });
   await N.notePartName(ua, pat, ra.code, 'hinge bracket');
-  check(us.get('napkin/users/pat_lee/rooms/' + ra.code + '/name') === 'hinge bracket', 'a named model updates the part name in history');
+  check(us.get('napkin/people/uPat/rooms/' + ra.code + '/name') === 'hinge bracket', 'a named model updates the part name in history');
   await rb.leave(); await ra.leave();
-  check(us.get('napkin/rooms/' + ra.code + '/mb/sam_ray'), 'leaving keeps the member list');
+  check(us.get('napkin/rooms/' + ra.code + '/mb/uSam'), 'leaving keeps the member list');
   await N.noteRoom(ua, pat, 'TESTOLD1', 'old part', 1000);
-  const recP = (await N.loadUser(ua, 'pat_lee'));
+  const recP = (await N.loadUser(ua, 'uPat'));
   const hist = await N.loadHistory(ub, recP.rooms);
   const hr = hist.find(r => r.code === ra.code);
   check(hist.length === 2 && hist[0].code === ra.code && hr.name === 'hinge bracket' && hr.people.join(',') === 'Pat Lee,Sam Ray', 'history: newest first, model name, people from the member list');
-  const samHist = await N.loadHistory(ub, (await N.loadUser(ub, 'sam_ray')).rooms);
+  const samHist = await N.loadHistory(ub, (await N.loadUser(ub, 'uSam')).rooms);
   check(samHist.length === 1 && samHist[0].name === 'hinge bracket', 'the other person sees the same part (and its name) in their history');
   check(N.searchHistory(hist, 'hinge').length === 1 && N.searchHistory(hist, ra.code.toLowerCase()).length === 1 && N.searchHistory(hist, 'sam').length === 1
     && N.searchHistory(hist, '1970-01-01').length === N.searchHistory(hist, '1970').length && N.searchHistory(hist, 'old part').length === 1 && N.searchHistory(hist, 'zzz').length === 0 && N.searchHistory(hist, '').length === 2,
@@ -797,15 +786,12 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   check(rec6.length === 6 && rec6[0].code === 'TESTR7' && rec6[5].code === 'TESTR2', 'Recent: the 6 newest');
   check(N.extraRooms(many, 5).join(',') === 'TESTR2,TESTR1,TESTR0', 'past the cap, the oldest are dropped');
   check(N.roomList({ bad: { last: 5 }, ABCD: { last: 1 } }).length === 1, 'odd keys in the record are ignored');
-  // the database rules refuse napkin/users (today's live rules): sign-in fails as "denied", rooms still work
-  const ds = new N.FakeStore(); ds.deny = ['napkin/users']; const dc = ds.client();
-  err = null; try { await N.signIn(dc, 'Pat Lee', '1234'); } catch (e) { err = e; }
-  check(err && N.isDenied(err), 'rules refuse napkin/users: sign-in rejects with a permission error');
-  const dr = await N.openRoom(dc, { mode: 'start', me: { id: 'g1', name: 'Pat Lee' }, TS: N.FAKE_TS });
-  err = null; try { await N.noteRoom(dc, pat, dr.code, '', N.FAKE_TS); } catch (e) { err = e; }
-  check(err && N.isDenied(err) && ds.get('napkin/rooms/' + dr.code + '/mb/pat_lee'), 'noting a room: the user write is refused, the room member list still written');
-  check(dr.canDraw() && ds.get('napkin/rooms/' + dr.code + '/h'), 'the name-only room works as before');
-  await dr.leave(); }
+  // not on the list: the rules refuse everything
+  const ds = new N.FakeStore(); ds.deny = ['napkin']; const dc = ds.client();
+  err = null; try { await N.openPerson(dc, gp); } catch (e) { err = e; }
+  check(err && N.isDenied(err), 'not on the list: opening my record rejects with a permission error');
+  err = null; try { await N.openRoom(dc, { mode: 'start', me: { id: 'g1', name: 'Pat Lee', uid: 'uPat' }, TS: N.FAKE_TS }); } catch (e) { err = e; }
+  check(err && N.isDenied(err) && !ds.data, 'and no room can be made'); }
 
   if (process.argv.includes('--next') && fs.existsSync(NEXT)) {
     require(NEXT);

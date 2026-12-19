@@ -8,7 +8,11 @@ from playwright.sync_api import sync_playwright
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-PORT = 8771
+def free_port():
+    import socket
+    with socket.socket() as k:
+        k.bind(('127.0.0.1', 0)); return k.getsockname()[1]
+PORT = free_port()      # never a fixed one: another job's server may be on it
 BASE = 'http://127.0.0.1:%d/' % PORT
 problems, fails, passes = [], [], [0]
 
@@ -152,15 +156,22 @@ def mclick(pg, sel, tap=False):
     (pg.tap if tap else pg.click)(sel)
 
 
-def sign_in(pg, name, pin='4321', t=10):
-    """Accounts are required (N-56): sign in with name + PIN; the signed-in start page shows."""
-    pg.fill('#siName', name); pg.fill('#siPin', pin); pg.click('#siBtn')
+def google(pg, name):
+    """Which "Google account" the test sign-in picks."""
+    key = name.lower().replace(' ', '_')
+    pg.evaluate('(u) => { window.__napkinFakeGoogle = u; }', {'uid': 'u_' + key, 'email': key.replace('_', '.') + '@example.com', 'name': name})
+
+
+def sign_in(pg, name, t=10):
+    """Sign in (the test stand-in for Google); the signed-in start page shows."""
+    wait_until(pg, '!document.getElementById("gBtn").disabled', t)
+    google(pg, name); pg.click('#gBtn')
     return wait_until(pg, '!document.getElementById("home").hidden', t)
 
 
-def new_room(pg, name, pin='4321'):
+def new_room(pg, name):
     """Sign in, then Start new drawing; True once the sketch screen is up."""
-    if pg.evaluate('document.getElementById("home").hidden'): sign_in(pg, name, pin)
+    if pg.evaluate('document.getElementById("home").hidden'): sign_in(pg, name)
     pg.click('#newBtn')
     return wait_until(pg, 'window.__napkinRoom && !document.getElementById("app").hidden', 15)
 
@@ -236,21 +247,19 @@ try:
         dialogs = []
         pg.on('dialog', lambda d: (dialogs.append(d.message), d.accept()))
         pg.goto(BASE + 'index.html?fake=1', wait_until='load')
-        check(pg.evaluate('!document.getElementById("name") && !document.getElementById("startBtn")') and pg.is_visible('#siBtn') and pg.is_hidden('#code')
+        check(pg.evaluate('!document.getElementById("name") && !document.getElementById("startBtn")') and wait_until(pg, '!document.getElementById("gBtn").disabled', 5) and pg.is_visible('#gBtn') and pg.is_hidden('#code') and pg.is_hidden('#noaccess')
               and pg.is_hidden('#joinBtn') and pg.is_hidden('#newBtn'), 'signed out: only Sign in; no guest name, no Start or Join')
-        check('Sign in to start or join' in pg.text_content('#signin label'), 'the sign-in box says it is needed to start or join')
-        att = pg.evaluate('["siName", "siPin"].map(i => { const e = document.getElementById(i); return [e.type, e.autocomplete, e.spellcheck, e.value]; })')
-        check(att == [['text', 'off', False, ''], ['text', 'off', False, '']] and pg.evaluate('getComputedStyle(siPin).webkitTextSecurity') == 'disc' and pg.get_attribute('#siPin', 'inputmode') == 'numeric',
-              'sign-in fields: no browser suggestions or password manager (plain text, autocomplete off), empty, the PIN masked and numeric: %s' % att)
+        check(pg.text_content('#gBtn').strip() == 'Sign in with Google' and not pg.evaluate('!!document.getElementById("siPin")') and pg.is_hidden('#appHint'), 'one button, Sign in with Google; no name or PIN boxes')
         for w in (1280, 390):
             pg.set_viewport_size({'width': w, 'height': 800})
-            bs = [pg.locator(x).bounding_box() for x in ('#siName', '#siPin', '#siBtn')]
-            check(all(b['x'] >= 0 and b['x'] + b['width'] <= w and b['height'] >= 36 for b in bs) and bs[0]['y'] + bs[0]['height'] <= bs[1]['y'] and bs[1]['y'] + bs[1]['height'] <= bs[2]['y'],
-                  '%d px: name, PIN and Sign in stack inside the screen, nothing overlapping' % w)
-            shot(pg, 'signin_0_fields_%d' % w)
+            b = pg.locator('#gBtn').bounding_box()
+            check(b['x'] >= 0 and b['x'] + b['width'] <= w and b['height'] >= 44, '%d px: the button fits and is finger-sized' % w)
+            shot(pg, 'signin_0_google_%d' % w)
         pg.set_viewport_size({'width': 1280, 'height': 800})
-        pg.fill('#siName', '   '); pg.fill('#siPin', '4321')
-        check(pg.is_disabled('#siBtn'), 'spaces only do not count as a name')
+        for code, say in (('auth/popup-blocked', 'blocked the Google window'), ('auth/popup-closed-by-user', 'was closed'), ('auth/unauthorized-domain', 'not switched on'), ('auth/odd', 'Could not sign in')):
+            pg.evaluate('(c) => { window.__napkinFakeAuthError = c; }', code); pg.click('#gBtn')
+            check(wait_until(pg, 'document.getElementById("siMsg").textContent.includes(%s)' % json.dumps(say), 3) and pg.is_enabled('#gBtn') and pg.is_hidden('#home'), '%s: %s' % (code, pg.text_content('#siMsg')))
+        pg.evaluate('window.__napkinFakeAuthError = null')
         check(sign_in(pg, 'Tester One'), 'signed in: the start page with Start new drawing and Join')
         check(pg.is_disabled('#joinBtn'), 'Join waits for a code')
         pg.fill('#code', 'ab')
@@ -1445,7 +1454,7 @@ try:
         mclick(pg, '#leave')
         check('room=' not in pg.url, 'Leave takes ?room= off the address, so a reload stays out (%s)' % pg.url)
         pg.reload(wait_until='load')
-        check(pg.is_visible('#siBtn') and pg.is_hidden('#app'), 'after a reload (test database gone): sign in again, not back in the room')
+        check(wait_until(pg, '!document.getElementById("gBtn").disabled', 5) and pg.is_visible('#gBtn') and pg.is_hidden('#app'), 'after a reload (test database gone): sign in again, not back in the room')
         # a second tab in the same browser is a second person
         t2 = ctx.new_page(); watch(t2, 'tab2')
         t2.goto(BASE + 'index.html?fake=1', wait_until='load')
@@ -1466,9 +1475,9 @@ try:
         ph = no_live_db(br.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True, device_scale_factor=2))
         pp = ph.new_page(); watch(pp, 'phone')
         pp.goto(BASE + 'index.html?fake=1&room=abcd', wait_until='load')
-        check(pp.text_content('#siMsg') == 'Sign in to join room ABCD.' and pp.is_hidden('#app'), 'a shared link asks to sign in first (%s)' % pp.text_content('#siMsg'))
+        check(wait_until(pp, 'document.getElementById("siMsg").textContent === "Sign in to join room ABCD."', 5) and pp.is_hidden('#app'), 'a shared link asks to sign in first (%s)' % pp.text_content('#siMsg'))
         shot(pp, 'phone_1_start')
-        pp.fill('#siName', 'Phone User'); pp.fill('#siPin', '4321'); pp.tap('#siBtn')
+        google(pp, 'Phone User'); pp.tap('#gBtn')
         check(wait_until(pp, 'document.getElementById("startMsg").textContent === "No room with that code. Check the letters."', 10) and pp.is_visible('#newBtn'),
               'signed in: it tries that room (none here: a clear message, Start new drawing still there)')
         pp.tap('#newBtn')
@@ -1686,29 +1695,24 @@ try:
         up.goto(BASE + 'index.html?fake=1&fakekeep=1', wait_until='load')
         HID = lambda i: 'document.getElementById("%s").hidden' % i
         VIS = lambda pg, sel: pg.evaluate('(() => { const e = document.querySelector(%s); return !!e && e.getClientRects().length > 0 && getComputedStyle(e).display !== "none"; })()' % json.dumps(sel))
-        check(VIS(up, '#signin') and up.is_disabled('#siBtn'), 'start page: Sign in (off until name and PIN)')
-        up.fill('#siName', 'Pat Lee'); up.fill('#siPin', '12')
-        check(up.is_disabled('#siBtn'), 'a 2-digit PIN does not count')
-        up.fill('#siPin', '43ab21')
-        check(up.input_value('#siPin') == '4321' and up.is_enabled('#siBtn'), 'PIN box keeps digits only; 4 digits turn Sign in on')
-        up.click('#siBtn')
+        check(wait_until(up, '!document.getElementById("gBtn").disabled', 5) and VIS(up, '#signin'), 'start page: Sign in with Google')
+        up.evaluate('localStorage.setItem("napkin_user", "old")')
+        google(up, 'Pat Lee'); up.click('#gBtn')
         check(wait_until(up, '!' + HID('home'), 10), 'first sign-in: the signed-in start page shows')
-        check(up.text_content('#hello') == 'Signed in as Pat Lee' and 'Your account is made' in up.text_content('#hmsg'), 'it greets the new account: %s / %s' % (up.text_content('#hello'), up.text_content('#hmsg')))
+        check(up.text_content('#hello') == 'Signed in as Pat Lee' and 'Welcome, Pat Lee' in up.text_content('#hmsg'), 'it greets the new account: %s / %s' % (up.text_content('#hello'), up.text_content('#hmsg')))
         check(VIS(up, '#code') and VIS(up, '#newBtn') and VIS(up, '#histBtn') and not VIS(up, '#signin'), 'Start new drawing, History and Join by code')
-        check(up.evaluate('JSON.parse(localStorage.getItem("napkin_user")).key') == 'pat_lee', 'stays signed in on this device (localStorage)')
-        check('4321' not in up.evaluate('JSON.stringify(window.__napkinFakeStore.data) + JSON.stringify(localStorage)'), 'the PIN is stored nowhere (only a salted hash)')
         check(up.evaluate('document.querySelectorAll("#recent li").length') == 0, 'Recent is empty for a new account')
         up.click('#newBtn')
         check(wait_until(up, R + ' && !document.getElementById("app").hidden', 15), 'Start new drawing opens a room')
         c1 = up.evaluate(R + '.code')
         check(up.evaluate(R + '.me.name') == 'Pat Lee', 'the signed-in name is the room name automatically')
-        check(wait_until(up, '!!window.__napkinFakeStore.get("napkin/users/pat_lee/rooms/%s/last") && !!window.__napkinFakeStore.get("napkin/rooms/%s/mb/pat_lee")' % (c1, c1), 5),
+        check(wait_until(up, '!!window.__napkinFakeStore.get("napkin/people/u_pat_lee/rooms/%s/last") && !!window.__napkinFakeStore.get("napkin/rooms/%s/mb/u_pat_lee")' % (c1, c1), 5),
               'the room is in my history and I am on its member list')
-        up.evaluate("""async (code) => { const c = window.__napkinFakeStore.client(); const u = await NAPKIN.signIn(c, 'Sam Ray', '1111');
+        up.evaluate("""async (code) => { const c = window.__napkinFakeStore.client(); const u = await NAPKIN.openPerson(c, {uid: 'u_sam', email: 'sam@example.com', name: 'Sam Ray'});
             window.__remote = await NAPKIN.openRoom(c, {mode: 'join', code, me: {id: 'dRemote', name: 'Sam Ray'}, TS: NAPKIN.FAKE_TS});
             await NAPKIN.noteRoom(c, {key: u.key, name: u.name}, code, '', NAPKIN.FAKE_TS); }""", c1)
         up.evaluate("""(code) => window.__napkinFakeStore.client().ref('napkin/rooms/' + code + '/model').set({name: 'hinge bracket', note: 'up', parts: [{circle: {cx: 0, cy: 0, r: 5}, depth: 2}]})""", c1)
-        check(wait_until(up, 'window.__napkinFakeStore.get("napkin/users/pat_lee/rooms/%s/name") === "hinge bracket"' % c1, 5), 'a named model lands: the part name in my history follows')
+        check(wait_until(up, 'window.__napkinFakeStore.get("napkin/people/u_pat_lee/rooms/%s/name") === "hinge bracket"' % c1, 5), 'a named model lands: the part name in my history follows')
         up.evaluate('window.__remote.leave()')
         mclick(up, '#leave')
         check(wait_until(up, 'document.querySelectorAll("#recent li").length === 1', 5), 'after Leave: Recent shows the part')
@@ -1743,13 +1747,13 @@ try:
         wait_until(up, '!NAPKIN_DEBUG.camView().moving', 3)
         mclick(up, '#layout')
         g = up.locator('#right .pipgrip').bounding_box(); up.mouse.move(g['x'] + 40, g['y'] + 10); up.mouse.down(); up.mouse.move(g['x'] - 300, g['y'] - 150, steps=5); up.mouse.up()
-        check(wait_until(up, '((window.__napkinFakeStore.get("napkin/users/pat_lee/prefs") || {}).pip || "").startsWith("1,L,")', 6), 'a change is saved to my account about 2 s later')
-        pf = up.evaluate('window.__napkinFakeStore.get("napkin/users/pat_lee/prefs")')
+        check(wait_until(up, '((window.__napkinFakeStore.get("napkin/people/u_pat_lee/prefs") || {}).pip || "").startsWith("1,L,")', 6), 'a change is saved to my account about 2 s later')
+        pf = up.evaluate('window.__napkinFakeStore.get("napkin/people/u_pat_lee/prefs")')
         check(pf['room'] == c1 and pf['pip'].startswith('1,L,') and len(pf['cam'].split(',')) == 6 and isinstance(pf['split'], (int, float)) and pf['kb'] and isinstance(pf['chat'], bool),
               'prefs: last room, camera, divider, picture in picture, keyboard, chat fold (%s)' % pf)
-        check(up.evaluate('NAPKIN.prefsOk(window.__napkinFakeStore.get("napkin/users/pat_lee/prefs"))'), 'every pref fits the live database rule (key letters/digits/_, number, true/false or text <= 200)')
+        check(up.evaluate('NAPKIN.prefsOk(window.__napkinFakeStore.get("napkin/people/u_pat_lee/prefs"))'), 'every pref fits the live database rule (key letters/digits/_, number, true/false or text <= 200)')
         up.click('#unit'); up.evaluate('NAPKIN_DEBUG.flushPrefs()')
-        check(wait_until(up, '(window.__napkinFakeStore.get("napkin/users/pat_lee/prefs") || {}).unit === "in"', 5), 'the in | mm toggle is saved to my account (unit "in")')
+        check(wait_until(up, '(window.__napkinFakeStore.get("napkin/people/u_pat_lee/prefs") || {}).unit === "in"', 5), 'the in | mm toggle is saved to my account (unit "in")')
         lay0 = up.evaluate('NAPKIN_DEBUG.layout()')
         mclick(up, '#leave')
         check(wait_until(up, '!document.getElementById("reopen").hidden', 5) and 'hinge bracket' in up.text_content('#reopen') and c1 in up.text_content('#reopen'),
@@ -1782,32 +1786,30 @@ try:
         mclick(up, '#leave')
         up.reload(wait_until='load')
         check(wait_until(up, '!' + HID('home') + ' && document.querySelectorAll("#recent li").length === 2', 10) and up.text_content('#hello') == 'Signed in as Pat Lee', 'after a reload: still signed in, Recent kept')
-        check(VIS(up, '#hello') and not VIS(up, '#siName') and not VIS(up, '#siPin'), 'signed in: "Signed in as" and Sign out, no refilled name or PIN fields')
+        check(VIS(up, '#hello') and not VIS(up, '#gBtn') and not up.evaluate('localStorage.getItem("napkin_user")'), 'signed in: "Signed in as" and Sign out; the old name + PIN entry on this device is gone')
         up.click('#soBtn')
-        check(VIS(up, '#signin') and not VIS(up, '#code') and not up.evaluate('localStorage.getItem("napkin_user")'), 'Sign out: back to Sign in only (no way into a room)')
-        check(up.input_value('#siName') == '' and up.input_value('#siPin') == '', 'after Sign out the name and PIN fields are empty')
+        check(wait_until(up, HID('home'), 5) and VIS(up, '#signin') and not VIS(up, '#code'), 'Sign out: back to Sign in only (no way into a room)')
         check(up.is_hidden('#reopen'), 'signed out: no "Back to" button')
         up.goto(BASE + 'index.html?fake=1&fakekeep=1&room=' + c1.lower(), wait_until='load')
-        check(up.text_content('#siMsg') == 'Sign in to join room %s.' % c1 and up.is_hidden('#app'), 'a ?room= link while signed out: sign in first (%s)' % up.text_content('#siMsg'))
-        up.fill('#siName', 'Pat Lee'); up.fill('#siPin', '4321'); up.click('#siBtn')
+        check(wait_until(up, 'document.getElementById("siMsg").textContent === "Sign in to join room %s."' % c1, 5) and up.is_hidden('#app'), 'a ?room= link while signed out: sign in first (%s)' % up.text_content('#siMsg'))
+        google(up, 'Pat Lee'); up.click('#gBtn')
         check(wait_until(up, R + ' && %s.code === "%s" && !document.getElementById("app").hidden' % (R, c1), 15), 'then straight into that room')
         up.goto(BASE + 'index.html?fake=1&fakekeep=1&room=' + c1.lower(), wait_until='load')
         check(wait_until(up, R + ' && %s.code === "%s" && !document.getElementById("app").hidden' % (R, c1), 15), 'already signed in: a ?room= link goes straight into the room')
         up.click('#unit'); mclick(up, '#leave')
         check('room=' not in up.url and up.is_visible('#newBtn'), 'Leave: back to the start page, the link is used up')
-        up.click('#soBtn')
-        up.fill('#siName', 'Pat Lee'); up.fill('#siPin', '9999'); up.click('#siBtn')
-        check(wait_until(up, 'document.getElementById("siMsg").textContent === "Wrong PIN for Pat Lee. Try again."', 5) and up.is_hidden('#home') and up.input_value('#siPin') == '',
-              'wrong PIN: a clear message, PIN box emptied, not signed in')
-        up.fill('#siPin', '4321'); up.press('#siPin', 'Enter')
-        check(wait_until(up, '!' + HID('home') + ' && document.querySelectorAll("#recent li").length === 2', 10) and up.text_content('#hmsg') == '', 'right PIN (Enter): signed in, the same parts, no "account made" line')
+        up.click('#soBtn'); wait_until(up, HID('home'), 5)
+        sign_in(up, 'Lee Other')
+        check(up.text_content('#hello') == 'Signed in as Lee Other' and up.evaluate('document.querySelectorAll("#recent li").length') == 0 and up.is_hidden('#reopen'), 'another account on the same device sees its own (empty) list, not mine')
+        up.click('#soBtn'); wait_until(up, HID('home'), 5); sign_in(up, 'Pat Lee')
+        check(wait_until(up, 'document.querySelectorAll("#recent li").length === 2', 10) and up.text_content('#hmsg') == '', 'back to my account: the same parts, no welcome line')
         # a new room with no model yet: the old room's saved camera is dropped, so its first model frames itself
         up.click('#newBtn')
         check(wait_until(up, R + ' && !document.getElementById("app").hidden && typeof NAPKIN_DEBUG !== "undefined"', 15), 'a new room')
         c3 = up.evaluate(R + '.code')
         up.evaluate('NAPKIN_DEBUG.flushPrefs()')
-        check(wait_until(up, '(window.__napkinFakeStore.get("napkin/users/pat_lee/prefs") || {}).room === "%s"' % c3, 5)
-              and not up.evaluate('window.__napkinFakeStore.get("napkin/users/pat_lee/prefs").cam'), 'prefs: the new room, and no camera from the old one')
+        check(wait_until(up, '(window.__napkinFakeStore.get("napkin/people/u_pat_lee/prefs") || {}).room === "%s"' % c3, 5)
+              and not up.evaluate('window.__napkinFakeStore.get("napkin/people/u_pat_lee/prefs").cam'), 'prefs: the new room, and no camera from the old one')
         mclick(up, '#leave'); wait_until(up, '!document.getElementById("reopen").hidden', 5)
         up.click('#reopen')
         wait_until(up, R + ' && %s.code === "%s"' % (R, c3), 15)
@@ -1815,29 +1817,32 @@ try:
         check(wait_until(up, 'NAPKIN_DEBUG.modelParts() === 1', 10) and up.evaluate('NAPKIN_DEBUG.camView().dir[2]') < 0.95, 'Back to that room: its first model gets the usual framing (not the old top view)')
         cu.close()
 
-        log('8d. sign-in when the database rules do not allow it yet (no guest fallback)')
+        log('8d. signed in with Google but not on the list')
         cd = no_live_db(br.new_context(viewport={'width': 1280, 'height': 800}))
-        cd.add_init_script("window.__napkinFakeDeny = ['napkin/users']")
+        cd.add_init_script("if (!sessionStorage.added) window.__napkinFakeDeny = ['napkin']")
         dp = cd.new_page(); watch(dp, 'deny')
-        dp.goto(BASE + 'index.html?fake=1', wait_until='load')
-        dp.fill('#siName', 'Pat Lee'); dp.fill('#siPin', '1234'); dp.click('#siBtn')
-        check(wait_until(dp, 'document.getElementById("siMsg").textContent.includes("not switched on yet")', 5) and dp.is_hidden('#home') and dp.is_hidden('#app'),
-              'refused by the rules: a clear "not switched on yet" message, not signed in, no room (%s)' % dp.text_content('#siMsg'))
-        check(dp.evaluate('!document.getElementById("name") && !document.getElementById("startBtn")') and dp.is_hidden('#code'), 'no guest way in (no name box, no Join)')
-        # signed in earlier on this device, but the rules now refuse: the page still works, history is off
-        dp.evaluate('localStorage.setItem("napkin_user", JSON.stringify({key: "pat_lee", name: "Pat Lee"}))')
-        dp.reload(wait_until='load')
-        check(wait_until(dp, 'document.getElementById("hmsg").textContent.startsWith("History unavailable")', 10) and dp.is_disabled('#histBtn') and dp.is_hidden('#recentBox'),
-              'signed in but refused: "History unavailable", History off')
-        dp.click('#newBtn')
-        check(wait_until(dp, R + ' && !document.getElementById("app").hidden', 15) and dp.evaluate(R + '.me.name') == 'Pat Lee', 'Start new drawing still works under the name (name-only)')
+        dp.goto(BASE + 'index.html?fake=1&fakekeep=1&room=abcd', wait_until='load')
+        wait_until(dp, '!document.getElementById("gBtn").disabled', 5); google(dp, 'New Person'); dp.click('#gBtn')
+        check(wait_until(dp, '!document.getElementById("noaccess").hidden', 5) and dp.is_hidden('#home') and dp.is_hidden('#app') and dp.is_hidden('#signin') and dp.is_hidden('#code'),
+              'a friendly "Ask Mike to add you" screen and nothing else (no Join, no room)')
+        check('Ask Mike to add you' in dp.text_content('#noaccess') and dp.text_content('#naMail') == 'new.person@example.com', 'it shows the address to tell Mike')
+        check(dp.evaluate('window.__napkinFakeStore.data === null'), 'nothing was written')
+        shot(dp, 'signin_4_not_approved_1280'); dp.set_viewport_size({'width': 390, 'height': 800}); shot(dp, 'signin_4_not_approved_390')
+        dp.click('#naRetry'); check(wait_until(dp, '!document.getElementById("noaccess").hidden', 5), 'Try again before Mike adds them: the same screen')
+        dp.reload(wait_until='load'); check(wait_until(dp, '!document.getElementById("noaccess").hidden', 10), 'after a reload too')
+        dp.evaluate('window.__napkinFakeDeny = []; sessionStorage.added = 1'); dp.click('#naRetry')
+        check(wait_until(dp, '!document.getElementById("home").hidden && document.getElementById("startMsg").textContent.startsWith("No room with that code")', 10), 'added by Mike, Try again: in, and the link is followed')
+        dp.click('#newBtn'); wait_until(dp, R + ' && !document.getElementById("app").hidden', 15); mclick(dp, '#leave')
+        dp.evaluate("window.__napkinFakeDeny = ['napkin']"); dp.click('#histBtn')
+        check(wait_until(dp, '!document.getElementById("noaccess").hidden', 5) and dp.is_hidden('#home') and dp.is_hidden('#history'), 'taken off the list later: back to "Ask Mike to add you"')
+        dp.click('#naOut'); check(wait_until(dp, '!document.getElementById("signin").hidden && !document.getElementById("gBtn").disabled', 5) and dp.is_hidden('#noaccess'), 'Use another account: the sign-in button')
         cd.close()
 
         log('8e. signed-in start page on a phone')
         cp = no_live_db(br.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True, device_scale_factor=2))
         mp = cp.new_page(); watch(mp, 'phone-user')
         mp.goto(BASE + 'index.html?fake=1', wait_until='load')
-        mp.fill('#siName', 'Pat Lee'); mp.fill('#siPin', '4321'); mp.tap('#siBtn')
+        wait_until(mp, '!document.getElementById("gBtn").disabled', 5); google(mp, 'Pat Lee'); mp.tap('#gBtn')
         wait_until(mp, '!' + HID('home'), 10)
         nb = mp.locator('#newBtn').bounding_box()
         check(nb and nb['width'] > 300 and nb['y'] + nb['height'] < 844 and mp.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'phone: a big Start new drawing on screen, nothing off the side')
@@ -1848,8 +1853,8 @@ try:
         c2 = no_live_db(br.new_context(viewport={'width': 1000, 'height': 700}))
         sp = c2.new_page(); watch(sp, 'sw')
         sp.goto('http://localhost:%d/index.html' % PORT, wait_until='load')
-        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v15")', 20)
-        check(ok, 'service worker cached the app as napkin-v15')
+        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v16")', 20)
+        check(ok, 'service worker cached the app as napkin-v16')
         check(sp.evaluate('fetch("manifest.webmanifest").then(r => r.json()).then(m => m.display)') == 'fullscreen', 'manifest asks for full screen')
         # stale page fix: our page and code come network first (past the browser's HTTP cache), the cache only offline
         sp.reload(wait_until='load')
@@ -1868,7 +1873,7 @@ try:
         sp.goto('http://localhost:%d/checks/shots/sw_probe.html' % PORT, wait_until='load'); v2 = sp.text_content('#v')
         check(v1 == 'V1' and v2 == 'V2', 'service worker: opening a page gets the new copy at once (%s, %s)' % (v1, v2))
         sp.goto('http://localhost:%d/?room=abcd' % PORT, wait_until='load')
-        check(sp.evaluate('!!document.getElementById("vtriad") && !!document.getElementById("siBtn")') and sp.evaluate('navigator.serviceWorker.controller !== null'),
+        check(sp.evaluate('!!document.getElementById("vtriad") && !!document.getElementById("gBtn")') and sp.evaluate('navigator.serviceWorker.controller !== null'),
               'a ?room=... address opens the current page through the service worker')
         c2.set_offline(True)
         try:
