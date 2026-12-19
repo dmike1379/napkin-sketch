@@ -151,6 +151,8 @@
     </div>
     <div id="divider" title="Drag to resize"></div>
     <div id="right"><div class="tag" id="viewtag">3D</div>
+      <!-- this half shows the 3D view or the chat (remembered per room on this device) -->
+      <div id="half" role="group" aria-label="This half shows"><button id="half3d" type="button" aria-pressed="true">3D</button><button id="halfChat" type="button" aria-pressed="false">Chat</button></div>
       <div class="pipbar"><div class="pipsize" title="Drag to make the picture bigger or smaller"></div><div class="pipgrip" title="Drag to move the picture anywhere">&#10303;</div><button class="pipdock" type="button" hidden title="Put the picture back in the corner">Dock</button></div>
       <div id="fdock">
         <div id="ftree" hidden><button id="fthead" type="button" aria-expanded="true">Features <span id="ftarrow">&#9662;</span></button><ol id="ftlist"></ol></div>
@@ -174,7 +176,7 @@
       </div>
       <div id="building" hidden><div id="bspin"></div><div id="btext">Claude is building...</div><div id="btime"></div></div>
       <div id="bdock">
-        <div id="chat" hidden><button id="chead" type="button" aria-expanded="true">Chat with Claude <span id="ccount"></span> <span id="carrow">&#9662;</span></button><ol id="clist"></ol>
+        <div id="chat" hidden><button id="chead" type="button" aria-expanded="true">Chat with Claude <span id="ccount"></span> <span id="carrow">&#9662;</span></button><button id="cread" type="button" aria-pressed="false" hidden>Read to me</button><ol id="clist"></ol>
           <div id="creply" hidden><input id="cin" maxlength="1000" autocomplete="off" placeholder="Reply to Claude..."><button id="csend" type="button">Send</button></div>
           <div id="chint" hidden>Request the pen to reply</div></div>
         <div id="note" hidden></div>

@@ -226,6 +226,19 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 #chead { display: block; width: 100%; text-align: left; background: transparent; color: #fff; border: 0; font-size: 13px; font-weight: 600;
   padding: 5px 10px; cursor: pointer; min-height: 0; }
 #chat.shut #clist { display: none; }
+/* read aloud: the switch in the chat header, a speaker on each Claude message (the icon is CSS, so a line's text stays clean) */
+#chat { position: relative; }
+#cread { position: absolute; top: 2px; right: 4px; min-height: 0; font-size: 12px; padding: 4px 10px; border-radius: 12px; cursor: pointer;
+  background: rgba(255,255,255,.1); color: #fff; border: 1px solid rgba(255,255,255,.35); }
+#cread[hidden] { display: none; }
+#cread::before { content: "\1F508\FE0E  "; }
+#cread.on { background: #2f7de1; border-color: #8fc1ff; }
+#cread.on::before { content: "\1F50A\FE0E  "; }
+#clist .csay { min-height: 0; font-size: 16px; line-height: 1; padding: 5px 9px; margin-left: 6px; border-radius: 12px; cursor: pointer; vertical-align: middle;
+  background: rgba(47,125,225,.35); color: #fff; border: 1px solid rgba(143,193,255,.5); }
+#clist .csay::before { content: "\1F50A\FE0E"; }
+#clist .csay.now { background: rgba(47,125,225,.95); }
+#clist .csay.now::before { content: "\25A0"; }
 #clist { list-style: none; margin: 0; padding: 0 10px 6px; max-height: 150px; overflow: auto; }
 #clist li { padding: 2px 0; white-space: pre-wrap; word-break: break-word; }
 #clist .cw { font-weight: 600; color: #b9c4d0; }
@@ -247,6 +260,41 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 #ftlist .fi { display: inline-block; width: 1.4em; text-align: center; color: #8fc1ff; }
 #ftlist .fd { color: #b9c4d0; }
 #main.pip .small #fdock, #main.pip .small #chat { display: none; }
+/* 3D | Chat: what this half shows. Chat fills the half with big text and finger-sized buttons; the 3D view stays loaded behind it */
+#half { position: absolute; top: 6px; right: 8px; z-index: 4; display: flex; }
+#half button { min-height: 34px; padding: 4px 14px; font-size: 14px; border-radius: 0; background: rgba(10,14,20,.6); color: #fff; border: 1px solid rgba(255,255,255,.35); touch-action: manipulation; }
+#half button:first-child { border-radius: 10px 0 0 10px; border-right: 0; }
+#half button:last-child { border-radius: 0 10px 10px 0; }
+#half button.on { background: #2f7de1; border-color: #8fc1ff; }
+#half3d.new::after { content: " \25CF"; color: #ffd76b; }
+#main.pip .small #half { display: none; }
+#right.chatbig #vcube, #right.chatbig #fdock, #right.chatbig #note, #right.chatbig #viewtag, #right.chatbig #carrow { display: none; }
+#right.chatbig #bdock { inset: 0; padding: 48px 8px 8px; z-index: 3; pointer-events: auto; background: #141a22; }
+#right.chatbig #chat { flex: 1; min-height: 0; max-width: none; display: flex; flex-direction: column; font-size: 19px; line-height: 1.4; backdrop-filter: none; }
+#right.chatbig #chead { font-size: 16px; padding: 10px 12px; cursor: default; }
+#right.chatbig #cread { font-size: 16px; padding: 6px 14px; top: 4px; }
+#right.chatbig #clist { display: block; flex: 1; min-height: 0; max-height: none; padding: 0 12px 8px; }
+#right.chatbig #clist li { padding: 6px 0; }
+#right.chatbig #clist .csay { font-size: 20px; padding: 8px 13px; }
+#right.chatbig #clist .copts { gap: 8px; margin: 8px 0 4px; }
+#right.chatbig #clist .copts button { font-size: 18px; min-height: 44px; padding: 8px 16px; border-radius: 22px; }
+#right.chatbig #creply:not([hidden]) { display: flex; gap: 8px; padding: 0 12px 12px; }
+#right.chatbig #cin { font-size: 19px; min-height: 46px; padding: 6px 10px; border-radius: 8px; }
+#right.chatbig #csend { font-size: 18px; min-height: 46px; padding: 6px 18px; }
+#right.chatbig #chint:not([hidden]) { display: block; font-size: 16px; }
+#right.chatbig #building { left: 8px; top: 8px; transform: none; z-index: 4; max-width: calc(100% - 150px); padding: 5px 10px; font-size: 14px; border-radius: 8px; }
+#right.chatbig #building:not([hidden]) { display: flex; gap: 8px; align-items: center; }
+#right.chatbig #bspin { width: 14px; height: 14px; margin: 0; border-width: 2px; flex: none; }
+#right.chatbig #btime { margin: 0; white-space: nowrap; }
+/* phone: "Read to me", the waiting spinner with its time, and 3D | Chat share one row, so the lines get the room */
+#right.chatbig.narrow #bdock { padding: 6px 6px 6px; }
+#right.chatbig.narrow #chat { border: 0; background: none; padding-top: 42px; }
+#right.chatbig.narrow #chead { display: none; }
+#right.chatbig.narrow #cread { top: 0; right: auto; left: 2px; font-size: 14px; min-height: 34px; }
+#right.chatbig.narrow #clist { padding: 0 6px 6px; max-height: none; }
+#right.chatbig.narrow #creply:not([hidden]) { padding: 0 2px 2px; }
+#right.chatbig.narrow #building { left: 142px; padding: 8px 8px; }
+#right.chatbig.narrow #btext { display: none; }
 /* a narrow 3D pane (phone): like a CAD PropertyManager tab, the panel shows in place of the tree; closing it brings the tree back */
 #right.narrow #fdock.picked #ftree { display: none; }
 #right.narrow #fprop { width: 100%; max-width: 320px; }

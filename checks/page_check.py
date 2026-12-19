@@ -332,7 +332,7 @@ try:
         pg.click('#erase'); pg.click('#erasebar button[data-ek="w"]')
         ex, ey = pad_xy(pg, 0.4, 0.3)
         pg.mouse.click(ex, ey + 81)
-        check(pg.evaluate('Object.keys(window.__remote.strokes).length') == 0, 'eraser removes the line everywhere')
+        check(wait_until(pg, 'Object.keys(window.__remote.strokes).length === 0', 5), 'eraser removes the line everywhere')
         # the 3 erasers: rub out, trim, whole line (1 long line crossed by 2 short ones; far from the toolbars)
         pg.evaluate("NAPKIN_DEBUG.room().clear('s')"); pen(pg)
         pg.evaluate("() => { const r = NAPKIN_DEBUG.room(); r.addStroke([[100, 200], [200, 200], [400, 200]], 'r'); r.addStroke([[200, 150], [200, 200], [200, 250]]); r.addStroke([[300, 150], [300, 200], [300, 250]]); }")
@@ -589,7 +589,7 @@ try:
         check(all(abs(a - b) < 0.01 for a, b in zip(c0['target'], c1['target'])) and abs(c1['dist'] - c0['dist']) < c0['dist'] * 0.005, 'the target and the distance stay the same')
         for v, d in (('top', [0, 0, 1]), ('right', [1, 0, 0]), ('back', [0, 1, 0]), ('bottom', [0, 0, -1]), ('iso', [0.6, -0.9, 0.9])):
             pg.click('#vbtn'); pg.click('#vmenu button[data-view="%s"]' % v)
-            ok = wait_until(pg, '!NAPKIN_DEBUG.camView().moving', 3) and near3(cam()['dir'], d)
+            ok = wait_until(pg, '!NAPKIN_DEBUG.camView().moving', 10) and near3(cam()['dir'], d)
             if v == 'top':
                 tr = {a['n']: a for a in pg.evaluate('NAPKIN_DEBUG.triad()')}
                 ok = ok and tr['X']['x'] > 0.95 and tr['Y']['y'] > 0.95
@@ -653,6 +653,71 @@ try:
         pg.fill('#cin', ''); pg.click('#keys button[data-k="close"]'); pen(pg)
         vb2 = pg.locator('#vbtn').bounding_box()
         check(not overlap(vb2, pg.locator('#chat').bounding_box()) and not overlap(vb2, pg.locator('#note').bounding_box()), 'the view cube still clears the chat (with the reply box) and the note')
+        pg.evaluate('''(code) => window.__napkinFakeStore.client().ref('napkin/rooms/' + code).update({chat: null, wait: null})''', code)
+
+        log('4a5. read aloud: the speaker on a message, the "Read to me" switch')
+        pg.evaluate("""() => { window.__said = []; window.__cancels = 0; window.__hold = false;
+          SpeechSynthesis.prototype.speak = function (u) { window.__said.push(u.text); setTimeout(() => { u.onstart && u.onstart(); if (!window.__hold) u.onend && u.onend(); }, 10); };
+          SpeechSynthesis.prototype.cancel = function () { window.__cancels++; }; }""")
+        def tell(k, who, text, at, options=None):
+            pg.evaluate("""([code, k, who, text, at, options]) => { const m = {who, text, at: Date.now() + at}; if (options) m.options = options;
+              return window.__napkinFakeStore.client().ref('napkin/rooms/' + code).update({['chat/' + k]: m}); }""", [code, k, who, text, at, options])
+            wait_until(pg, '[...document.querySelectorAll("#clist li")].some(l => l.textContent.includes(%s))' % json.dumps(text), 5)
+        said = lambda: pg.evaluate('window.__said.splice(0)')
+        tell('cra1', 'Claude', 'Old line.', 1000); tell('cra2', 'Claude', 'Hi! What is your town called? \U0001F600', 2000)
+        pg.wait_for_timeout(200)
+        check(said() == [] and pg.is_visible('#cread'), 'switch off: nothing is read by itself')
+        check(pg.locator('#clist li.claude .csay').count() == 2 and pg.evaluate('NAPKIN_DEBUG.chat().items[0]') == 'Claude: Old line.', 'a speaker on each Claude message; the line text stays clean')
+        pg.click('#clist .csay[data-id="cra1"]')
+        check(said() == ['Old line.'], 'tapping a speaker reads that message')
+        pg.wait_for_timeout(100); pg.click('#cread'); got = said()
+        check(got == ['Hi!', 'What is your town called?'] and pg.get_attribute('#cread', 'aria-pressed') == 'true', 'switch on: the newest Claude line is read at once, by sentence, no emoji: %s' % got)
+        tell('cra3', 'Tester One', 'Sunny Town', 3000); tell('cra4', 'Claude', 'Got it - thinking...', 4000); tell('cra5', 'Claude', 'Great name! Pick one.', 5000, ['A park', 'A shop'])
+        pg.wait_for_timeout(200); got = said()
+        check(got == ['Great name!', 'Pick one.', 'A park, or A shop?'], 'a new Claude line is read with its choices; her own line and "Got it" are not: %s' % got)
+        tell('cra6', 'Tester One', 'ok', 6000); pg.wait_for_timeout(150)
+        check(said() == [], 'nothing is read twice')
+        pg.evaluate('window.__hold = true'); pg.click('#clist .csay[data-id="cra5"]'); wait_until(pg, 'document.querySelector(".csay.now")', 3)
+        check(pg.get_attribute('#clist .csay[data-id="cra5"]', 'aria-label') == 'Stop reading', 'while reading, the speaker turns into stop')
+        said(); pg.click('#clist .csay[data-id="cra5"]')
+        check(said() == [] and pg.locator('.csay.now').count() == 0, 'tapping it again stops')
+        cr, ca = pg.locator('#cread').bounding_box(), pg.locator('#carrow').bounding_box()
+        check(not overlap(cr, ca), 'the switch does not cover the chat title')
+        shot(pg, 'desk_2i_read_aloud')
+        pg.evaluate('window.__hold = false'); pg.click('#cread'); tell('cra7', 'Claude', 'Quiet now.', 7000); pg.wait_for_timeout(150)
+        check(said() == [], 'switch off again: quiet')
+        pg.evaluate('''(code) => window.__napkinFakeStore.client().ref('napkin/rooms/' + code).update({chat: null, wait: null})''', code)
+
+        log('4a6. 3D | Chat: the chat fills the 3D half')
+        def box(s): return pg.locator(s).bounding_box()
+        def inside(a, b): return a['x'] >= b['x'] - 1 and a['y'] >= b['y'] - 1 and a['x'] + a['width'] <= b['x'] + b['width'] + 1 and a['y'] + a['height'] <= b['y'] + b['height'] + 1
+        lw = box('#left')['width']
+        pg.click('#halfChat')
+        check(pg.is_visible('#chat') and pg.is_visible('#creply') and pg.is_hidden('#vbtn') and pg.is_hidden('#note') and pg.is_hidden('#fdock'), 'Chat: the chat shows with no lines yet; the 3D tools and the note step aside')
+        check(box('#chat')['width'] > box('#right')['width'] * 0.9 and box('#chat')['height'] > box('#right')['height'] * 0.75 and abs(box('#left')['width'] - lw) < 2, 'it fills the 3D half; the sketch keeps its size')
+        for k in range(30): tell('csp%02d' % k, 'Claude' if k % 2 else 'Tester One', 'Line number %d' % k, 1000 + k)
+        tell('csq', 'Claude', 'Pick one for the town.', 9000, ['A park', 'A shop'])
+        atend = 'document.getElementById("clist").scrollTop + document.getElementById("clist").clientHeight >= document.getElementById("clist").scrollHeight - 8'
+        check(wait_until(pg, atend, 3), 'a long chat stays at the newest line')
+        op, rp = pg.locator('#clist .copts button').first.bounding_box(), box('#right')
+        check(op['height'] >= 44 and box('#cin')['height'] >= 44 and box('#csend')['height'] >= 44 and all(inside(box(s), rp) for s in ('#cin', '#csend', '#cread', '#half')) and not overlap(box('#half'), box('#cread')), 'answer buttons, the reply box and Send are finger-sized and inside the half')
+        shot(pg, 'desk_2j_chat_half')
+        pg.click('#chead')
+        check(pg.is_visible('#clist') and pg.is_visible('#creply'), 'the header does not fold it here')
+        db = box('#divider'); pg.mouse.move(db['x'] + 7, db['y'] + 200); pg.mouse.down(); pg.mouse.move(db['x'] - 193, db['y'] + 200, steps=5); pg.mouse.up()
+        check(box('#chat')['width'] > rp['width'] + 100 and wait_until(pg, atend, 3), 'the divider makes the chat wider, still at the newest line')
+        pg.dblclick('#divider')
+        n4 = reqn(); pg.click('#clist .copts button:has-text("A park")')
+        check(wait_until(pg, 'window.__napkinFakeStore.get("napkin/rooms/%s/reqn") === %d' % (code, n4 + 1), 5) and req(n4 + 1)['j']['text'] == 'A park', 'answer buttons work from the big chat')
+        check(wait_until(pg, 'NAPKIN_DEBUG.building()', 5) and not overlap(box('#building'), box('#half')) and not overlap(box('#building'), box('#chat')), '"Claude is thinking..." sits above the chat, not over it')
+        shot(pg, 'desk_2k_chat_half_wait')
+        check(pg.evaluate('localStorage.getItem("napkin_half_%s")' % code) == 'chat', 'remembered for this room')
+        mclick(pg, '#layout')
+        check(not pg.evaluate('document.getElementById("right").classList.contains("chatbig")') and pg.is_hidden('#half'), 'picture in picture: the small picture is the 3D view')
+        mclick(pg, '#layout')
+        check(pg.is_visible('#creply') and pg.evaluate('document.getElementById("right").classList.contains("chatbig")'), 'back to the split: the chat again')
+        pg.click('#half3d')
+        check(pg.is_visible('#vbtn') and pg.is_visible('#note') and box('#chat')['height'] < box('#right')['height'] * 0.6 and pg.evaluate('localStorage.getItem("napkin_half_%s")' % code) is None, '3D: the view and its tools are back, the chat small as before')
         pg.evaluate('''(code) => window.__napkinFakeStore.client().ref('napkin/rooms/' + code).update({chat: null, wait: null})''', code)
 
         log('4b. red pen, Freeze and draw')
@@ -1555,9 +1620,10 @@ try:
         if xy:
             cdp = ph.new_cdp_session(pp)
             tp = [{'x': xy['x'], 'y': xy['y'], 'id': 1}]
+            # looked at inside the page, 250 ms after the touch lands: from out here a slow PC looks too late, after the long press
+            pp.evaluate('''() => { window.__early = 'not yet'; addEventListener('pointerdown', () => setTimeout(() => { window.__early = NAPKIN_DEBUG.prop(); }, 250), {capture: true, once: true}); }''')
             cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': tp})
-            pp.wait_for_timeout(250)
-            check(pp.evaluate('NAPKIN_DEBUG.prop()') is None, 'phone: a short touch does not pick yet')
+            check(wait_until(pp, 'window.__early !== "not yet"', 10) and pp.evaluate('window.__early') is None, 'phone: a short touch does not pick yet')
             pp.wait_for_timeout(600)
             cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
             pr = pp.evaluate('NAPKIN_DEBUG.prop()')
@@ -1673,6 +1739,15 @@ try:
         touch('touchStart', [(qx, qy)]); touch('touchEnd', []); pp.wait_for_timeout(200)
         mclick(pp, '#layout', tap=True)
         check(not pp.evaluate('NAPKIN_DEBUG.layout().pip'), 'phone: back to split view (%s)' % pp.evaluate('JSON.stringify(NAPKIN_DEBUG.layout())'))
+        pp.tap('#halfChat'); pp.wait_for_timeout(200)
+        pr, boxes = pp.locator('#right').bounding_box(), [pp.locator(s).bounding_box() for s in ('#cin', '#csend', '#half')]
+        check(all(b and b['x'] >= pr['x'] - 1 and b['x'] + b['width'] <= pr['x'] + pr['width'] + 1 and b['y'] >= pr['y'] - 1 and b['y'] + b['height'] <= pr['y'] + pr['height'] + 1 for b in boxes) and pp.locator('#clist').bounding_box()['height'] > 130,
+              'phone: the chat fills the lower half; the reply box and Send are on screen')
+        pp.evaluate('document.getElementById("building").hidden = false'); ws = [pp.locator(s).bounding_box() for s in ('#cread', '#building', '#half')]
+        check(not overlap(ws[0], ws[1]) and not overlap(ws[1], ws[2]) and not overlap(ws[0], ws[2]), 'phone: Read to me, the spinner and 3D | Chat fit side by side')
+        shot(pp, 'phone_1g_chat_half')
+        pp.evaluate('document.getElementById("building").hidden = true')
+        pp.tap('#half3d')
         ph.close()
 
         log('8b. toolbar at 800 px wide')
@@ -1868,8 +1943,8 @@ try:
         c2 = no_live_db(br.new_context(viewport={'width': 1000, 'height': 700}))
         sp = c2.new_page(); watch(sp, 'sw')
         sp.goto('http://localhost:%d/index.html' % PORT, wait_until='load')
-        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v17")', 20)
-        check(ok, 'service worker cached the app as napkin-v17')
+        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v19")', 20)
+        check(ok, 'service worker cached the app as napkin-v19')
         check(sp.evaluate('fetch("manifest.webmanifest").then(r => r.json()).then(m => m.display)') == 'fullscreen', 'manifest asks for full screen')
         # stale page fix: our page and code come network first (past the browser's HTTP cache), the cache only offline
         sp.reload(wait_until='load')

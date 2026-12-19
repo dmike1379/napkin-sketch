@@ -765,7 +765,7 @@ for fn in allfiles:
 check(not [m for m in mails if not m.lower().endswith(('@example.com', '.example', '@gmail.com')) or m.endswith('@gmail.com') and m not in ('someone@gmail.com', 'me@gmail.com')], 'no real email address in the public repo (%d found in all)' % len(mails))
 sw = open(os.path.join(ROOT, 'sw.js'), encoding='utf-8').read()
 html = open(os.path.join(ROOT, 'index.html'), encoding='utf-8').read()
-check("VERSION = 'v17'" in sw and "'js/users.js'" in sw and 'src="js/users.js"' in html, 'sw.js is v17 and caches js/users.js; the page loads it')
+check("VERSION = 'v19'" in sw and "'js/users.js'" in sw and 'src="js/users.js"' in html, 'sw.js is v19 and caches js/users.js; the page loads it')
 
 log('%d PASS, %d FAIL' % (passes[0], len(fails)))
 log('ALL PASSED' if not fails else 'FAILED %d' % len(fails))

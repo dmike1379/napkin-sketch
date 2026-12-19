@@ -312,6 +312,7 @@ async function enter(mode) {
     try { const u = new URL(location.href); u.searchParams.set('room', room.code); history.replaceState(null, '', u); } catch (e) { /* ignore */ }
     $('start').hidden = true; $('app').hidden = false;
     $('roomCode').textContent = room.code;
+    setHalf(savedHalf(room.code));
     sizePad(); sizeView(); refreshAll(); camBack(); savePrefsSoon();
     status(room.canDraw() ? `Room ${room.code} is ready. Share the code. You have the pen: draw a shape (grid = 10 mm).`
       : `Joined room ${room.code}. ${room.penName() || 'Someone'} has the pen. Pinch or wheel to zoom; drag to look around.`);
@@ -333,7 +334,7 @@ $('joinBtn').onclick = () => enter('join');
 $('leave').onclick = async () => {
   if (!room) return;
   flushPrefs();   // signed in: the last room and its view are saved now (not 2 s later)
-  const r = room; room = null;
+  const r = room; room = null; setRead(false); setHalf('3d');
   try { await r.leave(); } catch (e) { /* ignore */ }
   setMode('draw');
   shownInitial = false; lastPen = null; declinedSeen = false; clearTimeout(declineTimer); $('asks').hidden = true; wasFrozen = false; sketchView = null; stillSrc = null; bgSrc = null; bgImg = null; pdfDoc = null; $('pages').hidden = true; v.s = 1; v.x = 0; v.y = 0; show({ parts: [] }, '#9aa3ad', '3D', null); waitDone = 0; showBuilding(null); selId = null; showProp(); chatForce = false; $('cin').value = ''; replyAnswers = null; $('vmenu').hidden = true; showChat();
@@ -369,6 +370,7 @@ function onChange(kind, extra) {
     notePart(r);
     if (extra) return showInitial(r);
     if (N.hasModel(r.model)) {
+      if (half === 'chat') $('half3d').classList.add('new');      // a dot on 3D: a new model is behind the chat
       if (r.wait) waitDone = r.wait.n;     // this model answers the request that is pending
       status(r.model.note || 'The model from Claude is up.'); showModel(r.model); refreshBuilding();
     } else if (!r.model) clearedView(r);
@@ -1767,15 +1769,58 @@ $('fpsend').onclick = sendAsk;
 $('fpask').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sendAsk(); } });
 
 // chat with Claude: bottom of the 3D pane, above the note; everyone sees it; the header folds it (remembered)
+// read aloud: the device's own voice (speechSynthesis; no service, no cost). A speaker on each Claude message, and "Read to me" reads
+// new ones as they come. The switch starts off on every visit: browsers allow sound only after a tap. Nothing is sent anywhere by us.
+const synth = window.speechSynthesis && window.SpeechSynthesisUtterance ? window.speechSynthesis : null;
+let readOn = false, heard = new Set(), sayId = null, sayKeep = [];    // sayKeep: Chrome drops an utterance nobody holds, and its "end" with it
+const ACK_RE = /^Got it - /;                       // the watcher's instant "Got it - thinking..." is not read by the switch
+function sayText(c) {
+  const t = c.text + (c.options && c.options.length ? '\n' + c.options.join(', or ') + '?' : '');
+  return String(t).replace(/https?:\/\/\S+/g, 'a link').replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu, ' ');
+}
+function markSay() {
+  for (const b of $('clist').querySelectorAll('.csay')) { const on = b.dataset.id === sayId; b.classList.toggle('now', on); b.setAttribute('aria-label', on ? 'Stop reading' : 'Read this aloud'); }
+}
+function stopSay() { sayId = null; sayKeep = []; if (synth && (synth.speaking || synth.pending)) synth.cancel(); markSay(); }
+function say(c) {                                  // one sentence at a time: some Android voices cut off a long text
+  const parts = (sayText(c).match(/[^.!?\n]+(?:[.!?]+(?=\s|$)|[.!?]+|\n|$)/g) || []).map(s => s.trim()).filter(s => /[\p{L}\p{N}]/u.test(s));
+  parts.forEach((p, i) => {
+    const u = new SpeechSynthesisUtterance(p); u.lang = 'en-US'; u.rate = 0.95; sayKeep.push(u);
+    u.onstart = () => { sayId = c.id; markSay(); };
+    u.onend = u.onerror = () => { sayKeep = sayKeep.filter(x => x !== u); if (i === parts.length - 1 && sayId === c.id) { sayId = null; markSay(); } };
+    synth.speak(u);
+  });
+}
+function sayButton(c) {
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'csay'; b.dataset.id = c.id;
+  b.onclick = () => { const was = sayId === c.id; stopSay(); if (!was) { sayId = c.id; markSay(); say(c); } };
+  return b;
+}
+function setRead(on) {
+  readOn = !!(on && synth && room); stopSay();
+  $('cread').classList.toggle('on', readOn); $('cread').setAttribute('aria-pressed', readOn ? 'true' : 'false');
+  if (!readOn) return;
+  const list = room.chatList(), last = list.filter(c => c.who === 'Claude' && !ACK_RE.test(c.text)).pop();
+  heard = new Set(list.map(c => c.id));            // old lines stay quiet; the newest one is read now, inside the tap
+  if (last) say(last);
+}
+function readNew(list) {
+  if (!readOn) return;
+  for (const c of list) if (!heard.has(c.id)) { heard.add(c.id); if (c.who === 'Claude' && !ACK_RE.test(c.text)) say(c); }
+}
+$('cread').hidden = !synth;
+$('cread').onclick = () => setRead(!readOn);
+window.addEventListener('pagehide', stopSay);
 const CHAT_KEY = 'napkin_chat';
 let chatOpen = (() => { let v = null; try { v = store && store.getItem(CHAT_KEY); } catch (e) { /* ignore */ } return v ? v === 'open' : true; })();
 let chatForce = false, replyAnswers = null;    // chatForce: the note was tapped (show the chat even with no lines yet)
 function showChat() {
   const r = room, list = r ? r.chatList() : [], ol = $('clist'), mine = !!(r && r.canDraw());
-  $('chat').hidden = !list.length && !(chatForce && r);
+  const big = $('right').classList.contains('chatbig');      // the chat fills this half: always there, never folded
+  $('chat').hidden = !list.length && !((chatForce || big) && r);
   $('creply').hidden = !mine; $('chint').hidden = mine || !r;
-  $('chat').classList.toggle('shut', !chatOpen);
-  $('chead').setAttribute('aria-expanded', chatOpen ? 'true' : 'false');
+  $('chat').classList.toggle('shut', !chatOpen && !big);
+  $('chead').setAttribute('aria-expanded', chatOpen || big ? 'true' : 'false');
   $('carrow').textContent = chatOpen ? '\u25BE' : '\u25B8';
   $('ccount').textContent = list.length ? '(' + list.length + ')' : '';
   const atEnd = ol.scrollTop + ol.clientHeight >= ol.scrollHeight - 4;
@@ -1787,11 +1832,13 @@ function showChat() {
     li.append(w, document.createTextNode(c.text));
     const f = c.feature && featById(c.feature);
     if (c.feature) { const t = document.createElement('span'); t.className = 'cf'; t.textContent = ' \u00b7 ' + (f ? f.name : c.feature); li.appendChild(t); }
+    if (c.who === 'Claude' && synth) li.appendChild(sayButton(c));
     if (c.who === 'Claude' && c.options && c.options.length) li.appendChild(answerButtons(c, mine));
     ol.appendChild(li);
   }
   if (atEnd || !ol.dataset.seen) ol.scrollTop = ol.scrollHeight;   // stay at the newest line unless someone scrolled up
   ol.dataset.seen = list.length ? '1' : '';
+  markSay(); readNew(list);
 }
 // answer buttons under a Claude message: each option sends itself as the reply; "Type your own" goes to the box.
 // Pen holder only; once someone answered, they stay greyed with the chosen one lit.
@@ -1922,7 +1969,7 @@ function pickSurface(cx, cy) {
 const dockBottom = () => { $('fdock').style.bottom = (Math.max($('bdock').offsetHeight, $('vbtn').offsetHeight) + 18) + 'px'; };
 new ResizeObserver(dockBottom).observe($('bdock'));
 dockBottom();
-$('chead').onclick = () => { chatOpen = !chatOpen; try { if (store) store.setItem(CHAT_KEY, chatOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } showChat(); savePrefsSoon(); };
+$('chead').onclick = () => { if ($('right').classList.contains('chatbig')) return; chatOpen = !chatOpen; try { if (store) store.setItem(CHAT_KEY, chatOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } showChat(); savePrefsSoon(); };
 $('fthead').onclick = () => { ftOpen = !ftOpen; try { if (store) store.setItem(FT_KEY, ftOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } ftApply(); savePrefsSoon(); };
 ftApply();
 
@@ -2089,13 +2136,33 @@ for (const el of document.querySelectorAll('.pipsize')) floatDrag(el, 'size', pi
 // (on pointerup too: a tap right after a finger drag on the strip may not make a click on some phones)
 const pipDock = () => { if (lay.pipBox) { lay.pipBox = null; applyLayout(); } };
 for (const el of document.querySelectorAll('.pipdock')) { el.onclick = pipDock; el.addEventListener('pointerup', pipDock); }
+// 3D | Chat: what the right (lower) half shows. Remembered per room, on this device only. In the small picture it is always the 3D view.
+let half = '3d';
+const halfKey = code => 'napkin_half_' + code;
+function savedHalf(code) { try { return store && store.getItem(halfKey(code)) === 'chat' ? 'chat' : '3d'; } catch (e) { return '3d'; } }
+function applyHalf() {
+  const el = $('right'), on = half === 'chat' && !el.classList.contains('small'), was = el.classList.contains('chatbig');
+  el.classList.toggle('chatbig', on);
+  for (const [id, me] of [['half3d', half !== 'chat'], ['halfChat', half === 'chat']]) { $(id).classList.toggle('on', me); $(id).setAttribute('aria-pressed', me ? 'true' : 'false'); }
+  if (on !== was) { showChat(); $('clist').scrollTop = $('clist').scrollHeight; }
+}
+function setHalf(to, save) {
+  half = to === 'chat' ? 'chat' : '3d';
+  if (half === '3d') $('half3d').classList.remove('new');
+  if (save && room) { try { if (store) { if (half === 'chat') store.setItem(halfKey(room.code), 'chat'); else store.removeItem(halfKey(room.code)); } } catch (e) { /* ignore */ } }
+  applyHalf();
+}
+$('half3d').onclick = () => setHalf('3d', true);
+$('halfChat').onclick = () => setHalf('chat', true);
+let chatTall = 0;      // the list got shorter or taller (divider, keyboard, rotation): stay at the newest line if it was there
+new ResizeObserver(() => { const l = $('clist'), h = l.clientHeight; if (l.scrollTop + chatTall >= l.scrollHeight - 8) l.scrollTop = l.scrollHeight; chatTall = h; }).observe($('clist'));
 function applyLayout() {
   lay.split = Math.min(85, Math.max(15, +lay.split || 50));
   mainEl.style.setProperty('--split', lay.split + '%');
   mainEl.classList.toggle('pip', !!lay.pip);
   $('left').classList.toggle('small', !!lay.pip && lay.big !== 'left');
   $('right').classList.toggle('small', !!lay.pip && lay.big === 'left');
-  pipApply();
+  pipApply(); applyHalf();
   // long labels on wide screens, short ones on narrow screens (style.css)
   $('layout').innerHTML = lay.pip ? '<span class="long">Split view</span><span class="short">Split</span>' : '<span class="long">Picture in picture</span><span class="short">PiP</span>';
   $('swap').hidden = !lay.pip;
