@@ -5,12 +5,17 @@
     python napkin_admin.py add someone@gmail.com --yes     really does it
     python napkin_admin.py add me@gmail.com --owner --yes  the owner (for watch_rooms.py --only-owner)
     python napkin_admin.py remove someone@gmail.com --yes  off the list: refused from their next tap
+    python napkin_admin.py feature someone@gmail.com room on --yes    switch a feature pack on for that account (off: off)
+Feature packs (extra tools per account, e.g. room = Room: photo sphere -> floor plan) live in napkin/people/<uid>/fx/<name>.
+The person must have signed in once (so the record exists). Only the secret can write fx; the page only reads its own.
 Use the address shown on the person's "Ask Mike to add you" screen. Without --yes nothing is written.
 The list is napkin/allow/<email key> = {on, owner?, at}; nobody can read or change it from the page.
 Option: --db URL (default: the project database; env NAPKIN_DB). This file holds no names or addresses: the repo is public.
 """
 import json, os, sys, time, urllib.error, urllib.parse, urllib.request
 import safety
+
+FEATURES = ('room',)   # the feature packs the page knows (js/users.js N.FEATURES)
 
 
 def log(msg):
@@ -33,8 +38,31 @@ def show(db, auth, allow):
     log('%d on the list' % len(allow))
     for k, v in sorted(allow.items()):
         p, v = people.get(k), v if isinstance(v, dict) else {}
-        log('    %s%s%s - %s' % (k.replace(',', '.'), ' (owner)' if v.get('owner') is True else '', '' if v.get('on') is True else ' (switched off)',
-                                 'signed in as %s' % safety.clean_text(p.get('name'), 40) if p else 'has not signed in yet'))
+        fx = sorted(f for f, on in ((p or {}).get('fx') or {}).items() if on is True) if isinstance((p or {}).get('fx'), dict) else []
+        log('    %s%s%s - %s%s' % (k.replace(',', '.'), ' (owner)' if v.get('owner') is True else '', '' if v.get('on') is True else ' (switched off)',
+                                   'signed in as %s' % safety.clean_text(p.get('name'), 40) if p else 'has not signed in yet',
+                                   ' - features: %s' % ', '.join(fx) if fx else ''))
+
+
+def feature(db, auth, allow, key, name, on, yes):
+    """Switch a feature pack on or off for every record signed in with that address. Returns an exit code."""
+    who = key.replace(',', '.')
+    if name not in FEATURES:
+        log('ERROR unknown feature %s (known: %s)' % (safety.clean_text(name, 30), ', '.join(FEATURES))); return 2
+    if not (isinstance(allow.get(key), dict) and allow[key].get('on') is True):
+        log('%s is not on the list: add them first' % who); return 1
+    uids = sorted(u for u, p in (call(db, auth, 'GET', 'napkin/people') or {}).items()
+                  if isinstance(p, dict) and str(p.get('em') or '').lower() == who)
+    if not uids:
+        log('%s has not signed in yet: ask them to sign in once, then run this again' % who); return 1
+    for u in uids:
+        log('%s %s for %s (record %s...)' % ('switch on' if on else 'switch off', name, who, u[:6]))
+        if yes:
+            if on:
+                call(db, auth, 'PUT', 'napkin/people/%s/fx/%s' % (u, name), True)
+            else:
+                call(db, auth, 'DELETE', 'napkin/people/%s/fx/%s' % (u, name))
+    return 0
 
 
 def main(argv):
@@ -54,7 +82,8 @@ def main(argv):
         else:
             args.append(a)
         i += 1
-    if not args or args[0] not in ('list', 'add', 'remove') or len(args) != (1 if args[0] == 'list' else 2):
+    if (not args or args[0] not in ('list', 'add', 'remove', 'feature')
+            or len(args) != {'list': 1, 'feature': 4}.get(args[0], 2) or (args[0] == 'feature' and args[3] not in ('on', 'off'))):
         print(__doc__); print('DONE (nothing changed)'); return 2
     auth = safety.secret_for(db)
     if not auth:
@@ -68,6 +97,10 @@ def main(argv):
         if key is None:
             show(db, auth, allow); log('DONE'); return 0
         who, was = key.replace(',', '.'), allow.get(key) if isinstance(allow.get(key), dict) else {}
+        if args[0] == 'feature':
+            rc = feature(db, auth, allow, key, args[2], args[3] == 'on', yes)
+            log(('DONE' if yes else 'DONE (nothing changed: add --yes to really do it)') if rc == 0 else 'DONE (nothing changed)')
+            return rc
         if args[0] == 'add':
             rec = {'on': True, 'at': int(time.time() * 1000)}
             if owner or was.get('owner') is True:

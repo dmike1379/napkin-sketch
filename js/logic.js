@@ -727,6 +727,10 @@
   N.parseLength = function (txt, unit) {
     var t = String(txt || '').trim().toLowerCase().replace(/,/g, '.'), m = t.match(/-?\d*\.?\d+/), def = N.cleanUnit(unit);
     if (!m) return { num: NaN, unit: def, mm: NaN };
+    // feet and inches (a Room plan wall: "12' 6\"", "~11' 9\"", "12 ft"): read as inches, so value_mm is the real length
+    var ft = t.replace(/^[~\u2248]\s*/, '').replace(/[\u2018\u2019\u2032]/g, "'").replace(/[\u201c\u201d\u2033]/g, '"')
+      .match(/^(\d*\.?\d+)\s*(?:'|ft|feet|foot)\s*-?\s*(?:(\d*\.?\d+)\s*(?:"|in|inch|inches)?)?$/);
+    if (ft) { var inch = +ft[1] * 12 + (ft[2] ? +ft[2] : 0); return { num: inch, unit: 'in', mm: Math.round(inch * N.MM_PER_IN * 10000) / 10000 }; }
     var u = /"|\bin\b|inch|\d\s*in$/.test(t) ? 'in' : /mm/.test(t) ? 'mm' : def, n = parseFloat(m[0]);
     return { num: n, unit: u, mm: u === 'in' ? Math.round(n * N.MM_PER_IN * 10000) / 10000 : n };
   };

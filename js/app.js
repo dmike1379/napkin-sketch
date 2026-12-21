@@ -14,6 +14,9 @@ const $ = id => document.getElementById(id);
 const status = t => { $('status').textContent = t; $('status').title = t; if (!$('statusPop').hidden) $('statusPop').textContent = t; };
 const params = new URLSearchParams(location.search);
 const FAKE = params.get('fake') === '1';          // tests only: an in-memory database instead of Firebase
+// tests and the LAN preview only (?fake=1&fx=room): feature packs switched on in the in-memory test database. Ignored without
+// fake=1 and on the public site, so it never touches a real account.
+const FAKE_FX = FAKE && !/github\.io$/i.test(location.hostname) ? String(params.get('fx') || '').split(',').filter(k => N.FEATURES && N.FEATURES[k]) : [];
 const store = (() => { try { return localStorage; } catch (e) { return null; } })();
 // who this is: one id per browser tab (kept across reloads of that tab), so two tabs are two people
 const tabStore = (() => { try { return sessionStorage; } catch (e) { return null; } })();
@@ -95,6 +98,7 @@ const APP_MODE = (() => { try { return matchMedia('(display-mode: standalone)').
 let google = null;               // {uid, email, name} of the Google account signed in on this device (maybe not on the list)
 let user = null;                 // {key: uid, name} once the database let them in
 let userRec = null;              // the loaded record (rooms, prefs), or null
+let features = {};               // feature packs switched on for this account (N.features: {room: true|false}); only the secret sets them
 let historyOk = true;
 let histList = [];
 let gate = 'wait';               // wait (loading or checking) | out (signed out) | no (not on the list) | fail (no internet) | in
@@ -138,6 +142,7 @@ function renderRecent() {
 }
 function gotRecord(db, rec) {
   historyOk = true; userRec = rec;
+  setFeatures(N.features(rec));
   applyPrefs(rec.prefs); prefsReady = true;
   if ($('hmsg').classList.contains('bad')) hMsg('');
   renderRecent();
@@ -164,6 +169,9 @@ async function checkAccess() {
     const { db } = await withTimeout(getDb(), 20000);
     const p = await withTimeout(N.openPerson(db, g), 20000);
     if (google !== g) return;      // signed out or switched meanwhile
+    if (FAKE_FX.length) {   // tests and the LAN preview only: switch features on in the in-memory test database
+      const fx = {}; FAKE_FX.forEach(k => { fx[k] = true; }); window.__napkinFakeStore.write([['napkin/people/' + p.key + '/fx', fx]]); p.rec.fx = fx;
+    }
     user = { key: p.key, name: p.name };
     showHome('in'); hMsg(p.created ? 'Welcome, ' + p.name + '.' : '');
     gotRecord(db, p.rec);
@@ -176,7 +184,7 @@ async function checkAccess() {
 function onGoogle(g) {
   if (g && google && g.uid === google.uid && user) return;   // the same person again (a token refresh)
   if (room) $('leave').onclick();
-  google = g; user = null; userRec = null; histList = [];
+  google = g; user = null; userRec = null; histList = []; setFeatures({});
   prefsReady = false; clearTimeout(prefsTimer); pendingCam = null; myView = {}; $('reopen').hidden = true;
   $('history').hidden = true; $('recent').textContent = ''; hMsg(''); $('startMsg').textContent = '';
   if (g) checkAccess(); else showHome('out');
@@ -297,6 +305,60 @@ function camBack() {
 $('reopen').onclick = () => { if ($('reopen').dataset.code) rejoin($('reopen').dataset.code); };
 startSignIn();
 
+// =====================================================================
+// Feature packs: extra tools switched on per account (napkin/people/<uid>/fx, set only with the database secret by
+// napkin_admin.py feature ...). Napkin's own tools are on for everyone. A pack's button exists only when it is on, and its
+// code is loaded only then. First pack: Room (N-72): photo sphere -> floor plan on the napkin.
+// =====================================================================
+function setFeatures(f) {
+  features = f || {};
+  const btn = $('roomTool');
+  if (features.room && !btn) {
+    const b = document.createElement('button');
+    b.id = 'roomTool'; b.className = 'tool'; b.type = 'button'; b.textContent = 'Room';
+    b.title = 'Room: a photo sphere of a room becomes a floor plan on the napkin';
+    b.disabled = !(room && room.canDraw()); b.hidden = !!(room && room.frozen);
+    b.onclick = openRoomTool;
+    $('hole').after(b);
+  } else if (!features.room && btn) {
+    if (window.NapkinRoomTool) window.NapkinRoomTool.close();
+    btn.remove();
+  }
+}
+let roomToolLoad = null;
+function openRoomTool() {
+  if (!features.room || !room || !room.canDraw()) return;
+  if (room.frozen) { status('Close the still first: the room plan goes on the hand sketch.'); return; }
+  closeMenus();
+  if (!roomToolLoad) roomToolLoad = (N.RoomMath ? Promise.resolve() : addScript('js/roommath.js')).then(() => window.NapkinRoomTool ? null : addScript('js/roomtool.js'));
+  roomToolLoad.then(() => window.NapkinRoomTool.open({ onPlace: placeRoom }), () => { roomToolLoad = null; status('Could not load Room. Check the internet and try again.'); });
+}
+// "Put on napkin": the plan lands on this room's sketch for everyone (lines, Napkin dimensions with the wall lengths, labels),
+// at 1 foot = one 10 mm grid square, in the middle of what the sketch shows now; then the sketch frames it.
+function placeRoom(R) {
+  if (!room || !room.canDraw()) { status('You no longer have the pen: the room plan was not put on the napkin.'); return true; }
+  if (room.frozen) { status('Close the still first: the room plan goes on the hand sketch.'); return true; }
+  const W = pad.clientWidth || 400, H = pad.clientHeight || 400;
+  const plan = N.RoomMath.toSketch(R, (W / 2 - v.x) / v.s, (H / 2 - v.y) / v.s);
+  if (!plan) return false;
+  try {
+    plan.lines.forEach(l => room.addShape({ k: 'l', p: l, c: 'k' }));
+    plan.dims.forEach(d => room.addDim({ k: d.k, p: d.p, q: d.q, z: d.z, v: d.v }));
+    plan.labels.forEach(L => room.addLabel(L.text, L.x, L.y, L.z, 'k', 's'));
+  } catch (e) { status('You no longer have the pen: the room plan was only partly put on the napkin.'); return true; }
+  // frame the plan, below the pen section (upper right of the sketch) so it covers none of it
+  // (either below it or left of it, whichever shows the plan bigger)
+  const pr = $('pens').getBoundingClientRect(), lr = pad.getBoundingClientRect(), b = plan.box, bw = b[2] - b[0], bh = b[3] - b[1];
+  const shown = !!$('pens').offsetParent && pr.width > 0;
+  const fit = (x0, y0, x1, y1) => ({ x0, y0, x1, y1, s: Math.min(20, Math.max(0.2, Math.min((x1 - x0) / bw, (y1 - y0) / bh))) });
+  const below = fit(0, shown ? Math.max(0, pr.bottom - lr.top + 6) : 0, W, H), left = fit(0, 0, shown ? Math.max(40, pr.left - lr.left - 6) : W, H);
+  const f = below.s >= left.s ? below : left, s = f.s;
+  v.s = s; v.x = (f.x0 + f.x1) / 2 - (b[0] + b[2]) / 2 * s; v.y = (f.y0 + f.y1) / 2 - (b[1] + b[3]) / 2 * s; redraw();
+  setMode('draw', true);
+  status('Room plan on the napkin: ' + plan.lines.length + ' walls, ' + Math.round(plan.area) + ' sq ft, 1 square = 1 ft. Undo takes it back one piece at a time; Clear removes it all.');
+  return true;
+}
+
 async function enter(mode) {
   if (!user) return;   // signed in and on the list: no guest rooms
   const name = user.name;
@@ -335,6 +397,7 @@ $('leave').onclick = async () => {
   if (!room) return;
   flushPrefs();   // signed in: the last room and its view are saved now (not 2 s later)
   const r = room; room = null; setRead(false); setHalf('3d');
+  if (window.NapkinRoomTool) window.NapkinRoomTool.close();
   try { await r.leave(); } catch (e) { /* ignore */ }
   setMode('draw');
   shownInitial = false; lastPen = null; declinedSeen = false; clearTimeout(declineTimer); $('asks').hidden = true; wasFrozen = false; sketchView = null; stillSrc = null; bgSrc = null; bgImg = null; pdfDoc = null; $('pages').hidden = true; v.s = 1; v.x = 0; v.y = 0; show({ parts: [] }, '#9aa3ad', '3D', null); waitDone = 0; showBuilding(null); selId = null; showProp(); chatForce = false; $('cin').value = ''; replyAnswers = null; $('vmenu').hidden = true; showChat();
@@ -444,6 +507,8 @@ function refreshPen() {
   $('go').hidden = fr; $('freeze').hidden = fr; $('send').hidden = !fr; $('unfreeze').hidden = !fr;
   // background drawing: add one any time on the sketch; Set scale and Remove only when there is one
   for (const id of ['photo', 'open', 'paste', 'dim', 'hole', 'shLine', 'shRect', 'shCircle']) $(id).hidden = fr;   // dimensions, holes and shapes belong to the hand sketch
+  if ($('roomTool')) $('roomTool').hidden = fr;
+  if (window.NapkinRoomTool && window.NapkinRoomTool.isOpen() && (!mine || fr)) window.NapkinRoomTool.close();
   if (fr && (dimming || holing || shaping)) setMode('draw', true);
   $('setScale').hidden = $('removeBg').hidden = fr || !room.bg;
   if (scaling && (!mine || !room.bg || fr)) setMode('draw', true);
@@ -1425,7 +1490,7 @@ $('pkeep').onclick = () => { $('pages').hidden = true; };
 $('pnum').addEventListener('keydown', e => { if (e.key === 'Enter') $('pgo').click(); });
 // paste: Ctrl+V of a picture (a screen grab) while the page has focus, or the Paste button where the browser allows it
 document.addEventListener('paste', e => {
-  if (!room || !room.canDraw() || $('app').hidden) return;
+  if (!room || !room.canDraw() || $('app').hidden || (window.NapkinRoomTool && window.NapkinRoomTool.isOpen())) return;
   const a = document.activeElement;
   if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA')) return;
   const items = [...((e.clipboardData && e.clipboardData.items) || [])];
@@ -2195,6 +2260,7 @@ if ('serviceWorker' in navigator && !FAKE && (location.protocol === 'https:' || 
 
 // for the checks: read-only peeks
 window.NAPKIN_DEBUG = {
+  packs: () => Object.assign({}, features), roomBtn: () => !!$('roomTool'),
   room: () => room, view: () => ({ s: v.s, x: v.x, y: v.y }),
   modelParts: () => model.children.length,
   working: () => ({ go: $('go').classList.contains('building'), text: $('go').textContent, pressed: $('go').classList.contains('pressed'), pane: right.classList.contains('waiting'),

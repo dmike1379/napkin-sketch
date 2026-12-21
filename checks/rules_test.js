@@ -86,6 +86,30 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await no('PUT', 'napkin/rooms/ABCD/p/d9', B, { n: 'Ben', at: TS, u: 'uidA' }, 'presence with someone else\'s uid');
   await no('PUT', 'napkin/rooms/ABCD/mb/uidA', B, { n: 'Ben', at: TS }, 'the member entry of someone else');
 
+  console.log('3a. feature switches (napkin/people/<uid>/fx): only the secret sets them; the person reads their own');
+  await call('PUT', 'napkin/people/uidA/fx', ADMIN, { room: true });
+  const fxA = await call('GET', 'napkin/people/uidA', A);
+  check(fxA.ok && fxA.val && fxA.val.fx && fxA.val.fx.room === true, 'Ann reads her own record with fx.room switched on (set with the secret)');
+  await no('GET', 'napkin/people/uidA/fx', B, undefined, 'Ben reads Ann\'s switches');
+  await no('PATCH', 'napkin/people/uidB', B, { fx: { room: true } }, 'Ben switches a feature on for himself (PATCH record)');
+  await no('PUT', 'napkin/people/uidB/fx/room', B, true, 'Ben switches a feature on for himself (PUT fx/room)');
+  await no('PUT', 'napkin/people/uidB/fx', B, { room: true }, 'Ben switches a feature on for himself (PUT fx)');
+  await no('PUT', 'napkin/people/uidB/prefs/fx', B, { room: true }, 'a switch smuggled into prefs as an object');
+  await no('PUT', 'napkin/people/uidA/fx/room', A, false, 'Ann changes her own switch');
+  await yes('PATCH', 'napkin/people/uidA', A, { em: 'ann.lee.x@example.com', name: 'Ann' }, 'with fx present: Ann updates her name and address (sign-in)');
+  await yes('PATCH', 'napkin/people/uidA/prefs', A, { unit: 'in', room: 'ABCD' }, 'with fx present: Ann saves her prefs');
+  await yes('PATCH', 'napkin/people/uidA/rooms/ABCD', A, { last: 5, name: 'part' }, 'with fx present: Ann notes a room in her history');
+  await yes('PUT', 'napkin/people/uidA/rooms/ABCD/last', A, 6, 'with fx present: Ann sets a room\'s last time');
+  await yes('PATCH', 'napkin/people/uidA/rooms', A, { ABCD: null }, 'with fx present: Ann drops a room from her history');
+  const fxA2 = await call('GET', 'napkin/people/uidA/fx', A);
+  check(fxA2.ok && fxA2.val && fxA2.val.room === true, 'fx.room is still on after all of Ann\'s own writes');
+  // a delete is the one thing a person can do to their own switches (the rules' .validate does not run on deletes):
+  // they can only switch their own features OFF, never on, so this is harmless
+  const off = await call('DELETE', 'napkin/people/uidA/fx/room', A);
+  await no('PUT', 'napkin/people/uidA/fx/room', A, true, 'after that, Ann switches it back on herself');
+  check(off.ok, 'known and harmless: Ann can switch her own feature off (delete only)');
+  await call('DELETE', 'napkin/people/uidA/fx', ADMIN);
+
   console.log('4. requests');
   const bump = who => call('GET', 'napkin/rooms/ABCD/reqn', who).then(r => call('PUT', 'napkin/rooms/ABCD/reqn', who, (r.val || 0) + 1).then(w => { if (!w.ok) throw new Error('reqn ' + w.txt); return (r.val || 0) + 1; }));
   const ask = (n, uid, by, o, extra, code) => { code = code || 'ABCD'; const c = 'c' + n + uid; return Object.assign({
@@ -147,7 +171,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     let err = null; try { await N.openPerson(x.db, x.g); } catch (e) { err = e; }
     check(err && N.isDenied(err), 'a stranger: openPerson says "permission denied" (the page shows Ask Mike)');
     refused.length = 0;
+    await call('PUT', 'napkin/people/uidA/fx', ADMIN, { room: true });   // Room switched on for Ann only (as napkin_admin.py feature does)
     const pa = await N.openPerson(a.db, a.g), pb = await N.openPerson(b.db, b.g);
+    check(N.features(pa.rec).room === true && !N.features(pb.rec).room, 'feature switches: openPerson hands the page Ann\'s fx (Room on), Ben has none');
     check(pa.name === 'Ann Lee' && pb.name === 'Guest', 'records opened; the new Google name is kept, a name with "Claude" becomes Guest');
     const ua = { key: 'uidA', name: pa.name }, ub = { key: 'uidB', name: pb.name }; let denied = 0;
     const ra = await N.openRoom(a.db, { mode: 'start', me: { id: 'devA', name: ua.name, uid: 'uidA' }, TS: T, onChange: k => { if (k === 'denied') denied++; } });

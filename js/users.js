@@ -67,6 +67,15 @@
     if (!partName) return Promise.resolve(false);
     return Promise.resolve(db.ref(USERS + user.key + '/rooms/' + code).update({ name: partName, last: Date.now() })).then(function () { return true; });
   };
+  // Feature packs: extra tools switched on per account. napkin/people/<uid>/fx = {room: true, ...}. Only the database secret
+  // can write fx (napkin_admin.py feature ...): the rules refuse any field they do not name, so a page cannot switch one on.
+  // The person reads their own record, fx included. Napkin's normal tools are on for everyone and are not listed here.
+  N.FEATURES = { room: 'Room: photo sphere to floor plan' };
+  N.features = function (rec) {
+    var fx = rec && rec.fx && typeof rec.fx === 'object' ? rec.fx : {}, out = {};
+    Object.keys(N.FEATURES).forEach(function (k) { out[k] = fx[k] === true; });
+    return out;
+  };
   N.savePrefs = function (db, user, prefs) { return Promise.resolve(db.ref(USERS + user.key + '/prefs').update(prefs || {})); };
 
   // rooms map -> [{code, name, last}], newest first

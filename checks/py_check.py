@@ -737,6 +737,26 @@ k.finish(part, __file__)
     check(rc == 0 and 'new,person@example,com' not in stub.tree['napkin']['allow'], 'remove --yes')
     rc, out = run(['napkin_admin.py', 'add', 'a/b@example.com', '--yes', '--db', stub.url], inbox)
     check(rc == 2 and 'not a plain email' in out, 'an odd address is refused')
+    # feature packs (Room): napkin/people/<uid>/fx/<name>, written only with the secret
+    ppl = stub.tree['napkin']['people']
+    rc, out = run(['napkin_admin.py', 'feature', 'Tester@Example.com', 'room', 'on', '--db', stub.url], inbox)
+    check(rc == 0 and 'nothing changed' in out and 'fx' not in ppl['uidT'], 'feature on without --yes writes nothing')
+    rc, out = run(['napkin_admin.py', 'feature', 'Tester@Example.com', 'room', 'on', '--yes', '--db', stub.url], inbox)
+    check(rc == 0 and ppl['uidT'].get('fx') == {'room': True} and 'fx' not in ppl['uidG'] and FAKE_SECRET not in out, 'feature room on --yes: only that account gets fx.room = true (found by its address); no secret printed')
+    rc, out = run(['napkin_admin.py', 'list', '--db', stub.url], inbox)
+    check(rc == 0 and 'tester@example.com (owner) - signed in as Tester - features: room' in out, 'list shows the features switched on')
+    rc, out = run(['napkin_admin.py', 'feature', 'tester@example.com', 'gdt', 'on', '--yes', '--db', stub.url], inbox)
+    check(rc == 2 and 'unknown feature' in out and 'gdt' not in ppl['uidT'].get('fx', {}), 'an unknown feature is refused')
+    rc, out = run(['napkin_admin.py', 'feature', 'stranger@example.com', 'room', 'on', '--yes', '--db', stub.url], inbox)
+    check(rc == 1 and 'not on the list' in out, 'a feature for someone not on the list is refused')
+    stub.tree['napkin']['allow']['late@example,com'] = {'on': True}
+    rc, out = run(['napkin_admin.py', 'feature', 'late@example.com', 'room', 'on', '--yes', '--db', stub.url], inbox)
+    check(rc == 1 and 'has not signed in yet' in out, 'a feature for someone who never signed in: sign in first')
+    del stub.tree['napkin']['allow']['late@example,com']
+    rc, out = run(['napkin_admin.py', 'feature', 'tester@example.com', 'room', 'maybe', '--yes', '--db', stub.url], inbox)
+    check(rc == 2 and ppl['uidT'].get('fx') == {'room': True}, 'feature needs on or off')
+    rc, out = run(['napkin_admin.py', 'feature', 'tester@example.com', 'room', 'off', '--yes', '--db', stub.url], inbox)
+    check(rc == 0 and not (ppl['uidT'].get('fx') or {}).get('room'), 'feature room off --yes switches it off')
 finally:
     stub.srv.shutdown()
     shutil.rmtree(tmp, ignore_errors=True)
@@ -765,7 +785,7 @@ for fn in allfiles:
 check(not [m for m in mails if not m.lower().endswith(('@example.com', '.example', '@gmail.com')) or m.endswith('@gmail.com') and m not in ('someone@gmail.com', 'me@gmail.com')], 'no real email address in the public repo (%d found in all)' % len(mails))
 sw = open(os.path.join(ROOT, 'sw.js'), encoding='utf-8').read()
 html = open(os.path.join(ROOT, 'index.html'), encoding='utf-8').read()
-check("VERSION = 'v19'" in sw and "'js/users.js'" in sw and 'src="js/users.js"' in html, 'sw.js is v19 and caches js/users.js; the page loads it')
+check("VERSION = 'v21'" in sw and "'js/users.js'" in sw and 'src="js/users.js"' in html, 'sw.js is v21 and caches js/users.js; the page loads it')
 
 log('%d PASS, %d FAIL' % (passes[0], len(fails)))
 log('ALL PASSED' if not fails else 'FAILED %d' % len(fails))
