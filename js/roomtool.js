@@ -13,6 +13,7 @@
     '#rtBar .go,#rtAsk .go{background:#2f7de1;font-weight:600}',
     '#rtBar button.on{background:#2e9e5b}',
     '#rtBar button:disabled{opacity:.38}',
+    '#rtBar button[hidden]{display:none!important}',
     '#rtBar .ttl{font-weight:700;margin-right:4px}',
     '#rtClose{margin-left:auto;min-width:44px;font-size:22px!important;padding:4px 10px!important}',
     '#rtFile{display:none}',
@@ -44,6 +45,7 @@
       '<button id="rtSample" type="button">Sample</button>' +
       '<button id="rtUndo" type="button" disabled>Undo</button>' +
       '<button id="rtDone" type="button" disabled>Done</button>' +
+      '<button id="rtGuides" type="button" title="Faint guide lines at 90 degrees to the last wall and the first wall, for corners hidden by furniture">Guides</button>' +
       '<button id="rtSquare" type="button" disabled>Square up</button>' +
       '<button id="rtCamh" type="button">Camera height</button>' +
       '<button id="rtPlace" type="button" class="go" disabled>Put on napkin</button>' +
@@ -64,6 +66,23 @@
     corners: [], closed: false, square: false,
     scale: { kind: 'guess', ft: 5 }
   };
+  var GKEY = 'napkin.room.guides', GUIDE_FT = 40;
+  var guidesOn = (function () { try { return localStorage.getItem(GKEY) !== '0'; } catch (e) { return true; } })();
+  // Guide lines on the floor (raw floor units, 1 unit = the camera height): from the LAST corner, 90 degrees to the last wall
+  // both ways plus the last wall carried straight on; from the FIRST corner, 90 degrees to the first wall both ways.
+  // Only a visual aid: taps still go exactly where tapped. -> [{from: 'last'|'first', kind: 'perp'|'straight', a: [x, z], b: [x, z]}]
+  function guideSegs() {
+    var n = S.corners.length;
+    if (!guidesOn || S.closed || n < 2) return [];
+    var P = S.corners.map(RM.floorPt), k = compute().k, L = GUIDE_FT / (k > 0 ? k : 5), out = [];
+    function unit(a, b) { var dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz); return l > 1e-9 ? [dx / l, dz / l] : null; }
+    function seg(from, kind, o, d, sgn) { out.push({ from: from, kind: kind, a: o, b: [o[0] + sgn * d[0] * L, o[1] + sgn * d[1] * L] }); }
+    var dl = unit(P[n - 2], P[n - 1]), df = unit(P[0], P[1]);
+    if (dl) { var pl = [-dl[1], dl[0]]; seg('last', 'perp', P[n - 1], pl, 1); seg('last', 'perp', P[n - 1], pl, -1); seg('last', 'straight', P[n - 1], dl, 1); }
+    if (df) { var pf = [-df[1], df[0]]; seg('first', 'perp', P[0], pf, 1); seg('first', 'perp', P[0], pf, -1); }
+    return out;
+  }
+  function setGuides(on) { guidesOn = !!on; try { localStorage.setItem(GKEY, on ? '1' : '0'); } catch (e) { /* ignore */ } }
   var built = false, wrap, gl, prog, tex, ov, octx, paper, pctx, glc, UL, dirty = true, opts = {}, ask = null, paperHits = [], raf = 0;
   function $(id) { return document.getElementById(id); }
   function say(t, bad) { $('rtMsg').textContent = t; $('rtMsg').classList.toggle('bad', !!bad); }
@@ -152,6 +171,22 @@
       }
       octx.stroke();
     }
+    // the guide lines: faint, thin, dashed, a different colour from the red outline
+    var GS = guideSegs();
+    if (GS.length) {
+      octx.save(); octx.lineWidth = 1.5; octx.strokeStyle = 'rgba(0,229,255,0.45)'; octx.setLineDash([8, 6]);
+      GS.forEach(function (g) {
+        var pen = false; octx.beginPath();
+        for (var s2 = 0; s2 <= 160; s2++) {
+          var t2 = s2 / 160, q2 = project([g.a[0] + (g.b[0] - g.a[0]) * t2, -1, g.a[1] + (g.b[1] - g.a[1]) * t2]);
+          if (!q2) { pen = false; continue; }
+          if (pen) octx.lineTo(q2[0], q2[1]); else octx.moveTo(q2[0], q2[1]);
+          pen = true;
+        }
+        octx.stroke();
+      });
+      octx.restore();
+    }
     octx.font = 'bold 15px Segoe UI, sans-serif'; octx.textAlign = 'center'; octx.textBaseline = 'middle';
     S.corners.forEach(function (cn, k) {
       var q = project(RM.dirOf(cn.lon, cn.lat)); if (!q) return;
@@ -230,6 +265,7 @@
     var n = S.corners.length;
     $('rtUndo').disabled = !n;
     $('rtDone').disabled = !S.closed && n < 3; $('rtDone').textContent = S.closed ? 'Edit' : 'Done';
+    $('rtGuides').hidden = S.closed; $('rtGuides').classList.toggle('on', guidesOn); $('rtGuides').setAttribute('aria-pressed', String(guidesOn));
     $('rtSquare').disabled = !S.closed; $('rtSquare').classList.toggle('on', S.square);
     $('rtPlace').disabled = !S.closed || n < 3;
     if (S.square && S.closed) { var R = compute(); if (R.sqErr) say('Square up: ' + R.sqErr + (R.sq ? '; the rest snapped to 90\u00b0.' : ' - showing as tapped.'), !R.sq); }
@@ -275,6 +311,7 @@
       else { S.closed = true; say('Room closed. Tap a wall on the plan and type its tape length.'); }
       closeAsk(); refresh();
     };
+    $('rtGuides').onclick = function () { setGuides(!guidesOn); say(guidesOn ? 'Guides on: faint lines at 90\u00b0 to the last wall and the first wall. Taps still go exactly where you tap.' : 'Guides off.'); refresh(); };
     $('rtSquare').onclick = function () { S.square = !S.square; say(S.square ? 'Squared up: near-90\u00b0 corners snapped to 90\u00b0. Dashed = as tapped.' : 'Showing the room as tapped.'); refresh(); };
     $('rtCamh').onclick = function () { openAsk('height'); };
     $('rtLenOk').onclick = function () { answer($('rtLen').value); };
@@ -406,6 +443,7 @@
     S: S,
     setView: function (lonDeg, latDeg, fovDeg) { S.lon = lonDeg * D2R; S.lat = latDeg * D2R; if (fovDeg) S.fov = fovDeg * D2R; dirty = true; drawView(); },
     result: function () { var R = compute(); return { corners: S.corners.map(function (c) { return [c.lon / D2R, c.lat / D2R]; }), raw: R.raw, sq: R.sq, sqErr: R.sqErr, shown: R.shown, walls: R.walls, area: R.area, k: R.k, closed: S.closed, scale: S.scale, crop: S.crop }; },
+    guides: function () { return guideSegs(); }, guidesOn: function () { return guidesOn; },
     hits: function () { return paperHits.map(function (h) { return { i: h.i, x: h.x, y: h.y }; }); },
     parseLen: RM.parseLen, fmtLen: RM.fmtLen, screenToDir: screenToDir, project: project, dirOf: RM.dirOf
   };
