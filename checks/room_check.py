@@ -148,8 +148,9 @@ def run_room(pg, name, room, touch, tag):
     return r
 
 
-def place_and_check(pg, room, touch, tag, name, dev_b=True):
-    """Put on napkin: lines + dims + labels on the sketch, the tool closes, a second device sees them."""
+def place_and_check(pg, room, touch, tag, name, dev_b=True, tol=0.02):
+    """Put on napkin: lines + dims + labels on the sketch, the tool closes, a second device sees them.
+    tol (ft): the sketch keeps whole sketch px (1/40 ft), so a slanted wall's line can be up to ~0.035 ft off its value."""
     n = len(room['walls_ft'])
     before = pg.evaluate('({s: NAPKIN_DEBUG.shapes().length, d: NAPKIN_DEBUG.dims().length, l: NAPKIN_DEBUG.labels().length})')
     click(pg, '#rtPlace', touch)
@@ -159,7 +160,7 @@ def place_and_check(pg, room, touch, tag, name, dev_b=True):
     labels = pg.evaluate('NAPKIN_DEBUG.labels()')[before['l']:]
     r = pg.evaluate('window.RD.result()')
     lens = [math.hypot(s['p'][1][0] - s['p'][0][0], s['p'][1][1] - s['p'][0][1]) / 40 for s in shapes]
-    check(ok and len(shapes) == n and all(s['k'] == 'l' for s in shapes) and max(abs(a - b) for a, b in zip(lens, r['walls'])) < 0.02,
+    check(ok and len(shapes) == n and all(s['k'] == 'l' for s in shapes) and max(abs(a - b) for a, b in zip(lens, r['walls'])) < tol,
           '%s %s: Put on napkin: %d wall lines on the sketch at 1 ft = 10 mm (one grid square)' % (tag, name, n))
     texts = [d['text'] for d in dims]
     wi = int(np.argmax(room['walls_ft']))

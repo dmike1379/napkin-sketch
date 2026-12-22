@@ -79,6 +79,61 @@ const one = RM.compute({ corners: ROOMS.box_12x15.corners.map(c => ({ lon: c.lon
 check(RM.toSketch(one, 0, 0).dims.every(d => d.v.charAt(0) !== '~'), 'scale from the camera height: no wall marked ~ (all from the one height)');
 check(RM.toSketch(Object.assign({}, one, { closed: false }), 0, 0) === null, 'an open outline is not put on the napkin');
 
+console.log('5. corner angles (90, 45-degree turn, custom) set on the plan');
+// a true room seen from a camera 5 ft up at (5, 5); corner directions tapped up to 0.8 degree off (furniture, a shaky finger)
+function tapRoom(poly, cam, h, jit) {
+  return poly.map(([x, z], i) => { const dx = x - cam[0], dz = z - cam[1], d = Math.hypot(dx, dz);
+    const j = jit ? [Math.sin(i * 2.1 + 0.3), Math.cos(i * 1.7 + 0.9)] : [0, 0];
+    return { lon: Math.atan2(dx, dz) + j[0] * jit * D2R, lat: -Math.atan(h / d) + j[1] * jit * D2R }; });
+}
+function angErrMax(R, truth) { return Math.max(...R.cornerAngles.map((a, i) => Math.abs(a - truth[i]))); }
+function cb7() { return ROOMS.box_12x15.corners.map(c => ({ lon: c.lon_deg * D2R + 0.7 * D2R, lat: c.lat_deg * D2R })); }
+const seven = [[0, 0], [16, 0], [16, 9], [13, 12], [6, 12], [6, 16], [0, 16]];   // 5 square corners (one inside), 2 at 135
+const sevenAng = [90, 90, 135, 135, 270, 90, 90], sevenWalls = seven.map((p, i) => Math.hypot(seven[(i + 1) % 7][0] - p[0], seven[(i + 1) % 7][1] - p[1]));
+const c7 = tapRoom(seven, [5, 5], 5, 0.8), sc7 = { kind: 'wall', index: 0, ft: 16 };
+const truth7 = seven.map(([x, z]) => [x - 5, z - 5]);
+const R7raw = RM.compute({ corners: c7, closed: true, square: false, scale: sc7 });
+const set7 = { 0: 90, 1: 90, 2: 135, 3: 135, 4: 90, 5: 90, 6: 90 };   // Mike taps "90" on the inside corner too
+const R7 = RM.compute({ corners: c7, closed: true, square: false, scale: sc7, angles: set7 });
+check(!R7.angErr && R7.solved && R7.adjusted && angErrMax(R7, sevenAng) < 1e-6, '7-corner room, 90s in a row then two 45-degree turns: closes, every corner exactly as set (inside corner = 270), worst ' + angErrMax(R7, sevenAng).toExponential(1));
+check(Math.abs(R7.walls[0] - 16) < 1e-9, '7-corner room: the taped wall stays exact (' + R7.walls[0] + ')');
+const we7 = Math.max(...R7.walls.map((w, i) => Math.abs(w - sevenWalls[i])));
+const we7raw = Math.max(...R7raw.walls.map((w, i) => Math.abs(w - sevenWalls[i])));
+check(we7 < 0.6 && fitErr(R7.shown, truth7) < 0.6 && fitErr(R7.shown, truth7) < fitErr(R7raw.shown, truth7), '7-corner room: walls within ' + we7.toFixed(2) + ' ft of the truth (as tapped ' + we7raw.toFixed(2) + '); corners ' + fitErr(R7.shown, truth7).toFixed(2) + ' ft (as tapped ' + fitErr(R7raw.shown, truth7).toFixed(2) + ')');
+const R7p = RM.compute({ corners: c7, closed: true, square: false, scale: sc7, angles: { 2: 135, 3: 135 } });
+check(!R7p.angErr && Math.abs(R7p.cornerAngles[2] - 135) < 1e-6 && Math.abs(R7p.cornerAngles[3] - 135) < 1e-6, 'only the two 45s set: they are exactly 135, the rest stay near the photo');
+const R7s = RM.compute({ corners: c7, closed: true, square: true, scale: sc7, angles: { 2: 135, 3: 135 } });
+check(!R7s.angErr && angErrMax(R7s, sevenAng) < 1e-6, 'Square up with the two 45s set: the other corners go to 90 (the whole room exact)');
+check(RM.selfCross(R7.shown) === false && Math.abs(R7.area - RM.area(R7.shown)) < 1e-9, '7-corner room: a proper outline (no fold), area ' + R7.area.toFixed(1) + ' (true ' + RM.area(seven) + ')');
+const p7 = RM.toSketch(R7, 0, 0);
+check(p7.lines.length === 7 && p7.dims[0].v === RM.fmtLen(16) && p7.dims.slice(1).every(d => d.v.charAt(0) === '~'), 'Put on napkin draws the solved plan: 7 lines, the taped wall exact, the rest ~');
+const axis7 = p7.lines.filter((l, i) => sevenAng[i] !== 135 || sevenAng[(i + 1) % 7] !== 135).every(([a, b]) => Math.abs(a[0] - b[0]) < 0.05 || Math.abs(a[1] - b[1]) < 0.05);
+check(axis7, 'tapped off by up to 0.8 degree: the solved square walls still run along the napkin grid');
+const Rsqbad = RM.compute({ corners: cb7(), closed: true, square: true, scale: { kind: 'guess', ft: 5 }, angles: { 0: 135, 1: 135, 2: 135, 3: 135 } });
+check(!!Rsqbad.angErr && !Rsqbad.adjusted && !Rsqbad.shownIsSquare && JSON.stringify(Rsqbad.shown) === JSON.stringify(Rsqbad.raw), 'angles that cannot be met with Square up on: shown as tapped (not squared), as the message says');
+check(Math.max(...p7.lines.map(([a, b], i) => Math.abs(Math.hypot(b[0] - a[0], b[1] - a[1]) / RM.PX_PER_FT - R7.walls[i]))) < 0.01, 'the napkin lines are the solved walls');
+// a custom angle: a 120 and a 150 corner
+const t3 = 6 * Math.tan(30 * D2R), five = [[0, 0], [14, 0], [14, 8], [8, 8 + t3], [0, 8 + t3]], fiveAng = [90, 90, 120, 150, 90];
+const R5 = RM.compute({ corners: tapRoom(five, [6, 4], 5, 0.6), closed: true, square: false, scale: { kind: 'wall', index: 0, ft: 14 }, angles: { 0: 90, 1: 90, 2: 120, 3: 150, 4: 90 } });
+check(!R5.angErr && angErrMax(R5, fiveAng) < 1e-6, 'custom angles 120 and 150 on a 5-corner room: exact (worst ' + angErrMax(R5, fiveAng).toExponential(1) + ')');
+const R5one = RM.compute({ corners: tapRoom(five, [6, 4], 5, 0.6), closed: true, square: false, scale: { kind: 'guess', ft: 5 }, angles: { 2: 120 } });
+check(!R5one.angErr && Math.abs(R5one.cornerAngles[2] - 120) < 1e-6, 'one custom corner (120) alone is held');
+// impossible sets: say so, show as tapped
+const cb = ROOMS.box_12x15.corners.map(c => ({ lon: c.lon_deg * D2R, lat: c.lat_deg * D2R }));
+const Rbad = RM.compute({ corners: cb, closed: true, square: false, scale: { kind: 'guess', ft: 5 }, angles: { 0: 135, 1: 135, 2: 135, 3: 135 } });
+const Rraw = RM.compute({ corners: cb, closed: true, square: false, scale: { kind: 'guess', ft: 5 } });
+check(/do not add up/.test(Rbad.angErr || '') && /360|720/.test(Rbad.angErr) && !Rbad.adjusted && JSON.stringify(Rbad.shown) === JSON.stringify(Rraw.shown), 'a box with four 135s: "' + Rbad.angErr + '"; shown as tapped');
+const Rbad2 = RM.compute({ corners: cb, closed: true, square: false, scale: { kind: 'guess', ft: 5 }, angles: { 0: 90, 1: 270, 2: 90 } });
+check(/cannot close/.test(Rbad2.angErr || '') && !Rbad2.adjusted && JSON.stringify(Rbad2.shown) === JSON.stringify(Rraw.shown), 'a box with an outside corner typed as inside (270): "' + Rbad2.angErr + '"; shown as tapped');
+check(/not a corner/.test(RM.solveAngles(RM.compute({ corners: cb, closed: true, square: false, scale: { kind: 'guess', ft: 5 } }).raw, { 1: 180 }).err || ''), '180 is refused (not a corner)');
+// cleared corners: back to as tapped; the old Square up untouched when no angle is set
+const Rclr = RM.compute({ corners: cb, closed: true, square: false, scale: { kind: 'guess', ft: 5 }, angles: { 0: null } });
+check(!Rclr.adjusted && JSON.stringify(Rclr.shown) === JSON.stringify(Rraw.shown), 'a cleared corner: back to as tapped');
+const Rsq0 = RM.compute({ corners: cb, closed: true, square: true, scale: { kind: 'guess', ft: 5 } }), Rsq1 = RM.compute({ corners: cb, closed: true, square: true, scale: { kind: 'guess', ft: 5 }, angles: {} });
+check(Rsq0.shownIsSquare && JSON.stringify(Rsq0.shown) === JSON.stringify(Rsq1.shown), 'Square up with no angles set works as before');
+const Ropen = RM.compute({ corners: c7, closed: false, square: false, scale: sc7, angles: set7 });
+check(!Ropen.solved && !Ropen.angErr && Ropen.cornerAngles === null, 'an open outline ignores the angles until Done');
+
 console.log('4. the feature switch');
 check(JSON.stringify(N.features({ fx: { room: true } })) === '{"room":true}' && N.features({}).room === false && N.features(null).room === false, 'N.features: room on only when fx.room is true');
 check(N.features({ fx: { room: 'yes' } }).room === false && N.features({ fx: 'room' }).room === false && !('gdt' in N.features({ fx: { gdt: true } })), 'odd values are off; unknown names ignored');

@@ -20,7 +20,11 @@
     '#rtMsg{flex:none;padding:6px 10px;font-size:15px;color:#cfe8ff;background:#23282e;min-height:30px}',
     '#rtMsg.bad{color:#ffb37a}',
     '#rtAsk{flex:none;display:flex;gap:6px;align-items:center;padding:6px 8px;background:#33404f;flex-wrap:wrap}',
-    '#rtAsk[hidden]{display:none!important}',
+    '#rtAsk[hidden],#rtAng[hidden]{display:none!important}',
+    '#rtAng{flex:none;display:flex;gap:6px;align-items:center;padding:6px 8px;background:#2f4a3c;flex-wrap:wrap}',
+    '#rtAng button{font-size:16px;min-height:40px;padding:8px 10px;border:0;border-radius:8px;background:#48505b;color:#fff;touch-action:manipulation;white-space:nowrap;cursor:pointer;font-family:inherit}',
+    '#rtAng .go{background:#2f7de1;font-weight:600}#rtAng button.on{background:#2e9e5b}#rtAng button:disabled{opacity:.38}',
+    '#rtAng input{font-size:18px;padding:7px 8px;width:5.5em;border-radius:6px;border:1px solid #889}',
     '#rtAsk input{font-size:18px;padding:7px 8px;width:9em;border-radius:6px;border:1px solid #889}',
     '#rtMain{flex:1;min-height:0;display:flex;flex-direction:column}',
     '#rtView{position:relative;flex:55 1 0;min-height:0;background:#111}',
@@ -53,6 +57,9 @@
     '</div>' +
     '<div id="rtMsg" role="status">Load a photo sphere of the room (or the Sample).</div>' +
     '<div id="rtAsk" hidden><span id="rtAskLbl"></span><input id="rtLen" autocomplete="off" inputmode="text"><button id="rtLenOk" type="button" class="go">OK</button><button id="rtLenNo" type="button">Cancel</button></div>' +
+    '<div id="rtAng" hidden><span id="rtAngLbl"></span><button id="rtA90" type="button">90\u00b0</button><button id="rtA135" type="button" title="A 135\u00b0 corner: the usual angled wall">45\u00b0 turn</button>' +
+      '<input id="rtAngIn" autocomplete="off" inputmode="decimal" placeholder="custom \u00b0"><button id="rtAngSet" type="button" class="go">Set</button>' +
+      '<button id="rtAngClr" type="button">As tapped</button><button id="rtAngNo" type="button">Cancel</button></div>' +
     '<div id="rtMain">' +
       '<div id="rtView"><canvas id="rtGl"></canvas><canvas id="rtOv"></canvas><div id="rtCross" hidden></div>' +
         '<div id="rtVbtns" hidden><button id="rtZin" type="button" title="Zoom in">+</button><button id="rtZout" type="button" title="Zoom out">&minus;</button><button id="rtMark" type="button" class="go" title="Mark the corner under the red cross">Mark</button></div>' +
@@ -63,7 +70,7 @@
   var S = {
     img: null, crop: { u0: 0, v0: 0, uw: 1, vh: 1 },
     lon: 0, lat: -25 * D2R, fov: 75 * D2R,
-    corners: [], closed: false, square: false,
+    corners: [], closed: false, square: false, angles: {},
     scale: { kind: 'guess', ft: 5 }
   };
   var GKEY = 'napkin.room.guides', GUIDE_FT = 40;
@@ -83,7 +90,7 @@
     return out;
   }
   function setGuides(on) { guidesOn = !!on; try { localStorage.setItem(GKEY, on ? '1' : '0'); } catch (e) { /* ignore */ } }
-  var built = false, wrap, gl, prog, tex, ov, octx, paper, pctx, glc, UL, dirty = true, opts = {}, ask = null, paperHits = [], raf = 0;
+  var built = false, wrap, gl, prog, tex, ov, octx, paper, pctx, glc, UL, dirty = true, opts = {}, ask = null, angAsk = null, paperHits = [], cornerHits = [], raf = 0;
   function $(id) { return document.getElementById(id); }
   function say(t, bad) { $('rtMsg').textContent = t; $('rtMsg').classList.toggle('bad', !!bad); }
   function compute() { return RM.compute(S); }
@@ -202,7 +209,7 @@
     var dpr = sizeCanvas(paper), W = paper.clientWidth, H = paper.clientHeight, tot = $('rtTotals');
     pctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     pctx.fillStyle = '#ffffff'; pctx.fillRect(0, 0, W, H);
-    paperHits = [];
+    paperHits = []; cornerHits = [];
     function grid(step, x0, y0) {
       pctx.strokeStyle = '#dce8f5'; pctx.lineWidth = 1; pctx.beginPath();
       for (var x = ((x0 % step) + step) % step; x < W; x += step) { pctx.moveTo(Math.round(x) + 0.5, 0); pctx.lineTo(Math.round(x) + 0.5, H); }
@@ -217,7 +224,7 @@
     }
     var R = compute(), th = R.theta, ct = Math.cos(-th), st = Math.sin(-th);
     function rot(p) { return [p[0] * ct - p[1] * st, p[0] * st + p[1] * ct]; }
-    var shown = R.shown.map(rot), otherR = R.shownIsSquare ? R.raw.map(rot) : null;
+    var shown = R.shown.map(rot), otherR = R.adjusted ? R.raw.map(rot) : null;
     var all = shown.concat(otherR || [], [[0, 0]]);
     var xs = all.map(function (p) { return p[0]; }), ys = all.map(function (p) { return p[1]; });
     var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
@@ -249,10 +256,34 @@
       pctx.fillStyle = measured ? '#d0021b' : '#0a3d91'; pctx.textAlign = 'center'; pctx.fillText(txt, lx, ly);
       paperHits.push({ i: i, x: lx, y: ly, a: a, b: b });
     });
+    // the corners: tap one to set its angle (90, a 45-degree turn, custom). Set ones are green with their angle.
+    if (S.closed) {
+      var cx0 = 0, cy0 = 0; shown.forEach(function (p) { var q = T(p); cx0 += q[0] / n; cy0 += q[1] / n; });   // fallback direction
+      shown.forEach(function (p, i) {
+        var q = T(p), a = R.angles[i], on = a != null;
+        pctx.beginPath(); pctx.arc(q[0], q[1], on ? 7 : 6, 0, 7);
+        pctx.fillStyle = on ? '#2e9e5b' : '#ffffff'; pctx.fill(); pctx.lineWidth = 2; pctx.strokeStyle = on ? '#1b6b3c' : '#8a96a6'; pctx.stroke();
+        cornerHits.push({ i: i, x: q[0], y: q[1] });
+        if (on) {
+          // the label goes inside the corner, along the line halfway between its two walls
+          var qa = T(shown[(i - 1 + n) % n]), qb = T(shown[(i + 1) % n]), la = Math.hypot(qa[0] - q[0], qa[1] - q[1]) || 1, lb = Math.hypot(qb[0] - q[0], qb[1] - q[1]) || 1;
+          var dx = (qa[0] - q[0]) / la + (qb[0] - q[0]) / lb, dy = (qa[1] - q[1]) / la + (qb[1] - q[1]) / lb;
+          if (Math.hypot(dx, dy) < 1e-3) { dx = cx0 - q[0]; dy = cy0 - q[1]; }
+          else if (R.cornerAngles && R.cornerAngles[i] > 180) { dx = -dx; dy = -dy; }
+          var dl = Math.hypot(dx, dy) || 1, at = (Math.round(a * 10) / 10) + '\u00b0';
+          var lx = q[0] + dx / dl * 26, ly = q[1] + dy / dl * 26;
+          pctx.font = 'bold 14px Segoe UI, sans-serif'; pctx.textAlign = 'center'; pctx.textBaseline = 'middle';
+          var tw = pctx.measureText(at).width;
+          pctx.fillStyle = 'rgba(255,255,255,.9)'; pctx.fillRect(lx - tw / 2 - 3, ly - 9, tw + 6, 18);
+          pctx.fillStyle = '#1b6b3c'; pctx.fillText(at, lx, ly);
+        }
+      });
+    }
     var t;
     if (S.closed) {
       t = 'Area ' + Math.round(R.area) + ' sq ft';
-      if (R.areaSq != null) t += S.square ? '  (as tapped ' + Math.round(R.areaRaw) + ')' : '  (squared ' + Math.round(R.areaSq) + ')';
+      if (R.solved) t += '  (corner angles set; as tapped ' + Math.round(R.areaRaw) + ')';
+      else if (R.areaSq != null) t += S.square ? '  (as tapped ' + Math.round(R.areaRaw) + ')' : '  (squared ' + Math.round(R.areaSq) + ')';
     } else t = S.corners.length + ' corners - tap Done to close';
     if (S.scale.kind === 'wall') t += '  \u2022 \u2713 = taped, ~ = from the photo \u2022 camera ' + RM.fmtLen(R.k);
     else if (S.scale.kind === 'height') t += '  \u2022 scale from camera height ' + RM.fmtLen(S.scale.ft);
@@ -268,7 +299,9 @@
     $('rtGuides').hidden = S.closed; $('rtGuides').classList.toggle('on', guidesOn); $('rtGuides').setAttribute('aria-pressed', String(guidesOn));
     $('rtSquare').disabled = !S.closed; $('rtSquare').classList.toggle('on', S.square);
     $('rtPlace').disabled = !S.closed || n < 3;
-    if (S.square && S.closed) { var R = compute(); if (R.sqErr) say('Square up: ' + R.sqErr + (R.sq ? '; the rest snapped to 90\u00b0.' : ' - showing as tapped.'), !R.sq); }
+    var anySet = Object.keys(S.angles).length > 0;
+    if (S.closed && anySet) { var RA = compute(); if (RA.angErr) say('Corner angles: ' + RA.angErr + ' - showing the room as tapped.', true); }
+    else if (S.square && S.closed) { var R = compute(); if (R.sqErr) say('Square up: ' + R.sqErr + (R.sq ? '; the rest snapped to 90\u00b0.' : ' - showing as tapped.'), !R.sq); }
     kick();
   }
   function resetScaleIfGone() { if (S.scale.kind === 'wall' && S.scale.index >= S.corners.length - (S.closed ? 0 : 1)) S.scale = { kind: 'guess', ft: 5 }; }
@@ -290,7 +323,30 @@
     $('rtAsk').hidden = false; kick();
     try { $('rtLen').focus(); $('rtLen').select(); } catch (e) { /* ignore */ }
   }
-  function closeAsk() { ask = null; $('rtAsk').hidden = true; kick(); }
+  function closeAsk() { ask = null; $('rtAsk').hidden = true; closeAng(); kick(); }
+  // the corner angle picker: 90, a 45-degree turn (135 inside), custom (inside angle in degrees), or back to as tapped
+  function openAng(i) {
+    ask = null; $('rtAsk').hidden = true;
+    var R = compute(), cur = S.angles[i], now = R.cornerAngles ? R.cornerAngles[i] : null;
+    angAsk = { i: i };
+    $('rtAngLbl').textContent = 'Corner ' + (i + 1) + (now != null ? ' (now ' + Math.round(now) + '\u00b0)' : '') + ':';
+    $('rtA90').classList.toggle('on', cur === 90); $('rtA135').classList.toggle('on', cur === 135);
+    $('rtAngIn').value = cur != null && cur !== 90 && cur !== 135 ? String(cur) : '';
+    $('rtAngClr').disabled = cur == null;
+    $('rtAng').hidden = false; kick();
+  }
+  function closeAng() { angAsk = null; if ($('rtAng')) $('rtAng').hidden = true; }
+  function setAngle(v) {
+    if (!angAsk) return;
+    var i = angAsk.i;
+    if (v === null) { delete S.angles[i]; closeAng(); say('Corner ' + (i + 1) + ' back to as tapped.'); refresh(); return; }
+    var a = typeof v === 'number' ? v : parseFloat(String(v).replace(/[\u00b0\s]|deg/gi, ''));
+    if (!isFinite(a) || a <= 0 || a >= 360 || Math.abs(a - 180) < 0.01) { say('Type the inside angle in degrees, like 90, 135 or 120 (not 0, 180 or 360).', true); return; }
+    S.angles[i] = a; closeAng();
+    var R = compute();
+    if (!R.angErr) say('Corner ' + (i + 1) + ' set to ' + a + '\u00b0. The plan keeps every set corner; the walls keep their photo lengths as far as they can.');
+    refresh();
+  }
   function answer(v) {
     if (!ask) return;
     var a = ask, ft = RM.parseLen(v);
@@ -305,7 +361,7 @@
   function zoom(f) { S.fov = Math.max(12 * D2R, Math.min(100 * D2R, S.fov * f)); kick(); }
 
   function wire() {
-    $('rtUndo').onclick = function () { if (S.closed) S.closed = false; else S.corners.pop(); resetScaleIfGone(); closeAsk(); say('Undone.'); refresh(); };
+    $('rtUndo').onclick = function () { if (S.closed) S.closed = false; else { S.corners.pop(); delete S.angles[S.corners.length]; } resetScaleIfGone(); closeAsk(); say('Undone.'); refresh(); };
     $('rtDone').onclick = function () {
       if (S.closed) { S.closed = false; resetScaleIfGone(); say('Editing: tap more corners, or Undo.'); }
       else { S.closed = true; say('Room closed. Tap a wall on the plan and type its tape length.'); }
@@ -314,6 +370,12 @@
     $('rtGuides').onclick = function () { setGuides(!guidesOn); say(guidesOn ? 'Guides on: faint lines at 90\u00b0 to the last wall and the first wall. Taps still go exactly where you tap.' : 'Guides off.'); refresh(); };
     $('rtSquare').onclick = function () { S.square = !S.square; say(S.square ? 'Squared up: near-90\u00b0 corners snapped to 90\u00b0. Dashed = as tapped.' : 'Showing the room as tapped.'); refresh(); };
     $('rtCamh').onclick = function () { openAsk('height'); };
+    $('rtA90').onclick = function () { setAngle(90); };
+    $('rtA135').onclick = function () { setAngle(135); };
+    $('rtAngSet').onclick = function () { setAngle($('rtAngIn').value); };
+    $('rtAngClr').onclick = function () { setAngle(null); };
+    $('rtAngNo').onclick = function () { closeAng(); kick(); };
+    $('rtAngIn').addEventListener('keydown', function (e) { e.stopPropagation(); if (e.key === 'Enter') setAngle($('rtAngIn').value); else if (e.key === 'Escape') { closeAng(); kick(); } });
     $('rtLenOk').onclick = function () { answer($('rtLen').value); };
     $('rtLenNo').onclick = closeAsk;
     $('rtLen').addEventListener('keydown', function (e) { e.stopPropagation(); if (e.key === 'Enter') answer($('rtLen').value); else if (e.key === 'Escape') closeAsk(); });
@@ -332,7 +394,11 @@
         var d = Math.min(dl, Math.hypot(h.a[0] + t * ax - x, h.a[1] + t * ay - y));
         if (d < bd) { bd = d; best = h; }
       });
-      if (best && bd < 40) openAsk('wall', best.i);
+      var bc = null, bcd = 1e9;
+      if (S.closed) cornerHits.forEach(function (h) { var dc = Math.hypot(h.x - x, h.y - y); if (dc < bcd) { bcd = dc; bc = h; } });
+      var lab = 1e9; paperHits.forEach(function (h) { lab = Math.min(lab, Math.hypot(h.x - x, h.y - y)); });
+      if (bc && bcd < 24 && bcd < lab) openAng(bc.i);   // near a corner dot (and nearer it than to a wall's length label)
+      else if (best && bd < 40) openAsk('wall', best.i);
     });
     // look around: drag, pinch, wheel; a short still tap marks a corner
     var ptrs = new Map(), gesture = null;
@@ -419,7 +485,7 @@
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       gl.uniform1i(UL('tex'), 0);
-      S.img = { w: iw, h: ih, name: name, texW: usedW }; S.crop = crop; S.corners = []; S.closed = false; S.square = false; S.scale = { kind: 'guess', ft: 5 };
+      S.img = { w: iw, h: ih, name: name, texW: usedW }; S.crop = crop; S.corners = []; S.angles = {}; S.closed = false; S.square = false; S.scale = { kind: 'guess', ft: 5 };
       S.lon = 0; S.lat = -25 * D2R; S.fov = 75 * D2R;
       $('rtEmpty').hidden = true; $('rtCross').hidden = false; $('rtVbtns').hidden = false; closeAsk();
       say(note + ' Drag to look. Tap corner 1 where a wall meets the floor (or line it up with the red cross and press Mark).');
@@ -442,7 +508,8 @@
   G.RD = {
     S: S,
     setView: function (lonDeg, latDeg, fovDeg) { S.lon = lonDeg * D2R; S.lat = latDeg * D2R; if (fovDeg) S.fov = fovDeg * D2R; dirty = true; drawView(); },
-    result: function () { var R = compute(); return { corners: S.corners.map(function (c) { return [c.lon / D2R, c.lat / D2R]; }), raw: R.raw, sq: R.sq, sqErr: R.sqErr, shown: R.shown, walls: R.walls, area: R.area, k: R.k, closed: S.closed, scale: S.scale, crop: S.crop }; },
+    cornerHits: function () { return cornerHits.map(function (h) { return { i: h.i, x: h.x, y: h.y }; }); },
+    result: function () { var R = compute(); return { angles: JSON.parse(JSON.stringify(S.angles)), angErr: R.angErr, cornerAngles: R.cornerAngles, adjusted: R.adjusted, solved: !!R.solved, corners: S.corners.map(function (c) { return [c.lon / D2R, c.lat / D2R]; }), raw: R.raw, sq: R.sq, sqErr: R.sqErr, shown: R.shown, walls: R.walls, area: R.area, k: R.k, closed: S.closed, scale: S.scale, crop: S.crop }; },
     guides: function () { return guideSegs(); }, guidesOn: function () { return guidesOn; },
     hits: function () { return paperHits.map(function (h) { return { i: h.i, x: h.x, y: h.y }; }); },
     parseLen: RM.parseLen, fmtLen: RM.fmtLen, screenToDir: screenToDir, project: project, dirOf: RM.dirOf
