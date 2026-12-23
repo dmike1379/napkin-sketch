@@ -25,6 +25,31 @@ const NAME_KEY = 'napkin_name';
 let room = null;                                   // the shared room once joined
 
 // =====================================================================
+// Opened from Cutesy Town (?from=town&back=design): a "Back to town" button on the start card (every sign-in state) and a
+// Town chip in the room's bar. It goes only to the town's own address (never one from the link); back= only names the town
+// door to land at (a-z, checked again by the town). On github.io the live town, elsewhere the sibling folder ../cutesy-town/.
+// =====================================================================
+const FROM_TOWN = params.get('from') === 'town';
+function townUrl() {
+  const b = params.get('back') || '', back = /^[a-z]{1,12}$/.test(b) ? b : 'design';
+  const local = /^https?:$/.test(location.protocol) && !/github\.io$/i.test(location.hostname);
+  return (local ? new URL('../cutesy-town/', location.href).href : 'https://dmike1379.github.io/cutesy-town/') + '?back=' + back;
+}
+function backToTown() {
+  const u = townUrl();
+  if (FAKE && window.__napkinNoNav) { window.__napkinWent = u; return; }   // tests: record, don't leave
+  location.assign(u);                                                    // the room is left by the pagehide handler
+}
+if (FROM_TOWN) {
+  const sb = document.createElement('button');
+  sb.id = 'townBack'; sb.type = 'button'; sb.textContent = '\u2190 Back to town'; sb.onclick = backToTown;
+  document.querySelector('#start .card').prepend(sb);
+  const cb = document.createElement('button');
+  cb.id = 'townChip'; cb.className = 'chip'; cb.type = 'button'; cb.textContent = '\u{1F3E0}'; cb.title = 'Back to town'; cb.setAttribute('aria-label', 'Back to town'); cb.onclick = backToTown;
+  $('roomChip').before(cb);
+}
+
+// =====================================================================
 // start screen: Google sign-in is required to Start or Join a room, and the person must be on Mike's list.
 // A ?room=CODE link goes to sign-in first, then straight into that room.
 // =====================================================================
