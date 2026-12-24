@@ -4,7 +4,7 @@
 (function (G) {
   'use strict';
   var N = G.NAPKIN = G.NAPKIN || {};
-  N.PX_PER_MM = 4;                               // sketch grid: 4 px = 1 mm, 10 mm squares
+  N.PX_PER_MM = 4;                               // sketch grid: 4 px = 1 mm, 10 mm squares (1/4 in squares in inch mode)
   var LETTERS = 'BCDFGHJKMNPQRSTVWXZ';           // no vowels (no real words), no L (looks like 1)
 
   // ---------- room codes and names ----------
@@ -23,6 +23,13 @@
   N.packPts = function (pts) {
     var out = [];
     for (var i = 0; i < pts.length; i++) out.push(Math.round(pts[i][0]), Math.round(pts[i][1]));
+    return out.join(',');
+  };
+  // the same for shapes and dims, kept to 0.01 px so inch-grid points (1/8 in = 12.7 px) stay exact; whole px look the same
+  N.fine = function (x) { return Math.round(x * 100) / 100; };
+  N.packFine = function (pts) {
+    var out = [];
+    for (var i = 0; i < pts.length; i++) out.push(N.fine(pts[i][0]), N.fine(pts[i][1]));
     return out.join(',');
   };
   N.unpackPts = function (s) {
@@ -586,14 +593,15 @@
     return out;
   };
   // the nearest snap target within rad (sketch px); else a 10 mm grid crossing within rad / 2; else the point itself
-  N.snapTo = function (p, targets, rad) {
+  // (gridPx: the grid step for that last fallback, sketch px; default 10 mm)
+  N.snapTo = function (p, targets, rad, gridPx) {
     var best = null, bd = rad;
     for (var i = 0; i < targets.length; i++) {
       var t = targets[i], d0 = dist(p, t.p) * (t.k === 'corner' ? 1.15 : 1);
       if (d0 <= bd) { bd = d0; best = t; }
     }
     if (best) return { p: [best.p[0], best.p[1]], k: best.k };
-    var G = 10 * N.PX_PER_MM, gp = [Math.round(p[0] / G) * G, Math.round(p[1] / G) * G];
+    var G = gridPx > 0 ? gridPx : 10 * N.PX_PER_MM, gp = [Math.round(p[0] / G) * G, Math.round(p[1] / G) * G];
     if (dist(p, gp) <= rad / 2) return { p: gp, k: 'grid' };
     return { p: [p[0], p[1]], k: null };
   };
@@ -648,7 +656,7 @@
     if (!ok || !isFinite(+h.x) || !isFinite(+h.y)) return null;
     var d = String(h.d == null ? '' : h.d).trim().slice(0, 12);
     if (/^thru$/i.test(d)) d = '';
-    return { k: h.k, s: s, f: h.k === 'w' ? (h.f === 's' ? 's' : 'p') : '', d: d, x: Math.round(+h.x), y: Math.round(+h.y), g: String(h.g || '').slice(0, 24), t: +h.t || 0 };
+    return { k: h.k, s: s, f: h.k === 'w' ? (h.f === 's' ? 's' : 'p') : '', d: d, x: N.fine(+h.x), y: N.fine(+h.y), g: String(h.g || '').slice(0, 24), t: +h.t || 0 };
   };
   // the drawn diameter in mm: tap drill for a tapped hole (the thread is drawn outside it), clearance size, or the dowel size
   N.holeDia = function (h) { return h.k === 't' ? N.HOLE_TAP[h.s][1] : h.k === 'c' ? N.HOLE_CLEAR[h.s] : +h.s; };
@@ -699,7 +707,7 @@
       return { type: N.HOLE_KINDS[h.k], size: h.k === 'w' ? 'Ø' + h.s : h.s, thread: h.k === 't' ? h.s + 'x' + N.HOLE_TAP[h.s][0] : null,
         fit: h.k === 'w' ? (h.f === 's' ? 'slip' : 'press_h7_reamed') : h.k === 'c' ? 'normal' : null,
         depth: h.d ? (dn !== null ? dn : h.d) : 'THRU', depth_mm: h.d ? dn : null, depth_typed: h.d || null, dia_mm: N.holeDia(h),
-        x_mm: Math.round(h.x / N.PX_PER_MM * 100) / 100, y_mm: Math.round(h.y / N.PX_PER_MM * 100) / 100, x: h.x, y: h.y, group: h.g,
+        x_mm: Math.round(h.x / N.PX_PER_MM * 10000) / 10000, y_mm: Math.round(h.y / N.PX_PER_MM * 10000) / 10000, x: h.x, y: h.y, group: h.g,
         callout: N.holeName(h) + ' ' + N.holeDepthText(h) };
     });
   };
@@ -809,11 +817,19 @@
   };
   // "Snap to grid": the nearest grid crossing (step in sketch px)
   N.gridSnap = function (p, step) { return [Math.round(p[0] / step) * step, Math.round(p[1] / step) * step]; };
-  // the grid step shapes snap to: 5 mm, or 1 mm when zoomed in far enough to see the 1 mm lines
-  N.shapeGridStep = function (scale) { return (scale > 3 ? 1 : 5) * N.PX_PER_MM; };
+  // the grid step shapes snap to: 5 mm, or 1 mm when zoomed in far enough to see the 1 mm lines;
+  // inch mode (unit 'in'): 1/8 in, or 1/16 in zoomed in
+  N.shapeGridStep = function (scale, unit) {
+    if (unit === 'in') return (scale > 3 ? 25.4 / 16 : 25.4 / 8) * N.PX_PER_MM;
+    return (scale > 3 ? 1 : 5) * N.PX_PER_MM;
+  };
+  // the drawn grid: square size (mm), a heavier line every `major` squares, fine lines (mm) when zoomed in, its name
+  N.gridSpec = function (unit) {
+    return unit === 'in' ? { sq: 25.4 / 4, major: 4, fine: 25.4 / 16, name: '1/4 in' } : { sq: 10, major: 5, fine: 1, name: '10 mm' };
+  };
   // the request's `shapes` list: exact geometry for Claude, in mm (sketch px / 4, y down, same frame as holes) and sketch px
   N.shapesPayload = function (shapes, unit) {
-    var m = function (x) { return Math.round(x / N.PX_PER_MM * 100) / 100; }, R = function (q) { return [Math.round(q[0]), Math.round(q[1])]; };
+    var m = function (x) { return Math.round(x / N.PX_PER_MM * 10000) / 10000; }, R = function (q) { return [N.fine(q[0]), N.fine(q[1])]; };
     return (shapes || []).slice().sort(function (a, b) { return (a.t - b.t) || (a.id < b.id ? -1 : 1); }).map(function (s) {
       var a = s.p[0], b = s.p[1], o = { type: N.SHAPE_KINDS[s.k], color: s.c === 'r' ? 'red' : 'black' };
       if (s.k === 'l') { o.x1_mm = m(a[0]); o.y1_mm = m(a[1]); o.x2_mm = m(b[0]); o.y2_mm = m(b[1]); o.length_mm = m(dist(a, b)); o.p1 = R(a); o.p2 = R(b); }

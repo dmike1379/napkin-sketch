@@ -376,7 +376,7 @@ async function enter(mode) {
     $('roomCode').textContent = room.code;
     setHalf(savedHalf(room.code));
     sizePad(); sizeView(); refreshAll(); camBack(); savePrefsSoon();
-    status(room.canDraw() ? `Room ${room.code} is ready. Share the code. You have the pen: draw a shape (grid = 10 mm).`
+    status(room.canDraw() ? `Room ${room.code} is ready. Share the code. You have the pen: draw a shape (grid = ${N.gridSpec(unit).name}).`
       : `Joined room ${room.code}. ${room.penName() || 'Someone'} has the pen. Pinch or wheel to zoom; drag to look around.`);
     if (room.reclaimed) status('Welcome back: the pen is yours again.');   // the pen came back while joining
   } catch (e) {
@@ -658,7 +658,9 @@ function sizePad() {
   pad.width = Math.max(1, r.width * d); pad.height = Math.max(1, r.height * d); redraw();
 }
 // bgp: the background drawing (under the grid and the marks), or null; D: dimensions (hand sketch only)
-function paint(c, view, w, h, dpr, S, L, pic, bgp, D, H, SH) {
+// gu: the grid's unit ('in' = 1/4 in squares, heavier every 1 in; else 10 mm squares). Only the screen follows the
+// in | mm toggle; the pictures sent with a request keep the 10 mm grid the build side scales from.
+function paint(c, view, w, h, dpr, S, L, pic, bgp, D, H, SH, gu) {
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   c.fillStyle = pic ? '#e9edf2' : '#fff'; c.fillRect(0, 0, w, h);
   c.setTransform(dpr * view.s, 0, 0, dpr * view.s, dpr * view.x, dpr * view.y);
@@ -667,14 +669,15 @@ function paint(c, view, w, h, dpr, S, L, pic, bgp, D, H, SH) {
     paintMarks(c, view, S, L); return;
   }
   if (bgp) { c.drawImage(bgp.img, bgp.x, bgp.y, bgp.w * bgp.s, bgp.h * bgp.s); c.globalAlpha = 0.6; }
-  const step = 10 * PX_PER_MM, x0 = -view.x / view.s, y0 = -view.y / view.s, x1 = x0 + w / view.s, y1 = y0 + h / view.s;
+  const G = N.gridSpec(gu), step = G.sq * PX_PER_MM, x0 = -view.x / view.s, y0 = -view.y / view.s, x1 = x0 + w / view.s, y1 = y0 + h / view.s;
   c.lineWidth = 1 / view.s;
-  const minor = view.s > 3 ? 1 * PX_PER_MM : 0;   // 1 mm lines when zoomed way in
+  const minor = view.s > 3 ? G.fine * PX_PER_MM : 0;   // 1 mm (or 1/16 in) lines when zoomed way in
+  // lines by whole index (i * step), so inch steps (25.4 px) never drift
   if (minor) { c.strokeStyle = '#f3f6fa';
-    for (let x = Math.floor(x0 / minor) * minor; x < x1; x += minor) { c.beginPath(); c.moveTo(x, y0); c.lineTo(x, y1); c.stroke(); }
-    for (let y = Math.floor(y0 / minor) * minor; y < y1; y += minor) { c.beginPath(); c.moveTo(x0, y); c.lineTo(x1, y); c.stroke(); } }
-  for (let x = Math.floor(x0 / step) * step; x < x1; x += step) { c.strokeStyle = Math.round(x / step) % 5 ? '#e8eef5' : '#c9d6e6'; c.beginPath(); c.moveTo(x, y0); c.lineTo(x, y1); c.stroke(); }
-  for (let y = Math.floor(y0 / step) * step; y < y1; y += step) { c.strokeStyle = Math.round(y / step) % 5 ? '#e8eef5' : '#c9d6e6'; c.beginPath(); c.moveTo(x0, y); c.lineTo(x1, y); c.stroke(); }
+    for (let i = Math.floor(x0 / minor); i * minor < x1; i++) { const x = i * minor; c.beginPath(); c.moveTo(x, y0); c.lineTo(x, y1); c.stroke(); }
+    for (let i = Math.floor(y0 / minor); i * minor < y1; i++) { const y = i * minor; c.beginPath(); c.moveTo(x0, y); c.lineTo(x1, y); c.stroke(); } }
+  for (let i = Math.floor(x0 / step); i * step < x1; i++) { const x = i * step; c.strokeStyle = i % G.major ? '#e8eef5' : '#c9d6e6'; c.beginPath(); c.moveTo(x, y0); c.lineTo(x, y1); c.stroke(); }
+  for (let i = Math.floor(y0 / step); i * step < y1; i++) { const y = i * step; c.strokeStyle = i % G.major ? '#e8eef5' : '#c9d6e6'; c.beginPath(); c.moveTo(x0, y); c.lineTo(x1, y); c.stroke(); }
   c.globalAlpha = 1;
   paintMarks(c, view, S, L, D, H, SH);
 }
@@ -748,7 +751,7 @@ function redraw() {
   const S = strokes().map(s => ({ pts: s.pts, c: s.c })); if (cur) S.push({ pts: cur, c: penColor });
   const SH = shapes();
   if (shapeDraft && shapeDraft.b) { const d = N.shapeOk({ k: shapeKind, p: [shapeDraft.a, shapeDraft.b], c: penColor }); if (d) { d.draft = true; SH.push(d); } }
-  paint(ctx, v, pad.clientWidth, pad.clientHeight, devicePixelRatio || 1, S, labels(), still(), layer() === 's' ? bgPic() : null, dims(), holes(), SH);
+  paint(ctx, v, pad.clientWidth, pad.clientHeight, devicePixelRatio || 1, S, labels(), still(), layer() === 's' ? bgPic() : null, dims(), holes(), SH, unit);
   if (dimming) paintDimDraft();
   if (scaling && scaling.pts.length) {   // the points picked for "Set scale"
     const d = devicePixelRatio || 1, r = 10 / v.s, P = scaling.pts;
@@ -981,12 +984,15 @@ $('snap').onclick = () => {
   snapOn = !snapOn; try { if (store) store.setItem(SNAP_KEY, snapOn ? 'snap' : 'free'); } catch (e) { /* ignore */ }
   refreshPens(); savePrefsSoon(); status(snapOn ? 'Snap: shapes snap to the grid and to points.' : 'Freeform: shapes go exactly where you drag.');
 };
-// shapes snap (Snap on) to line ends, corners, centers and shape points, else to the grid (5 mm; 1 mm zoomed in)
+// shapes snap (Snap on) to line ends, corners, centers and shape points, else to the grid (5 mm, 1 mm zoomed in;
+// inch mode 1/8 in, 1/16 in zoomed in)
 function shapeSnap(p) {
   if (!snapOn) return p;
   const r = N.snapTo(p, allSnapPoints(), 16 / v.s);
-  return r.k && r.k !== 'grid' ? r.p : N.gridSnap(p, N.shapeGridStep(v.s));
+  return r.k && r.k !== 'grid' ? r.p : N.gridSnap(p, N.shapeGridStep(v.s, unit));
 }
+// the grid crossing dims and holes fall back to: 10 mm (mm mode, as before); 1/8 in, 1/16 in zoomed in (inch mode)
+function pointGrid() { return unit === 'in' ? N.shapeGridStep(v.s, unit) : 10 * PX_PER_MM; }
 function allSnapPoints() {
   if (!snapCache) { snapCache = N.snapPoints(strokes().map(s => s.pts)); for (const x of shapes()) snapCache.push(...N.shapeSnapPoints(x)); }
   return snapCache;
@@ -1000,7 +1006,7 @@ function setUnit(u, quiet) {
   if (pend) { showProp(); propRestore(pend); }
   if (dimEdit) $('khint').textContent = dimHint();
   if (scaling) $('khint').textContent = scaleHint();
-  if (!quiet) { status(unit === 'in' ? 'Inches: lengths are typed and shown in inches (holes stay metric).' : 'mm: lengths are typed and shown in mm.'); savePrefsSoon(); }
+  if (!quiet) { status(unit === 'in' ? 'Inches: lengths are typed and shown in inches (holes stay metric). Grid = 1/4 in, snap 1/8 in.' : 'mm: lengths are typed and shown in mm. Grid = 10 mm.'); savePrefsSoon(); }
 }
 $('unit').onclick = () => setUnit(unit === 'in' ? 'mm' : 'in');
 function scaleHint() { return 'Type the real distance between the 2 points in ' + N.unitName(unit) + ', then OK.'; }
@@ -1020,7 +1026,7 @@ $('hole').onclick = () => setMode(holing ? 'draw' : 'hole');
 
 // =====================================================================
 // "Dim": dimensions on the hand sketch. Drag between 2 points (snaps to line ends, corners, circle centers, then the
-// 10 mm grid); Radius/Diameter: tap a round line or drag center to edge; Angle: tap 2 lines, or 3 points (vertex first).
+// grid: 10 mm, or 1/8 in in inch mode); Radius/Diameter: tap a round line or drag center to edge; Angle: tap 2 lines, or 3 points (vertex first).
 // Then the keypad asks for the size: typed = exact (blue), none = the measured size (grey). Tap a value to change it.
 // =====================================================================
 const DIM_HINT = {
@@ -1041,7 +1047,7 @@ $('dimbar').addEventListener('click', e => {
   if (b.dataset.dk) { dimKind = b.dataset.dk; dimPick = null; refreshDimBar(); status(DIM_HINT[dimKind]); redraw(); }
   else if (b.id === 'dimclose') setMode('draw');
 });
-function snapAt(p) { return N.snapTo(p, allSnapPoints(), N.DIM_SNAP_PX / v.s); }
+function snapAt(p) { return N.snapTo(p, allSnapPoints(), N.DIM_SNAP_PX / v.s, pointGrid()); }
 function draftKind(a, b) { return dimKind === 's' ? N.dimSmartKind(a, b) : dimKind; }
 function dimMove(e) {
   const dd = dimDraft;
@@ -1142,7 +1148,7 @@ function applyDimValue() {
 
 // =====================================================================
 // "Hole": pick Tapped / Clearance / Dowel, the size, the fit (dowel) and the depth (THRU or typed), then tap where each
-// hole goes (snaps to line ends, corners, circle centers, dim points, then the 10 mm grid). Identical holes placed in one
+// hole goes (snaps to line ends, corners, circle centers, dim points, then the grid: 10 mm, or 1/8 in). Identical holes placed in one
 // go share one callout with a count ("4X M5x0.8 THRU"). Tap a hole to change its whole group; Move drags a hole;
 // the eraser removes one. Sent with Make it 3D as `holes` (exact sizes).
 // =====================================================================
@@ -1178,7 +1184,7 @@ $('hfit').addEventListener('change', () => { holeSet.f = $('hfit').value; holeCh
 function holeSnap(p) {
   const T = allSnapPoints().slice();
   for (const d of dims()) for (const q of d.p) T.push({ p: q, k: 'end' });
-  return N.snapTo(p, T, N.DIM_SNAP_PX / v.s).p;
+  return N.snapTo(p, T, N.DIM_SNAP_PX / v.s, pointGrid()).p;
 }
 function holeTap(p) {
   const hit = hitHole(p);
@@ -1440,7 +1446,7 @@ async function useBackground(pic, what) {
   const j = toJpeg(pic.src, pic.w, pic.h);
   const f = N.bgFit(j.w, j.h, v, pad.clientWidth || 1, pad.clientHeight || 1);
   await room.setBg({ src: j.src, x: f.x, y: f.y, s: f.s, w: j.w, h: j.h });
-  status(what + ' is under the sketch. Draw, type or redline on it. Set scale makes the 10 mm grid true.');
+  status(what + ' is under the sketch. Draw, type or redline on it. Set scale makes the ' + N.gridSpec(unit).name + ' grid true.');
 }
 async function loadFile(file, what) {
   if (!file || !room || !room.canDraw()) return;
@@ -1511,7 +1517,7 @@ $('paste').onclick = async () => {
   }
   status('No picture on the clipboard. Copy a picture first (a screen grab works).');
 };
-// "Set scale": tap 2 points, type the real distance; the drawing grows or shrinks so the 10 mm grid is true
+// "Set scale": tap 2 points, type the real distance; the drawing grows or shrinks so the grid (10 mm or 1/4 in squares) is true
 $('setScale').onclick = () => {
   if (!room || !room.canDraw()) return;
   if (!room.bg) { status('Add a drawing first (Photo, Open or Paste).'); return; }
@@ -1525,7 +1531,7 @@ function applyScale() {
   if (!r) { status('Those 2 points are too close. Tap 2 points farther apart.'); scaling.pts = []; $('keys').hidden = true; redraw(); return; }
   try { room.placeBg(r.x, r.y, r.s, true); } catch (e) { return; }
   setMode('draw', true);
-  status('Scale set: those 2 points are ' + N.fmtLen(mm, L.unit) + ' ' + N.unitName(L.unit) + ' apart. The 10 mm grid is now true on the drawing.');
+  status('Scale set: those 2 points are ' + N.fmtLen(mm, L.unit) + ' ' + N.unitName(L.unit) + ' apart. The ' + N.gridSpec(unit).name + ' grid is now true on the drawing.');
 }
 $('removeBg').onclick = () => {
   if (!room || !room.canDraw() || !room.bg) return;

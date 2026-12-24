@@ -507,6 +507,15 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   check(N.shapeText(SR, 'mm') === 'Rectangle 45 x 20 mm' && N.shapeText(SC, 'mm') === 'Circle \u00D820 mm' && N.shapeText(SL, 'mm') === 'Line 12.5 mm' && N.shapeText(SR, 'in') === 'Rectangle 1.772 x 0.787 in',
     'sizes for the status line, in mm or inches');
   check(JSON.stringify(N.gridSnap([101, 109], 20)) === '[100,100]' && N.shapeGridStep(1) === 20 && N.shapeGridStep(4) === 4, 'grid snap: 5 mm, 1 mm when zoomed past 3x');
+  check(near(N.shapeGridStep(1, 'in'), 12.7) && near(N.shapeGridStep(4, 'in'), 6.35) && N.shapeGridStep(1, 'mm') === 20 && N.shapeGridStep(4, 'mm') === 4,
+    'inch mode: shapes snap to 1/8 in (12.7 px), 1/16 in zoomed in; mm mode unchanged');
+  { const g = N.gridSpec('in'), m = N.gridSpec('mm');
+    check(near(g.sq, 6.35) && g.major === 4 && g.name === '1/4 in' && m.sq === 10 && m.major === 5 && m.name === '10 mm', 'grid: 1/4 in squares, heavy every 1 in; mm: 10 mm squares, heavy every 5'); }
+  { const q = N.gridSnap([140, 37], N.shapeGridStep(1, 'in'));
+    check(near(q[0] / 12.7, Math.round(q[0] / 12.7)) && near(q[1] / 12.7, Math.round(q[1] / 12.7)) && near(q[0], 139.7), 'inch snap lands on 1/8 in: ' + JSON.stringify(q)); }
+  check(N.packFine([[139.7, 38.1], [12, 6.35]]) === '139.7,38.1,12,6.35' && N.packFine([[100, 200]]) === N.packPts([[100, 200]]),
+    'shape/dim points keep 0.01 px (whole px pack the same as before)');
+  check(JSON.stringify(N.snapTo([14, 1], [], 20, 12.7).p) === '[12.7,0]' && JSON.stringify(N.snapTo([38, 2], [], 20).p) === '[40,0]', 'snapTo: grid step argument (default 10 mm)');
   const SP = N.shapesPayload([Object.assign({}, SC, { id: 'a', t: 2 }), Object.assign(N.shapeOk({ k: 'r', p: [[280, 180], [100, 100]] }), { id: 'b', t: 1 }), Object.assign({}, SL, { id: 'c', t: 3 })], 'in');
   check(SP[0].type === 'rect' && SP[0].x_mm === 25 && SP[0].y_mm === 25 && SP[0].w_mm === 45 && SP[0].h_mm === 20 && JSON.stringify(SP[0].p1) === '[100,100]' && SP[0].shown_unit === 'in',
     'payload: a rectangle drawn either way round is x, y (top left), w, h in mm');
@@ -555,8 +564,8 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   const fa = await N.openRoom(f.client(), { mode: 'start', me: { id: 'dA', name: 'Ann' }, TS: N.FAKE_TS });
   const fb = await N.openRoom(f.client(), { mode: 'join', code: fa.code, me: { id: 'dB', name: 'Ben' }, TS: N.FAKE_TS });
   fa.addStroke([[0, 0], [100, 0], [100, 100]], 'k');
-  const did = fa.addDim({ k: 'h', p: [[0, 0], [100.4, 0]], q: [50, -40], z: 22.6 });
-  check(did && fb.dimList().length === 1 && fb.dimList()[0].k === 'h' && fb.dimList()[0].p[1][0] === 100 && fb.dimList()[0].z === 23, 'a new dim reaches the other device (whole px)');
+  const did = fa.addDim({ k: 'h', p: [[0, 0], [100.004, 0]], q: [50, -40], z: 22.6 });
+  check(did && fb.dimList().length === 1 && fb.dimList()[0].k === 'h' && fb.dimList()[0].p[1][0] === 100 && fb.dimList()[0].z === 23, 'a new dim reaches the other device (kept to 0.01 px)');
   const raw = f.get('napkin/rooms/' + fa.code + '/dm/' + did);
   check(raw.p === '0,0,100,0' && raw.q === '50,-40' && !('v' in raw), 'stored small: k, p and q as text, no value until typed');
   let derr = null; try { fb.addDim({ k: 'v', p: [[0, 0], [0, 50]], q: [10, 25] }); } catch (x) { derr = x.message; }
@@ -596,9 +605,9 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   await fa.startOver();
   check(!fb.dimList().length && !f.get('napkin/rooms/' + fa.code + '/dm'), 'Start over removes every dim for everyone');
   console.log('8j. holes and label edits in the shared room');
-  const hid = fa.addHole({ k: 't', s: 'M5', f: 'p', d: '', x: 40.4, y: 80, g: 'G1' });
+  const hid = fa.addHole({ k: 't', s: 'M5', f: 'p', d: '', x: 40.004, y: 80, g: 'G1' });
   fa.addHole({ k: 't', s: 'M5', d: '', x: 80, y: 80, g: 'G1' });
-  check(hid && fb.holeList().length === 2 && fb.holes[hid].x === 40 && fb.holes[hid].s === 'M5', 'new holes reach the other device (whole px)');
+  check(hid && fb.holeList().length === 2 && fb.holes[hid].x === 40 && fb.holes[hid].s === 'M5', 'new holes reach the other device (kept to 0.01 px)');
   const hraw = f.get('napkin/rooms/' + fa.code + '/ho/' + hid);
   check(hraw.k === 't' && hraw.g === 'G1' && !('d' in hraw) && !('f' in hraw), 'stored small: no depth (THRU) and no fit for a tapped hole');
   check(N.holeCallouts(fb.holeList())[0].text === '2X M5x0.8 THRU', 'the other device shows one callout: 2X');
@@ -634,10 +643,10 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   check(!fb.labels[lid], 'emptied: the label is removed');
 
   console.log('8k. basic shapes (N-66) in the shared room');
-  const shr = fa.addShape({ k: 'r', p: [[100.4, 100], [280, 180]], c: 'k' });
+  const shr = fa.addShape({ k: 'r', p: [[100.004, 100], [280, 180]], c: 'k' });
   const shc = fa.addShape({ k: 'c', p: [[400, 300], [440, 300]], c: 'r' });
   const shl = fa.addShape({ k: 'l', p: [[280, 180], [400, 260]] });
-  check(shr && shc && shl && fb.shapeList().length === 3 && fb.shapes[shr].k === 'r' && fb.shapes[shr].p[0][0] === 100, 'shapes reach the other device (whole px)');
+  check(shr && shc && shl && fb.shapeList().length === 3 && fb.shapes[shr].k === 'r' && fb.shapes[shr].p[0][0] === 100, 'shapes reach the other device (kept to 0.01 px)');
   const shraw = f.get('napkin/rooms/' + fa.code + '/sh/' + shc);
   check(shraw.k === 'c' && shraw.p === '400,300,440,300' && shraw.c === 'r' && !('c' in f.get('napkin/rooms/' + fa.code + '/sh/' + shr)), 'stored small: kind, 2 points as text, red only when red');
   herr = null; try { fb.addShape({ k: 'l', p: [[0, 0], [40, 0]] }); } catch (x) { herr = x.message; }

@@ -311,7 +311,7 @@
       fresh(); ref.child('ho/' + k).set(o);
       return k;
     };
-    R.moveHole = function (id, x, y) { guard(); if (R.holes[id]) { fresh(); return ref.child('ho/' + id).update({ x: Math.round(x), y: Math.round(y) }); } };
+    R.moveHole = function (id, x, y) { guard(); if (R.holes[id]) { fresh(); return ref.child('ho/' + id).update({ x: N.fine(x), y: N.fine(y) }); } };
     R.setHoleGroup = function (g, h) {
       guard();
       var u = {}, n = 0;
@@ -331,25 +331,25 @@
       guard();
       var o = N.shapeOk(sh);
       if (!o) return null;
-      var k = ref.child('sh').push().key, rec = { k: o.k, p: N.packPts(o.p), t: Date.now() };
+      var k = ref.child('sh').push().key, rec = { k: o.k, p: N.packFine(o.p), t: Date.now() };
       if (o.c === 'r') rec.c = 'r';
       fresh(); ref.child('sh/' + k).set(rec);
       return k;
     };
-    R.moveShape = function (id, p) { guard(); if (R.shapes[id]) { fresh(); return ref.child('sh/' + id + '/p').set(N.packPts(p)); } };
+    R.moveShape = function (id, p) { guard(); if (R.shapes[id]) { fresh(); return ref.child('sh/' + id + '/p').set(N.packFine(p)); } };
     R.moveLabel = function (id, x, y, layer) { guard(); if (LS(layer)[id]) { fresh(); return ref.child(LP(layer) + '/' + id).update({ x: Math.round(x), y: Math.round(y) }); } };
     // "Dim": add one (d = {k, p, q, z, v}); move it (its q); set or clear its typed value
     R.addDim = function (d) {
       guard();
       if (!N.DIM_NPTS[d.k] || !d.p || d.p.length !== N.DIM_NPTS[d.k] || !d.q) return null;
       var k = ref.child('dm').push().key;
-      var o = { k: d.k, p: N.packPts(d.p), q: N.packPts([d.q]), z: Math.max(4, Math.round(+d.z || 20)), t: Date.now() };
+      var o = { k: d.k, p: N.packFine(d.p), q: N.packFine([d.q]), z: Math.max(4, Math.round(+d.z || 20)), t: Date.now() };
       var v = String(d.v || '').trim().slice(0, 20);
       if (v) o.v = v;
       fresh(); ref.child('dm/' + k).set(o);
       return k;
     };
-    R.moveDim = function (id, q) { guard(); if (R.dims[id]) { fresh(); return ref.child('dm/' + id + '/q').set(N.packPts([q])); } };
+    R.moveDim = function (id, q) { guard(); if (R.dims[id]) { fresh(); return ref.child('dm/' + id + '/q').set(N.packFine([q])); } };
     // unit: the in | mm toggle when it was typed ('in' is kept as u; mm is the default)
     R.setDimValue = function (id, text, unit) {
       guard();
