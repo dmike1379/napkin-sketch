@@ -212,7 +212,7 @@ def main():
             check(not pg.evaluate('NAPKIN_DEBUG.packs().room') and pg.evaluate('!document.getElementById("roomTool")') and pg.evaluate('!window.NapkinRoomTool && !(NAPKIN.RoomMath)'),
                   'Room OFF: no Room button in the bar, Room code not loaded')
             ids = pg.evaluate('[...document.querySelectorAll("#bar > button")].map(b => b.id)')
-            check('roomTool' not in ids and 'hole' in ids, 'the bar is the normal Napkin bar: %s' % ids)
+            check('roomTool' not in ids and 'go' in ids and pg.evaluate('!!document.getElementById("hole")'), 'the bar is the normal Napkin bar: %s' % ids)
             pg.goto(base + 'index.html?fake=1&fx=gdt'); wait_until(pg, '!document.getElementById("gBtn").disabled', 10)
             pg.evaluate('(u) => { window.__napkinFakeGoogle = u; }', {'uid': 'u_x', 'email': 'x@example.com', 'name': 'X'}); pg.click('#gBtn'); wait_until(pg, '!document.getElementById("home").hidden', 10)
             check(pg.evaluate('JSON.stringify(NAPKIN_DEBUG.packs())') == '{"room":false}', '?fx= with an unknown feature name switches nothing on')

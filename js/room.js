@@ -27,6 +27,8 @@
      ho/<id>  {k,s,f,d,x,y,g,t} holes (the Hole tool, hand sketch only): k = t|c|w (tapped, clearance, dowel), s = size
                                ('M5', or '5' for a dowel), f = dowel fit p|s, d = depth text ('' = THRU), x,y = center,
                                g = group (identical holes placed in one go share one callout: "4X M5x0.8 THRU")
+              Shapes have more kinds, and lines, labels, sizes and holes carry a color, a line font and a layer, packed into fields the rules
+              already allow: see the top of sketch2d.js. A long shape (polyline, spline, notes) sits in s/<id>.
      bg       {src,x,y,s,w,h,sc,at}  background drawing (JPEG data URL, long side <= 1600 px, w x h picture px) placed at
                                x,y in sketch px; s = sketch px per picture px; sc = 1 once "Set scale" made it true to the grid
      raw      {j, by, at}      old rooms only: a raw 3D spec (JSON text). No longer written or shown (the raw spec is in each request)
@@ -117,35 +119,76 @@
       r.on(type, h);
       listeners.push(function () { r.off(type, h); });
     }
-    // raw[path][id] = the record exactly as stored, so Redo can put back what Undo took (same id, same t, every field)
-    // redo = what Undo took, newest last ({path, id, rec}). Any other change by the pen holder (draw, type, move, erase,
-    // Clear, Freeze, Start over...) empties it, and so does losing the pen. The page hears onChange('redo').
-    var raw = {}, redo = [];
+    // raw[path][id] = the record exactly as stored, so Undo and Redo put back every field (same id, same t).
+    // Every change goes through R.commit, which remembers what each record was before and after: that is one step for Undo, whatever
+    // the tool did (draw, move, trim, erase, mirror, Clear, Start over...). done = steps to undo, redo = what Undo took, newest last.
+    // A new change empties redo, and so does losing the pen. The page hears onChange('redo') and, after each change, onChange('op', step).
+    var raw = {}, one = { bg: null }, redo = [], done = [], grp = null, where = {}, UNDO_MAX = 300;
     function fresh() { if (redo.length) { redo = []; onChange('redo'); } }
+    function copy(x) { return x === undefined || x === null ? null : JSON.parse(JSON.stringify(x)); }
+    function now(path) { var i = path.indexOf('/'), r = i < 0 ? one[path] : raw[path.slice(0, i)][path.slice(i + 1)]; return r === undefined ? null : r; }
+    // the same record? (a server time, "at", is not compared)
+    function same(a, b) {
+      if (a === b) return true;
+      if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return (a === undefined ? null : a) === (b === undefined ? null : b);
+      var k; for (k in a) if (k !== 'at' && !same(a[k], b[k])) return false;
+      for (k in b) if (k !== 'at' && !(k in a)) return false;
+      return true;
+    }
+    var inTail = function (v) { return !!v && typeof v.p === 'string' && /\|(.*;)?k=/.test(v.p); };   // a long shape kept among the lines (sketch2d.js)
     function keyed(path, store, conv, kind) {
       var rw = raw[path] = {};
-      var put = function (sn) { var x = sn.val(), v = conv(x); if (v) { store[sn.key] = v; rw[sn.key] = JSON.parse(JSON.stringify(x)); } else { delete store[sn.key]; delete rw[sn.key]; } onChange(kind, sn.key); };
+      var put = function (sn) {
+        var x = sn.val(), id = sn.key, long = path === 's' && inTail(x), v = long ? N.shapeOk(x) : conv(x);
+        if (long || path === 'sh') { if (v) { delete R.strokes[id]; R.shapes[id] = v; where[id] = path; rw[id] = copy(x); } else gone(id); return onChange('shapes', id); }
+        if (v) { store[id] = v; rw[id] = copy(x); } else gone(id);
+        onChange(kind, id);
+      };
+      function gone(id) { delete rw[id]; if (where[id] === path) { delete R.shapes[id]; delete where[id]; return 'shapes'; } if (path !== 'sh') delete store[id]; return kind; }
       on(path, 'child_added', put);
       on(path, 'child_changed', put);
-      on(path, 'child_removed', function (sn) { delete store[sn.key]; delete rw[sn.key]; onChange(kind, sn.key); });
+      on(path, 'child_removed', function (sn) { onChange(gone(sn.key), sn.key); });
     }
     function convStroke(v) {
-      if (!v || typeof v.p !== 'string') return null;
-      var pts = N.unpackPts(v.p);
-      return pts.length >= 2 ? { pts: pts, t: +v.t || 0, c: v.c === 'r' ? 'r' : 'k' } : null;
+      if (!v || typeof v.p !== 'string' || inTail(v)) return null;
+      var pts = N.unpackPts(v.p), m = N.metaRead(v.p), o;
+      if (pts.length < 2) return null;
+      o = { pts: pts, t: +v.t || 0, c: v.c === 'r' ? 'r' : N.inkOk(m.c) };
+      if (N.fontOk(m.f)) o.f = m.f;
+      if (+m.L > 0) o.L = +m.L;
+      return o;
+    }
+    // a freehand line -> its record; look = {c, f, L}
+    function strokeRec(pts, look, t) {
+      var o = { p: N.packPts(pts), t: t || Date.now() }, c = N.inkOk(look && look.c), m = N.packP([], { c: c === 'k' || c === 'r' ? '' : c, f: N.fontOk(look && look.f), L: look && look.L });
+      if (m) o.p += ',' + m;
+      if (c === 'r') o.c = 'r';
+      return o;
     }
     function convLabel(v) {
       if (!v || typeof v.w !== 'string' || !v.w) return null;
-      return { x: +v.x || 0, y: +v.y || 0, size: Math.max(4, +v.z || 24), text: String(v.w).slice(0, 40), t: +v.t || 0, c: v.c === 'r' ? 'r' : 'k' };
+      var z = N.fracRead(+v.z || 24), o = { x: +v.x || 0, y: +v.y || 0, size: Math.max(4, z.n), text: String(v.w).slice(0, 40), t: +v.t || 0, c: v.c === 'r' ? 'r' : z.c };
+      if (z.L) o.L = z.L;
+      return o;
     }
     function convDim(v) {
       if (!v || typeof v.p !== 'string' || typeof v.q !== 'string' || !N.DIM_NPTS[v.k]) return null;
-      var p = N.unpackPts(v.p), q = N.unpackPts(v.q);
+      var p = N.unpackPts(v.p), q = N.unpackPts(v.q), L = +N.metaRead(v.q).L;
       if (p.length !== N.DIM_NPTS[v.k] || q.length !== 1) return null;
-      return { k: v.k, p: p, q: q[0], z: Math.max(4, +v.z || 20), t: +v.t || 0, v: typeof v.v === 'string' ? v.v.slice(0, 20) : '', u: v.u === 'in' ? 'in' : 'mm' };
+      var o = { k: v.k, p: p, q: q[0], z: Math.max(4, +v.z || 20), t: +v.t || 0, v: typeof v.v === 'string' ? v.v.slice(0, 20) : '', u: v.u === 'in' ? 'in' : 'mm' };
+      if (L > 0) o.L = L;
+      return o;
     }
+    function convHole(v) { var f = v ? N.fracRead(+v.x) : null, o = v ? N.holeOk(Object.assign({}, v, { x: f.n })) : null, L = o ? f.L : 0; if (L) o.L = L; return o; }
+    // the other way round: what the page works with -> a whole record (for copies and edits of many things at once)
+    R.recOf = {
+      s: function (o) { return strokeRec(N.thin(o.pts), o, o.t); },
+      l: function (o) { var r = { x: Math.round(o.x), y: Math.round(o.y), z: N.fracPack(Math.max(4, o.size), o.L, o.c === 'r' ? 'k' : o.c), w: String(o.text).slice(0, 40), t: o.t || Date.now() }; if (o.c === 'r') r.c = 'r'; return r; },
+      dm: function (o) { var r = { k: o.k, p: N.packP(o.p, null, 2), q: N.packP([o.q], { L: o.L }, 2), z: Math.max(4, Math.round(+o.z || 20)), t: o.t || Date.now() }; if (o.v) r.v = o.v; if (o.v && o.u === 'in') r.u = 'in'; return r; },
+      ho: function (o) { var h = N.holeOk(o), r = { k: h.k, s: h.s, x: N.fracPack(h.x, o.L), y: h.y, g: h.g, t: h.t || Date.now() }; if (h.f) r.f = h.f; if (h.d) r.d = h.d; return r; }
+    };
     keyed('dm', R.dims, convDim, 'dims');
-    keyed('ho', R.holes, function (v) { return N.holeOk(v); }, 'holes');
+    keyed('ho', R.holes, convHole, 'holes');
     keyed('sh', R.shapes, function (v) { return N.shapeOk(v); }, 'shapes');
     keyed('s', R.strokes, convStroke, 'strokes');
     keyed('l', R.labels, convLabel, 'labels');
@@ -163,7 +206,7 @@
       R.people = out; loaded.p = true; onChange('people'); checkReclaim();
     });
     on('bg', 'value', function (sn) {
-      var v = sn.val();
+      var v = sn.val(); one.bg = v;
       R.bg = v && typeof v.src === 'string' && +v.s > 0
         ? { src: v.src, x: +v.x || 0, y: +v.y || 0, s: +v.s, w: +v.w || 0, h: +v.h || 0, sc: !!v.sc, at: v.at || 0 } : null;
       onChange('bg');
@@ -269,26 +312,80 @@
     R.dimList = function () { return R.list(R.dims); };
 
     function guard() { if (!R.canDraw()) throw new Error('nopen'); }
-    // fresh() (empty Redo) runs right where a drawing change is written, so a stray tap that writes nothing keeps Redo
-    R.addStroke = function (pts, color, layer) {
+    function key(path) { return ref.child(path).push().key; }
+    R.newKey = key;
+    var LAY = function (layer) { return layer === 'f' ? 'f' : 's'; };
+    function send(u) { var p = Promise.resolve(ref.update(u)); p.catch(refused); return p; }
+    // ---------- the one way anything on the sketch changes ----------
+    // map = {'s/<id>': whole record or null, 'sh/<id>': ..., bg: ...}; label = what the history calls it; write = the database update when it is not map.
+    // Nothing really different: nothing is written, and Redo stays. Marks of a relation go with the shape they name.
+    R.commit = function (label, map, layer, write) {
+      guard();
+      var before = {}, after = {}, n = 0, dead = {}, k;
+      for (k in map) if (map[k] === null && /^sh?\//.test(k)) { var id = k.slice(k.indexOf('/') + 1); if (!map['s/' + id] && !map['sh/' + id]) dead[id] = 1; }
+      for (var rid in R.shapes) { var x = R.shapes[rid]; if (x.k === 'R' && (dead[x.a] || dead[x.b]) && !((where[rid] + '/' + rid) in map)) map[where[rid] + '/' + rid] = null; }
+      for (k in map) { var b = now(k); if (same(b, map[k])) continue; before[k] = b; after[k] = map[k]; n++; }
+      if (!n && !write) return 0;
+      fresh();
+      if (n) {
+        if (grp) { for (k in after) { if (!(k in grp.before)) grp.before[k] = before[k]; grp.after[k] = after[k]; } }
+        else push({ label: label, layer: LAY(layer), before: before, after: after, at: Date.now() });
+      }
+      R.sent = send(write || after);
+      if (n && !grp) onChange('op', done[done.length - 1]);
+      return n || 1;
+    };
+    function push(op) { done.push(op); if (done.length > UNDO_MAX) done.shift(); }
+    // several changes, one step for Undo
+    R.group = function (label, fn, layer) {
+      guard(); if (grp) return fn();
+      grp = { label: label, layer: LAY(layer), before: {}, after: {}, at: Date.now() };
+      var g = grp, out; try { out = fn(); } finally { grp = null; }
+      for (var k in g.after) if (same(g.before[k], g.after[k])) { delete g.before[k]; delete g.after[k]; }
+      if (Object.keys(g.after).length) { push(g); onChange('op', g); }
+      return out;
+    };
+    // the shapes: list = new ones (no id) and changed ones (with their id); del = ids that go. -> the ids, in order
+    R.putShapes = function (list, del, label) {
+      guard();
+      var map = {}, ids = [], T = Date.now();
+      (del || []).forEach(function (id) { if (where[id]) map[where[id] + '/' + id] = null; });
+      (list || []).forEach(function (sh, i) {
+        var o = N.shapeOk(sh); if (!o) return;
+        var old = sh.id && R.shapes[sh.id], id = old ? sh.id : key('sh');
+        o.t = old ? old.t : T + i / 1000;
+        var r = N.shapeRec(o);
+        if (old && where[id] !== r.path) map[where[id] + '/' + id] = null;
+        map[r.path + '/' + id] = r.rec; ids.push(id);
+      });
+      if (Object.keys(map).length) R.commit(label || 'Shapes', map);
+      return ids;
+    };
+    R.shapePath = function (id) { return where[id] ? where[id] + '/' + id : null; };
+    R.addStroke = function (pts, color, layer, look) {
       guard();
       pts = N.thin(pts);
       if (pts.length < 3) return null;
-      var k = ref.child(SP(layer)).push().key;
-      var o = { p: N.packPts(pts), t: Date.now() };
-      if (color === 'r') o.c = 'r';
-      fresh(); ref.child(SP(layer) + '/' + k).set(o);
+      var k = key(SP(layer)), m = {};
+      m[SP(layer) + '/' + k] = strokeRec(pts, Object.assign({ c: color }, look || {}));
+      R.commit('Pen line', m, layer);
       return k;
     };
-    R.moveStroke = function (id, pts, layer) { guard(); if (SS(layer)[id]) { fresh(); return ref.child(SP(layer) + '/' + id + '/p').set(N.packPts(pts)); } };
-    R.addLabel = function (text, x, y, size, color, layer) {
+    // one record with some fields changed (null = the field goes)
+    function change(label, path, fields, layer) {
+      var r = copy(now(path)), m = {}; if (!r) return;
+      for (var k in fields) if (fields[k] === null) delete r[k]; else r[k] = fields[k];
+      m[path] = r; if (R.commit(label, m, layer)) return R.sent;
+    }
+    var tail = function (p) { var i = String(p || '').indexOf(',|'); return i < 0 ? '' : p.slice(i); };
+    R.moveStroke = function (id, pts, layer) { guard(); if (SS(layer)[id]) return change('Move', SP(layer) + '/' + id, { p: N.packPts(pts) + tail(now(SP(layer) + '/' + id).p) }, layer); };
+    R.addLabel = function (text, x, y, size, color, layer, look) {
       guard();
       text = String(text || '').slice(0, 40);
       if (!text.trim()) return null;
-      var k = ref.child(LP(layer)).push().key;
-      var o = { x: Math.round(x), y: Math.round(y), z: Math.max(4, Math.round(size)), w: text, t: Date.now() };
-      if (color === 'r') o.c = 'r';
-      fresh(); ref.child(LP(layer) + '/' + k).set(o);
+      var k = key(LP(layer)), m = {};
+      m[LP(layer) + '/' + k] = R.recOf.l({ x: x, y: y, size: size, text: text, c: N.inkOk(color), L: look && look.L });
+      R.commit('Text', m, layer);
       return k;
     };
     // tap a label to change its text; empty text removes it
@@ -296,8 +393,8 @@
       guard();
       if (!LS(layer)[id]) return null;
       text = String(text || '').slice(0, 40);
-      fresh();
-      return text.trim() ? ref.child(LP(layer) + '/' + id + '/w').set(text) : ref.child(LP(layer) + '/' + id).remove();
+      if (text.trim()) return change('Change text', LP(layer) + '/' + id, { w: text }, layer);
+      var m = {}; m[LP(layer) + '/' + id] = null; R.commit('Remove text', m, layer); return R.sent;
     };
     // "Hole": add one (h = {k, s, f, d, x, y, g}); move it; change a whole group's kind/size/fit/depth
     R.holeList = function () { return R.list(R.holes); };
@@ -305,142 +402,163 @@
       guard();
       var o = N.holeOk(Object.assign({}, h, { t: Date.now() }));
       if (!o) return null;
-      if (!o.f) delete o.f;
-      if (!o.d) delete o.d;
-      var k = ref.child('ho').push().key;
-      fresh(); ref.child('ho/' + k).set(o);
+      if (h.L) o.L = h.L;
+      var k = key('ho'), m = {}; m['ho/' + k] = R.recOf.ho(o);
+      R.commit('Hole', m);
       return k;
     };
-    R.moveHole = function (id, x, y) { guard(); if (R.holes[id]) { fresh(); return ref.child('ho/' + id).update({ x: N.fine(x), y: N.fine(y) }); } };
+    R.moveHole = function (id, x, y) { guard(); if (R.holes[id]) return change('Move hole', 'ho/' + id, { x: N.fracPack(x, R.holes[id].L), y: N.fine(y) }); };
     R.setHoleGroup = function (g, h) {
       guard();
-      var u = {}, n = 0;
+      var m = {}, n = 0;
       Object.keys(R.holes).forEach(function (id) {
         var o = R.holes[id];
         if (o.g !== g) return;
         var c = N.holeOk({ k: h.k, s: h.s, f: h.f, d: h.d, x: o.x, y: o.y, g: g, t: o.t });
         if (!c) return;
-        u['ho/' + id + '/k'] = c.k; u['ho/' + id + '/s'] = c.s; u['ho/' + id + '/f'] = c.f || null; u['ho/' + id + '/d'] = c.d || null; n++;
+        c.L = o.L; m['ho/' + id] = R.recOf.ho(c); n++;
       });
-      if (n) { fresh(); ref.update(u); }
+      if (n) R.commit('Change holes', m);
       return n;
     };
-    // basic shapes (N-66): add one (sh = {k, p: [a, b], c}); move it (its 2 points)
+    // shapes (N-66 and sketch2d.js): add one (sh = {k, p, c, ...}); move it (its points)
     R.shapeList = function () { return R.list(R.shapes); };
     R.addShape = function (sh) {
       guard();
       var o = N.shapeOk(sh);
-      if (!o) return null;
-      var k = ref.child('sh').push().key, rec = { k: o.k, p: N.packFine(o.p), t: Date.now() };
-      if (o.c === 'r') rec.c = 'r';
-      fresh(); ref.child('sh/' + k).set(rec);
-      return k;
+      return o ? R.putShapes([o], null, N.GEO_NAME[o.k] || (o.k === 'R' ? 'Relation' : 'Layer'))[0] : null;
     };
-    R.moveShape = function (id, p) { guard(); if (R.shapes[id]) { fresh(); return ref.child('sh/' + id + '/p').set(N.packFine(p)); } };
-    R.moveLabel = function (id, x, y, layer) { guard(); if (LS(layer)[id]) { fresh(); return ref.child(LP(layer) + '/' + id).update({ x: Math.round(x), y: Math.round(y) }); } };
+    R.moveShape = function (id, p) { guard(); if (R.shapes[id]) { R.putShapes([Object.assign({}, R.shapes[id], { id: id, p: p })], null, 'Move'); return R.sent; } };
+    R.moveLabel = function (id, x, y, layer) { guard(); if (LS(layer)[id]) return change('Move text', LP(layer) + '/' + id, { x: Math.round(x), y: Math.round(y) }, layer); };
     // "Dim": add one (d = {k, p, q, z, v}); move it (its q); set or clear its typed value
     R.addDim = function (d) {
       guard();
       if (!N.DIM_NPTS[d.k] || !d.p || d.p.length !== N.DIM_NPTS[d.k] || !d.q) return null;
-      var k = ref.child('dm').push().key;
-      var o = { k: d.k, p: N.packFine(d.p), q: N.packFine([d.q]), z: Math.max(4, Math.round(+d.z || 20)), t: Date.now() };
+      var k = key('dm'), m = {}, o = { k: d.k, p: N.packP(d.p, null, 2), q: N.packP([d.q], { L: d.L }, 2), z: Math.max(4, Math.round(+d.z || 20)), t: Date.now() };
       var v = String(d.v || '').trim().slice(0, 20);
       if (v) o.v = v;
-      fresh(); ref.child('dm/' + k).set(o);
+      m['dm/' + k] = o; R.commit('Dimension', m);
       return k;
     };
-    R.moveDim = function (id, q) { guard(); if (R.dims[id]) { fresh(); return ref.child('dm/' + id + '/q').set(N.packFine([q])); } };
+    R.moveDim = function (id, q) { guard(); if (R.dims[id]) return change('Move dimension', 'dm/' + id, { q: N.packP([q], { L: R.dims[id].L }, 2) }); };
     // unit: the in | mm toggle when it was typed ('in' is kept as u; mm is the default)
     R.setDimValue = function (id, text, unit) {
       guard();
       if (!R.dims[id]) return;
-      var v = String(text || '').trim().slice(0, 20), u = {};
-      u['dm/' + id + '/v'] = v || null;
-      u['dm/' + id + '/u'] = v && unit === 'in' && R.dims[id].k !== 'g' ? 'in' : null;
-      fresh(); return ref.update(u);
+      var v = String(text || '').trim().slice(0, 20);
+      return change('Dimension value', 'dm/' + id, { v: v || null, u: v && unit === 'in' && R.dims[id].k !== 'g' ? 'in' : null });
     };
     // dIds: dimensions to remove (hand sketch only)
-    R.erase = function (sIds, lIds, layer, dIds, hIds, shIds) {
+    R.erase = function (sIds, lIds, layer, dIds, hIds, shIds, label) {
       guard();
       var u = {}, n = 0;
-      if (layer !== 'f') (shIds || []).forEach(function (id) { if (R.shapes[id]) { u['sh/' + id] = null; n++; } });
+      if (layer !== 'f') (shIds || []).forEach(function (id) { if (R.shapes[id]) { u[where[id] + '/' + id] = null; n++; } });
       if (layer !== 'f') (dIds || []).forEach(function (id) { if (R.dims[id]) { u['dm/' + id] = null; n++; } });
       if (layer !== 'f') (hIds || []).forEach(function (id) { if (R.holes[id]) { u['ho/' + id] = null; n++; } });
       (sIds || []).forEach(function (id) { if (SS(layer)[id]) { u[SP(layer) + '/' + id] = null; n++; } });
       (lIds || []).forEach(function (id) { if (LS(layer)[id]) { u[LP(layer) + '/' + id] = null; n++; } });
-      if (n) { fresh(); ref.update(u); }
+      if (n) R.commit(label || 'Erase', u, layer);
       return n;
     };
     // the eraser took part of some lines: each line (or shape, which becomes plain lines) is replaced by the pieces left
-    // cut = { s: {id: [pts, ...]}, sh: {id: [pts, ...]} }; one write, and the pieces keep the line's time and color
-    R.cut = function (cut, layer) {
+    // cut = { s: {id: [pts, ...]}, sh: {id: [pts, ...]} }; one write, and the pieces keep the line's time, color, font and layer
+    R.cut = function (cut, layer, label) {
       guard();
       var u = {}, n = 0;
-      function swap(store, path, id, list) {
-        var o = store[id];
+      function swap(o, path, list) {
         if (!o) return;
-        u[path + '/' + id] = null; n++;
-        list.forEach(function (pts) {
-          pts = N.thin(pts);
-          if (pts.length < 2) return;
-          var rec = { p: N.packPts(pts), t: o.t || Date.now() };
-          if (o.c === 'r') rec.c = 'r';
-          u[SP(layer) + '/' + ref.child(SP(layer)).push().key] = rec;
-        });
+        u[path] = null; n++;
+        list.forEach(function (pts) { pts = N.thin(pts); if (pts.length > 1) u[SP(layer) + '/' + key(SP(layer))] = strokeRec(pts, o, o.t); });
       }
-      Object.keys(cut.s || {}).forEach(function (id) { swap(SS(layer), SP(layer), id, cut.s[id]); });
-      if (layer !== 'f') Object.keys(cut.sh || {}).forEach(function (id) { swap(R.shapes, 'sh', id, cut.sh[id]); });
-      if (n) { fresh(); ref.update(u); }
+      Object.keys(cut.s || {}).forEach(function (id) { swap(SS(layer)[id], SP(layer) + '/' + id, cut.s[id]); });
+      if (layer !== 'f') Object.keys(cut.sh || {}).forEach(function (id) { swap(R.shapes[id], where[id] + '/' + id, cut.sh[id]); });
+      if (n) R.commit(label || 'Rub out', u, layer);
       return n;
     };
+    // ---------- Undo and Redo: every tool, in order ----------
+    // A step is taken back only where the record still is what the step left (someone else may have changed it since).
+    function step(op, from, to) { var u = {}, n = 0; for (var k in from) if (same(now(k), from[k])) { u[k] = to[k]; n++; } return n ? u : null; }
     R.undo = function (layer) {
       guard();
-      var all = R.strokeList(layer).map(function (s) { return [SP(layer), s]; }).concat(R.labelList(layer).map(function (l) { return [LP(layer), l]; }));
-      if (layer !== 'f') all = all.concat(R.dimList().map(function (d) { return ['dm', d]; })).concat(R.holeList().map(function (h) { return ['ho', h]; }))
-        .concat(R.shapeList().map(function (x) { return ['sh', x]; }));
+      layer = LAY(layer);
+      for (var i = done.length - 1; i >= 0; i--) {
+        if (done[i].layer !== layer) continue;
+        var op = done.splice(i, 1)[0], u = step(op, op.after, op.before);
+        if (!u) continue;
+        redo.push(op); send(u); onChange('redo'); onChange('op', { label: 'Undo: ' + op.label, layer: layer, undo: true });
+        return true;
+      }
+      // nothing of this visit left: the newest thing on the sheet goes, as before
+      var all = R.strokeList(layer).map(function (s) { return [SP(layer) + '/', s]; }).concat(R.labelList(layer).map(function (l) { return [LP(layer) + '/', l]; }));
+      if (layer !== 'f') all = all.concat(R.dimList().map(function (d) { return ['dm/', d]; })).concat(R.holeList().map(function (h) { return ['ho/', h]; }))
+        .concat(R.shapeList().filter(N.isDrawn).map(function (x) { return [where[x.id] + '/', x]; }));
       if (!all.length) return false;
       all.sort(function (a, b) { return (a[1].t - b[1].t) || (a[1].id < b[1].id ? -1 : 1); });
-      var last = all[all.length - 1], rec = raw[last[0]] && raw[last[0]][last[1].id];
-      if (rec) { redo.push({ path: last[0], id: last[1].id, rec: rec }); onChange('redo'); }
-      ref.child(last[0] + '/' + last[1].id).remove();
+      var last = all[all.length - 1], path = last[0] + last[1].id, b = {}, a = {}, lid = last[1].id;
+      b[path] = now(path); a[path] = null;
+      R.shapeList().forEach(function (x) { if (x.k === 'R' && (x.a === lid || x.b === lid)) { var q = where[x.id] + '/' + x.id; b[q] = now(q); a[q] = null; } });
+      redo.push({ label: 'Remove the newest', layer: layer, before: b, after: a, at: Date.now(), flip: true });
+      send(a); onChange('redo'); onChange('op', { label: 'Undo: the newest line', layer: layer, undo: true });
       return true;
     };
     // Redo: put back the last thing Undo took (same id, same time, so it sorts where it was and Undo can take it again)
-    R.canRedo = function (layer) {
-      var top = redo[redo.length - 1];
-      return !!top && R.canDraw() && (top.path === SP(layer) || top.path === LP(layer) || (layer !== 'f' && /^(dm|ho|sh)$/.test(top.path)));
-    };
+    R.canRedo = function (layer) { var top = redo[redo.length - 1]; return !!top && R.canDraw() && top.layer === LAY(layer); };
     R.redo = function (layer) {
       guard();
       if (!R.canRedo(layer)) return false;
-      var top = redo.pop();
+      var op = redo.pop(), u = op.flip ? step(op, op.after, op.before) : step(op, op.before, op.after);
+      if (!op.flip) push(op);
       onChange('redo');
-      ref.child(top.path + '/' + top.id).set(JSON.parse(JSON.stringify(top.rec)));
+      if (u) { send(u); onChange('op', { label: 'Redo: ' + op.label, layer: op.layer, undo: true }); }
       return true;
     };
-    R.clear = function (layer) { guard(); fresh(); var u = {}; u[SP(layer)] = null; u[LP(layer)] = null; if (layer !== 'f') { u.dm = null; u.ho = null; u.sh = null; } return ref.update(u); };
+    R.steps = function () { return done.length; };
+    R.canUndo = function (layer) { return R.canDraw() && (done.some(function (o) { return o.layer === LAY(layer); }) || R.strokeList(layer).length + R.labelList(layer).length > 0 || (layer !== 'f' && R.dimList().length + R.holeList().length + R.shapeList().length > 0)); };
+    // ---------- the history list: the whole sketch as it is now, read it, and put one back ----------
+    var SKETCH = ['s', 'l', 'dm', 'ho', 'sh'];
+    R.dataNow = function () { var o = {}; SKETCH.forEach(function (p) { if (Object.keys(raw[p]).length) o[p] = copy(raw[p]); }); return o; };
+    R.readData = function (d) {
+      var o = { S: [], L: [], D: [], H: [], SH: [] }, put = function (p, conv, to) { for (var id in (d && d[p]) || {}) { var x = d[p][id], long = p === 's' && inTail(x), v = long ? N.shapeOk(x) : conv(x); if (v) { v.id = id; (long ? o.SH : to).push(v); } } };
+      put('s', convStroke, o.S); put('l', convLabel, o.L); put('dm', convDim, o.D); put('ho', convHole, o.H); put('sh', N.shapeOk, o.SH);
+      return o;
+    };
+    function wipe(paths) { var m = {}; paths.forEach(function (p) { for (var id in raw[p]) m[p + '/' + id] = null; }); return m; }
+    R.restore = function (d, label) {
+      guard();
+      var m = wipe(SKETCH);
+      SKETCH.forEach(function (p) { for (var id in (d && d[p]) || {}) m[p + '/' + id] = copy(d[p][id]); });
+      return R.commit(label || 'Restore', m);
+    };
+    // layers stay when the sketch is cleared (they hold no lines); Start over takes them too
+    R.clear = function (layer) {
+      guard();
+      var m = wipe(layer === 'f' ? ['fs', 'fl'] : SKETCH);
+      if (layer !== 'f') R.shapeList().forEach(function (x) { if (x.k === 'Y') delete m[where[x.id] + '/' + x.id]; });
+      return R.commit('Clear', m, layer) ? R.sent : Promise.resolve();
+    };
     // "Freeze and draw": a still of the 3D view becomes a temporary sheet for marks; Close removes it and its marks
     R.freeze = function (src, w, h) { guard(); fresh(); return ref.update({ fz: { src: src, w: Math.round(w), h: Math.round(h), by: me.name, at: TS }, fs: null, fl: null }); };
     R.unfreeze = function () { guard(); fresh(); return ref.update({ fz: null, fs: null, fl: null }); };
     // "Start over": the whole room back to blank for everyone (sketch, still and marks, background, gray shape, model).
     // People, the pen, thickness and the request history for the home PC stay.
-    R.startOver = function () { guard(); fresh(); return ref.update({ s: null, l: null, dm: null, ho: null, sh: null, fz: null, fs: null, fl: null, bg: null, raw: null, model: null, wait: null, chat: null }); };
+    R.startOver = function () { guard(); fresh(); var m = wipe(SKETCH); m.bg = null; R.commit('Start over', m, 's', { s: null, l: null, dm: null, ho: null, sh: null, fz: null, fs: null, fl: null, bg: null, raw: null, model: null, wait: null, chat: null }); return R.sent; };
     // background layer (not erasable): set, rescale/move, remove
     // w, h = picture size in its own px; sc = 1 once "Set scale" made it true to the grid
     R.setBg = function (bg) {
       guard();
       if (typeof bg.src !== 'string' || bg.src.length >= N.BG_MAX_CHARS) throw new Error('toobig');
-      return ref.child('bg').set({ src: bg.src, x: Math.round(bg.x || 0), y: Math.round(bg.y || 0), s: +bg.s || 1,
+      return bgTo('Background', { src: bg.src, x: Math.round(bg.x || 0), y: Math.round(bg.y || 0), s: +bg.s || 1,
         w: Math.round(+bg.w || 0), h: Math.round(+bg.h || 0), at: TS });
     };
+    function bgTo(label, v) { R.commit(label, { bg: v }); return R.sent; }
     R.placeBg = function (x, y, s, scaled) {
       guard();
       if (!R.bg) return;
       var u = { x: Math.round(x), y: Math.round(y), s: +s };
       if (scaled) u.sc = 1;
-      return ref.child('bg').update(u);
+      return bgTo('Set scale', Object.assign({}, one.bg, u));
     };
-    R.clearBg = function () { guard(); return ref.child('bg').remove(); };
+    R.clearBg = function () { guard(); return bgTo('Remove background', null); };
     R.setDepth = function (d) { guard(); d = Math.round(+d * 1000) / 1000; if (d > 0) return ref.child('d').set(d); };
     // passing the pen clears every pen request (they were asks of the old holder)
     R.passPen = function (id) { guard(); if (!R.people[id] || id === me.id) throw new Error('nobody'); return ref.update({ pen: id, pn: R.people[id].n, rq: null }); };

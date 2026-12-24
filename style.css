@@ -77,13 +77,14 @@ input { font-size: 18px; padding: 6px; border-radius: 6px; border: 0; }
 #bar .sep { flex: none; width: 1px; height: 30px; background: #48505b; }
 .thick { flex: none; font-size: 16px; white-space: nowrap; }
 .thick input { width: 64px; }
-/* the status line takes the bar's leftover space on the same row; under 120 px left it drops to a full-width row of its own (phones) */
-#status { flex: 1 1 120px; min-width: 0; font-size: 15px; color: #9fd3ff; padding: 4px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+/* the status line takes the bar's leftover space on the same row; under 70 px left it drops to a full-width row of its own (phones) */
+#status { flex: 1 1 70px; min-width: 0; font-size: 15px; color: #9fd3ff; padding: 4px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 /* tap the status: the whole text in a box under the bar (a tap anywhere closes it) */
 #statusPop { position: fixed; z-index: 31; left: 8px; right: 8px; max-width: 720px; margin-left: auto; padding: 10px 14px; font-size: 16px; line-height: 1.35;
   color: #cfe8ff; background: #2a2f36; border: 2px solid #48505b; border-radius: 10px; box-shadow: 0 6px 18px rgba(0,0,0,.55); white-space: normal; overflow-wrap: anywhere; }
 #main { flex: 1; min-height: 0; display: flex; position: relative; --split: 50%; }
 #left, #right { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+#left { overflow: clip; }      /* clip, not hidden: a panel sliding in must never scroll the paper */
 #left { flex: 0 0 var(--split); }
 #right { flex: 1 1 0; }
 #divider { flex: none; width: 14px; background: #2a2f36; cursor: col-resize; touch-action: none; position: relative; }
@@ -268,33 +269,33 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 #half button.on { background: #2f7de1; border-color: #8fc1ff; }
 #half3d.new::after { content: " \25CF"; color: #ffd76b; }
 #main.pip .small #half { display: none; }
-#right.chatbig #vcube, #right.chatbig #fdock, #right.chatbig #note, #right.chatbig #viewtag, #right.chatbig #carrow { display: none; }
-#right.chatbig #bdock { inset: 0; padding: 48px 8px 8px; z-index: 3; pointer-events: auto; background: #141a22; }
-#right.chatbig #chat { flex: 1; min-height: 0; max-width: none; display: flex; flex-direction: column; font-size: 19px; line-height: 1.4; backdrop-filter: none; }
-#right.chatbig #chead { font-size: 16px; padding: 10px 12px; cursor: default; }
-#right.chatbig #cread { font-size: 16px; padding: 6px 14px; top: 4px; }
-#right.chatbig #clist { display: block; flex: 1; min-height: 0; max-height: none; padding: 0 12px 8px; }
-#right.chatbig #clist li { padding: 6px 0; }
-#right.chatbig #clist .csay { font-size: 20px; padding: 8px 13px; }
-#right.chatbig #clist .copts { gap: 8px; margin: 8px 0 4px; }
-#right.chatbig #clist .copts button { font-size: 18px; min-height: 44px; padding: 8px 16px; border-radius: 22px; }
-#right.chatbig #creply:not([hidden]) { display: flex; gap: 8px; padding: 0 12px 12px; }
-#right.chatbig #cin { font-size: 19px; min-height: 46px; padding: 6px 10px; border-radius: 8px; }
-#right.chatbig #csend { font-size: 18px; min-height: 46px; padding: 6px 18px; }
-#right.chatbig #chint:not([hidden]) { display: block; font-size: 16px; }
-#right.chatbig #building { left: 8px; top: 8px; transform: none; z-index: 4; max-width: calc(100% - 150px); padding: 5px 10px; font-size: 14px; border-radius: 8px; }
-#right.chatbig #building:not([hidden]) { display: flex; gap: 8px; align-items: center; }
-#right.chatbig #bspin { width: 14px; height: 14px; margin: 0; border-width: 2px; flex: none; }
-#right.chatbig #btime { margin: 0; white-space: nowrap; }
+:is(#right, #chatpane).chatbig #vcube, :is(#right, #chatpane).chatbig #fdock, :is(#right, #chatpane).chatbig #note, :is(#right, #chatpane).chatbig #viewtag, :is(#right, #chatpane).chatbig #carrow { display: none; }
+:is(#right, #chatpane).chatbig #bdock { inset: 0; padding: 48px 8px 8px; z-index: 3; pointer-events: auto; background: #141a22; }
+:is(#right, #chatpane).chatbig #chat { flex: 1; min-height: 0; max-width: none; display: flex; flex-direction: column; font-size: 19px; line-height: 1.4; backdrop-filter: none; }
+:is(#right, #chatpane).chatbig #chead { font-size: 16px; padding: 10px 12px; cursor: default; }
+:is(#right, #chatpane).chatbig #cread { font-size: 16px; padding: 6px 14px; top: 4px; }
+:is(#right, #chatpane).chatbig #clist { display: block; flex: 1; min-height: 0; max-height: none; padding: 0 12px 8px; }
+:is(#right, #chatpane).chatbig #clist li { padding: 6px 0; }
+:is(#right, #chatpane).chatbig #clist .csay { font-size: 20px; padding: 8px 13px; }
+:is(#right, #chatpane).chatbig #clist .copts { gap: 8px; margin: 8px 0 4px; }
+:is(#right, #chatpane).chatbig #clist .copts button { font-size: 18px; min-height: 44px; padding: 8px 16px; border-radius: 22px; }
+:is(#right, #chatpane).chatbig #creply:not([hidden]) { display: flex; gap: 8px; padding: 0 12px 12px; }
+:is(#right, #chatpane).chatbig #cin { font-size: 19px; min-height: 46px; padding: 6px 10px; border-radius: 8px; }
+:is(#right, #chatpane).chatbig #csend { font-size: 18px; min-height: 46px; padding: 6px 18px; }
+:is(#right, #chatpane).chatbig #chint:not([hidden]) { display: block; font-size: 16px; }
+:is(#right, #chatpane).chatbig #building { left: 8px; top: 8px; transform: none; z-index: 4; max-width: calc(100% - 150px); padding: 5px 10px; font-size: 14px; border-radius: 8px; }
+:is(#right, #chatpane).chatbig #building:not([hidden]) { display: flex; gap: 8px; align-items: center; }
+:is(#right, #chatpane).chatbig #bspin { width: 14px; height: 14px; margin: 0; border-width: 2px; flex: none; }
+:is(#right, #chatpane).chatbig #btime { margin: 0; white-space: nowrap; }
 /* phone: "Read to me", the waiting spinner with its time, and 3D | Chat share one row, so the lines get the room */
-#right.chatbig.narrow #bdock { padding: 6px 6px 6px; }
-#right.chatbig.narrow #chat { border: 0; background: none; padding-top: 42px; }
-#right.chatbig.narrow #chead { display: none; }
-#right.chatbig.narrow #cread { top: 0; right: auto; left: 2px; font-size: 14px; min-height: 34px; }
-#right.chatbig.narrow #clist { padding: 0 6px 6px; max-height: none; }
-#right.chatbig.narrow #creply:not([hidden]) { padding: 0 2px 2px; }
-#right.chatbig.narrow #building { left: 142px; padding: 8px 8px; }
-#right.chatbig.narrow #btext { display: none; }
+:is(#right, #chatpane).chatbig.narrow #bdock { padding: 6px 6px 6px; }
+:is(#right, #chatpane).chatbig.narrow #chat { border: 0; background: none; padding-top: 42px; }
+:is(#right, #chatpane).chatbig.narrow #chead { display: none; }
+:is(#right, #chatpane).chatbig.narrow #cread { top: 0; right: auto; left: 2px; font-size: 14px; min-height: 34px; }
+:is(#right, #chatpane).chatbig.narrow #clist { padding: 0 6px 6px; max-height: none; }
+:is(#right, #chatpane).chatbig.narrow #creply:not([hidden]) { padding: 0 2px 2px; }
+:is(#right, #chatpane).chatbig.narrow #building { left: 142px; padding: 8px 8px; }
+:is(#right, #chatpane).chatbig.narrow #btext { display: none; }
 /* a narrow 3D pane (phone): like a CAD PropertyManager tab, the panel shows in place of the tree; closing it brings the tree back */
 #right.narrow #fdock.picked #ftree { display: none; }
 #right.narrow #fprop { width: 100%; max-width: 320px; }
@@ -310,17 +311,13 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 @keyframes bspin { to { transform: rotate(360deg); } }
 
 /* "Dim" fly-out: pulls out along the bottom of the sketch pane (same look as the keypad); wraps on narrow screens */
-#dimbar, #erasebar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; display: flex; flex-wrap: wrap; gap: 5px; padding: 6px;
-  background: #2a2f36ee; border-top: 2px solid #2f7de1; animation: dimout .15s ease-out; }
+#dimbar, #erasebar { display: flex; flex-wrap: wrap; gap: 5px; }
 #dimbar button, #erasebar button { font-size: 16px; padding: 8px 10px; min-height: 44px; flex: 1 1 auto; }
 #dimbar .short { display: none; }
 #dimclose { flex: 0 0 auto !important; }
-@keyframes dimout { from { transform: translateY(100%); } to { transform: none; } }
 @media (max-width: 700px) { #dimbar .long { display: none; } #dimbar .short { display: inline; } #dimbar button { font-size: 15px; padding: 6px 6px; min-width: 44px; } }
-#main.pip .small #dimbar, #main.pip .small #erasebar, #main.pip .small #holebar { display: none; }
 /* "Hole" fly-out: same look as Dim */
-#holebar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; display: flex; flex-wrap: wrap; gap: 5px; padding: 6px;
-  background: #2a2f36ee; border-top: 2px solid #2f7de1; animation: dimout .15s ease-out; }
+#holebar { display: flex; flex-wrap: wrap; gap: 5px; }
 #holebar[hidden], #holebar select[hidden] { display: none; }
 #holebar button { font-size: 16px; padding: 8px 10px; min-height: 44px; flex: 1 1 auto; }
 #holebar select { font-size: 16px; min-height: 44px; padding: 4px 6px; border-radius: 8px; flex: 1 1 auto; }
@@ -356,32 +353,77 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 #bar #depth { width: 64px; font-size: 16px; }
 @media (max-width: 900px) { #bar .thick .long { display: none; } }
 
-/* N-67: the pen section, upper right of the sketch: circled pencils and shapes, Hand, Snap / Freeform, in | mm, a big Undo and Redo */
-#pens { position: absolute; top: 8px; right: 8px; z-index: 4; display: grid; grid-template-columns: repeat(2, 46px); gap: 6px; justify-items: center; }
-#pens .pen { width: 46px; height: 46px; padding: 0; border-radius: 50%; font-size: 24px; line-height: 1; background: #fff; color: #111;
-  border: 2px solid #8a96a3; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
-#pens .pen.red { color: #d0021b; }
-#pens .pen.go { border: 3px solid #2f7de1; background: #e3efff; box-shadow: 0 0 0 3px rgba(47,125,225,.35); font-weight: 400; }
-#pens .pen.red.go { color: #d0021b; }
-#pens .pill { grid-column: span 2; width: 98px; padding: 6px 4px; font-size: 15px; border-radius: 20px; background: rgba(42,47,54,.88); border: 2px solid #48505b; }
-#pens #snap.free { background: rgba(72,80,91,.9); color: #ffd28a; }
-#pens #unit span { opacity: .5; }
-#pens #unit span.on { opacity: 1; font-weight: 700; color: #9fd3ff; }
-#pens #undo, #pens #redo { font-size: 20px; padding: 10px 4px; background: #2f7de1; border-color: #2f7de1; font-weight: 600; }
+/* the toolbox (#tbx) and Tool options (#topt): float over the sketch, snap to an edge, or fold to a round button. toolbox.js places them */
+.dk { position: absolute; z-index: 4; background: rgba(42,47,54,.93); border: 1px solid #5a6572; border-radius: 12px; box-shadow: 0 3px 12px rgba(0,0,0,.4); display: flex; flex-direction: column; overflow: hidden; }
+.dk[data-e="l"] { border-radius: 0 12px 12px 0; border-left: 0; } .dk[data-e="r"] { border-radius: 12px 0 0 12px; border-right: 0; }
+.dk[data-e="t"] { border-radius: 0 0 12px 12px; border-top: 0; } .dk[data-e="b"] { border-radius: 12px 12px 0 0; border-bottom: 0; }
+.dkbar { flex: none; display: flex; height: 26px; align-items: stretch; color: #cfd8e2; }
+.dkgrip { flex: 1; min-width: 40px; touch-action: none; cursor: move; text-align: center; font-size: 15px; line-height: 26px; user-select: none; -webkit-user-select: none; white-space: nowrap; overflow: hidden; }
+.dkmin { min-height: 0; padding: 0 12px; font-size: 18px; line-height: 1; background: transparent; border-radius: 0; }
+.dkmini { position: absolute; z-index: 4; width: 46px; height: 46px; border-radius: 50%; background: #2f7de1; color: #fff; border: 2px solid #fff; box-shadow: 0 2px 8px rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; touch-action: none; cursor: pointer; }
+.dkmini svg { width: 26px; height: 26px; pointer-events: none; }
+#toptMini { background: #48505b; }
+#left[data-drop="l"]::after, #left[data-drop="r"]::after, #left[data-drop="t"]::after, #left[data-drop="b"]::after { content: ''; position: absolute; z-index: 3; background: rgba(47,125,225,.45); pointer-events: none; }
+#left[data-drop="l"]::after { left: 0; top: 0; bottom: 0; width: 14px; } #left[data-drop="r"]::after { right: 0; top: 0; bottom: 0; width: 14px; }
+#left[data-drop="t"]::after { left: 0; right: 0; top: 0; height: 14px; } #left[data-drop="b"]::after { left: 0; right: 0; bottom: 0; height: 14px; }
+#main.pip .small .dk, #main.pip .small .dkmini { display: none; }
+#pens { display: grid; grid-template-columns: repeat(2, 46px); gap: 6px; justify-items: center; align-content: start; align-items: center; padding: 2px 6px 6px; overflow-y: auto; min-height: 0; overscroll-behavior: contain; scrollbar-width: thin; }
+.pen { position: relative; width: 46px; height: 46px; padding: 0; border-radius: 12px; font-size: 24px; line-height: 1; background: #fff; color: #111; border: 2px solid #8a96a3; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.pen svg { display: block; width: 25px; height: 25px; pointer-events: none; } .pen .word { font-size: 10px; font-weight: 600; line-height: 11px; pointer-events: none; }
+.pen:has(.word) svg { width: 22px; height: 22px; }
+.pen.red { color: #d0021b; } button.pen.red.go { color: #d0021b; }
+button.pen.go { border: 3px solid #2f7de1; background: #dcebff; box-shadow: 0 0 0 2px rgba(47,125,225,.45); font-weight: 400; }
+#pens .pill { grid-column: span 2; width: 98px; min-height: 36px; padding: 4px; font-size: 15px; border-radius: 12px; background: #353b44; border: 2px solid #5a6572; }
+#pens #snap.free { color: #ffd28a; } #pens #unit span { opacity: .6; } #pens #unit span.on { opacity: 1; font-weight: 700; color: #9fd3ff; }
+#pens #undo, #pens #redo { font-size: 18px; min-height: 42px; background: #2f7de1; border-color: #2f7de1; font-weight: 600; }
+#pens #boxBtn { background: #3a5f8f; font-weight: 600; }
+/* Clear: fenced off at the end, and only a long press works; the red fill shows how long */
+#pens #clearHold { position: relative; overflow: hidden; margin-top: 10px; color: #ffb37a; background: #2a2f36; border-style: dashed; touch-action: none; user-select: none; -webkit-user-select: none; }
+#clearHold span { position: relative; z-index: 1; pointer-events: none; } #clearHold::before { content: ''; position: absolute; inset: 0; width: 0; background: #b3261e; }
+#clearHold.arm::before { width: 100%; transition: width .9s linear; } #clearHold.arm { color: #fff; }
 #pens button:disabled { opacity: .38; }
-#app.viewer #pens > :not(#unit) { display: none; }
-#main.pip .small #pens { display: none; }
-/* phone / short sketch pane: 4 across, 3 rows (about 130 px tall), so the Dim and Hole bars at the bottom never cover it */
-@media (max-width: 430px), (max-height: 560px) {
-  #pens { grid-template-columns: repeat(4, 40px); gap: 5px; top: 6px; right: 6px; align-items: center; }
-  #pens .pen { width: 40px; height: 40px; font-size: 21px; }
-  #pens .pill { width: 85px; height: 40px; font-size: 14px; padding: 2px 2px; }
-  /* Undo and Redo: one cell each (arrow over a small word), side by side after Circle and Hand, so it stays 3 rows */
-  #pens #undo, #pens #redo { grid-column: span 1; width: 40px; font-size: 18px; padding: 0; order: 1; border-radius: 12px;
-    display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; }
-  #pens #undo .lbl, #pens #redo .lbl { font-size: 9px; font-weight: 600; }
-  #pens #snap, #pens #unit { order: 2; }
-}
+#app.viewer #pens > :not(#unit), #app.viewer #tbx .dkbar, #app.viewer #topt { display: none; }
+#left.tight .pen { width: 39px; height: 39px; } #left.tight #pens { gap: 6px; padding: 2px 4px 4px; }
+#left.tight .pen:has(.word) svg { width: 18px; height: 18px; } #left.tight .pen .word { font-size: 9px; line-height: 9px; }
+#left.tight #pens .pill { width: 84px; min-height: 34px; font-size: 14px; padding: 2px; } #left.tight .dkbar { height: 24px; }
+#left.tight #pens #undo, #left.tight #pens #redo { grid-column: span 1; width: 39px; height: 39px; min-height: 0; padding: 0; font-size: 17px; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; }
+#left.tight #undo .lbl, #left.tight #redo .lbl { font-size: 9px; font-weight: 600; } #left.tight #pens #clearHold { margin-top: 0; }
+/* Tool options */
+#topt[data-e="b"], #topt[data-e="t"] { flex-direction: row; } #topt[data-e="b"] .dkbar, #topt[data-e="t"] .dkbar { height: auto; flex-direction: column; justify-content: center; border-right: 1px solid #5a6572; }
+#topt[data-e="b"] .dkgrip, #topt[data-e="t"] .dkgrip { flex: 1 1 auto; font-size: 12px; padding: 2px 8px; line-height: 1.3; display: flex; flex-direction: column; justify-content: center; max-width: 92px; white-space: normal; } #topt[data-e="b"] .dkmin, #topt[data-e="t"] .dkmin { min-height: 26px; flex: none; }
+#toptBody { padding: 6px; overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.osec { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } .osec[hidden] { display: none; }
+.osec > button { font-size: 15px; min-height: 40px; padding: 6px 12px; } .onum { display: inline-flex; align-items: center; gap: 5px; font-size: 15px; color: #dfe6ee; white-space: nowrap; } .onum input { width: 68px; font-size: 16px; padding: 8px 6px; min-height: 40px; }
+.inks { display: inline-grid; grid-template-columns: repeat(8, 34px); gap: 6px; } #topt[data-e="l"] .inks, #topt[data-e="r"] .inks { grid-template-columns: repeat(4, 40px); }
+.ink { width: 34px; height: 34px; min-height: 0; padding: 0; border-radius: 50%; border: 2px solid #fff; } .ink.on { box-shadow: 0 0 0 3px #2f7de1; } #topt[data-e="l"] .ink, #topt[data-e="r"] .ink { width: 40px; height: 40px; }
+.fonts { display: inline-flex; flex-wrap: wrap; gap: 5px; } .fonts button { min-height: 40px; padding: 3px 8px; font-size: 11px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+/* the toolbox at the pointer */
+#sbox { position: fixed; z-index: 32; background: #2a2f36f7; border: 2px solid #2f7de1; border-radius: 14px; padding: 8px; box-shadow: 0 8px 26px rgba(0,0,0,.6); max-height: calc(100dvh - 8px); display: flex; flex-direction: column; gap: 8px; animation: sboxin .1s ease-out; }
+@keyframes sboxin { from { transform: scale(.85); opacity: .3; } } .sgrid { display: grid; gap: 6px; overflow-y: auto; min-height: 0; justify-content: center; } .shead { grid-column: 1 / -1; font-size: 13px; font-weight: 700; color: #9fd3ff; margin-top: 2px; }
+.sfoot { flex: none; display: flex; gap: 6px; } .sfoot button { flex: 1; font-size: 15px; min-height: 42px; padding: 6px 8px; } .sundo { background: #2f7de1; }
+@media (prefers-reduced-motion: reduce) { #sbox { animation: none; } }
+/* the side sheet: the toolbox editor, layers, snaps, history, notes */
+#sheet { position: fixed; inset: 0; z-index: 25; background: rgba(0,0,0,.28); display: flex; justify-content: flex-start; padding: 10px; } .scard { width: min(430px, 100%); max-height: 100%; background: #2a2f36; border: 1px solid #5a6572; border-radius: 14px; box-shadow: 0 8px 30px rgba(0,0,0,.6); display: flex; flex-direction: column; align-self: flex-start; }
+.shd { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; font-size: 19px; border-bottom: 1px solid #48505b; } #sheetBody { overflow-y: auto; padding: 10px 12px 14px; display: flex; flex-direction: column; gap: 9px; } .ehelp { margin: 0; color: #b9c4d0; font-size: 14px; line-height: 1.35; }
+.etabs, .erow { display: flex; flex-wrap: wrap; gap: 6px; } .etabs button, .erow button { font-size: 15px; min-height: 42px; padding: 6px 12px; } .emine { display: flex; flex-wrap: wrap; gap: 6px; background: #1d2126; padding: 8px; border-radius: 10px; } .emine .pen { touch-action: none; } .emine .chosen { border-color: #ff8a00; box-shadow: 0 0 0 3px rgba(255,138,0,.5); }
+.eall { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 5px; } .eadd { display: flex; align-items: center; gap: 7px; font-size: 14px; min-height: 42px; padding: 4px 8px; background: #353b44; text-align: left; white-space: normal; line-height: 1.1; } .eadd svg { width: 22px; height: 22px; flex: none; } .eadd.in { background: #2f7de1; }
+.chk { font-size: 17px; display: flex; gap: 10px; align-items: center; min-height: 38px; } .chk input { width: 24px; height: 24px; flex: none; }
+.lrow { display: flex; gap: 5px; align-items: center; background: #353b44; border-radius: 10px; padding: 5px; } .lrow.cur { outline: 2px solid #2f7de1; } .lrow input { flex: 1; min-width: 60px; font-size: 16px; } .lrow button { font-size: 13px; min-height: 40px; padding: 4px 8px; } .lrow .off { background: #8a5a1f; } .lcol { width: 44px; }
+.hrowx { display: flex; gap: 10px; align-items: center; background: #353b44; border-radius: 10px; padding: 6px; margin-bottom: 6px; } .hrowx canvas { width: 72px; height: 48px; border-radius: 5px; background: #fff; flex: none; } .ht { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 15px; } .ht span { font-size: 13px; color: #b9c4d0; } .hrowx button { font-size: 15px; min-height: 42px; } #sheetText { width: 100%; font: 17px/1.4 Consolas, monospace; padding: 8px; border-radius: 8px; }
+/* 3 equal panels: one fills the page (.stage), the other two are windows (.win) or tabs at the edge */
+#main.three #divider, #main.three #half { display: none; } #chatpane { position: relative; overflow: hidden; background: #141a22; color: #e8eef5; }
+#main.three .stage { position: absolute; inset: 0; } #main.three .stage .dk, #main.three .stage .dkmini { z-index: 6; } #main.three.wintop .win { z-index: 7; } #main.three #left.win, #main.three #right.win, #main.three #chatpane.win { right: auto; bottom: auto; }
+.pipmin, .pipbig { display: none; min-height: 0; padding: 0 11px; font-size: 17px; border-radius: 0; background: transparent; } #main.three .pipmin, #main.three .pipbig { display: block; } #main.three .pipdock { display: none; }
+#main.pip.three .small .pipgrip { font-size: 14px; font-weight: 600; } #main.three #left .tag { display: none; } #main.pip.three .small .pipbar { height: 32px; } #main.three #right .tag { top: 58px; } #main.pip.three #right.small .tag { top: 38px; }
+#chathome { position: absolute; inset: 0; padding: 58px 8px 8px; display: flex; flex-direction: column; } #chatpane.win #chathome { padding: 36px 4px 4px; } #main.pip.three .small #chat { display: flex; }
+#main.three #chatpane.win #chat { font-size: 15px; } #main.three #chatpane.win #cin { font-size: 16px; min-height: 40px; } #main.three #chatpane.win #csend { font-size: 15px; min-height: 40px; padding: 4px 12px; } #main.three #chatpane.win #clist .copts button { font-size: 15px; min-height: 40px; padding: 5px 12px; }
+#main.three #chatpane.chatbig #chint:not([hidden]) { font-size: 14px; }
+.wtab { position: absolute; z-index: 5; min-width: 46px; min-height: 46px; padding: 0 10px; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 15px; background: #2f7de1; color: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.45); cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; }
+.wtab[data-e="l"] { border-radius: 0 12px 12px 0; } .wtab[data-e="r"] { border-radius: 12px 0 0 12px; } .wtab[data-e="t"] { border-radius: 0 0 12px 12px; } .wtab[data-e="b"] { border-radius: 12px 12px 0 0; } .wtab.new::after, #stagebar .new::after { content: " \25CF"; color: #ffd76b; }
+#stagebar { position: absolute; z-index: 7; top: 6px; left: 50%; transform: translateX(-50%); display: flex; border-radius: 24px; overflow: hidden; box-shadow: 0 3px 12px rgba(0,0,0,.5); touch-action: none; border: 2px solid #2f7de1; background: #2a2f36; } #stagebar button { min-height: 44px; padding: 4px 18px; font-size: 17px; font-weight: 600; border-radius: 0; background: transparent; }
+#stagebar button.on { background: #2f7de1; } #stagebar #stageNext { background: #3a5f8f; padding: 4px 16px; } #main.three #fdock { top: 92px; } #main.three #asks { top: 58px; }
+@media (max-width: 620px) { #stagebar { left: 6px; transform: none; } #stagebar button { padding: 4px 11px; font-size: 15px; } #stagebar #stageNext { padding: 4px 11px; } }
+@media (max-height: 460px) { #stagebar button { min-height: 38px; } #main.three #fdock { top: 50px; } #main.three #right .tag { top: 8px; } }
 /* opened from Cutesy Town: the way back (js/app.js FROM_TOWN) */
 #start #townBack { display: block; margin: 0 0 12px; font-size: 20px; padding: 10px 16px; background: #f59ac6; color: #2b1e2a; font-weight: 700; border-radius: 10px; }
 button#townChip { background: #f59ac6; color: #2b1e2a; }

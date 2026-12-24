@@ -20,6 +20,9 @@
 } }
 </script>
 <script src="js/logic.js"></script>
+<script src="js/sketch2d.js"></script>
+<script src="js/draft.js"></script>
+<script src="js/toolbox.js"></script>
 <script src="js/room.js"></script>
 <script src="js/users.js"></script>
 <script src="js/firebase_config.js"></script>
@@ -75,11 +78,6 @@
     <button id="takePen" class="warn" hidden>Take the pen</button>
     <button id="reqPen" class="warn" hidden>Request pen</button>
     <span class="sep"></span>
-    <button id="erase" class="tool"><span class="long">Eraser</span><span class="short">Erase</span></button>
-    <button id="type" class="tool">Type</button>
-    <button id="move" class="tool">Move</button>
-    <button id="dim" class="tool" title="Dimensions: drag between 2 points, then type the size">Dim</button>
-    <button id="hole" class="tool" title="Holes: tapped, clearance or dowel; tap where each goes">Hole</button>
     <label class="thick"><span class="long">Thick</span> <input id="depth" class="tool" type="number" value="10" min="0.01" step="any"> <span id="depthUnit">mm</span></label>
     <button id="go" class="go tool">Make it 3D</button>
     <button id="freeze" class="tool"><span class="long">Freeze and draw</span><span class="short">Freeze</span></button>
@@ -105,29 +103,38 @@
     <button id="fit">Reset zoom</button>
     <button id="layout">Picture in picture</button>
     <button id="swap" hidden>Swap</button>
+    <button id="three">Split view</button>
     <button id="fs">Full screen</button>
+    <button id="toolsBtn" class="tool">Your toolbox...</button>
+    <button id="layersBtn">Layers...</button>
+    <button id="snapsBtn" class="tool">Snap settings...</button>
   </div>
   <div id="moreMenu" class="menu" hidden>
+    <button id="histBtn2">History of this room...</button>
     <button id="clear" class="tool">Clear sketch...</button>
     <button id="startOver" class="tool">Start over...</button>
     <button id="leave">Leave room</button>
   </div>
   <div id="main">
     <div id="left"><canvas id="pad"></canvas><div class="tag" id="lefttag">Sketch</div>
-      <!-- N-67: the pen section, upper right of the sketch: pencils, shapes, Hand (look), Snap / Freeform, in | mm, Undo, Redo -->
-      <div id="pens">
-        <button id="black" class="pen tool go" title="Black pencil: draw" aria-label="Black pencil">&#9998;</button>
-        <button id="red" class="pen tool red" title="Red pencil: redline what should change" aria-label="Red pencil">&#9998;</button>
-        <button id="shLine" class="pen tool shape" data-sk="l" title="Line: drag from one end to the other" aria-label="Line">&#9585;</button>
-        <button id="shRect" class="pen tool shape" data-sk="r" title="Rectangle: drag corner to corner" aria-label="Rectangle"><svg viewBox="0 0 28 28" width="28" height="28" aria-hidden="true" style="display:block;margin:auto;pointer-events:none"><rect x="2.5" y="5" width="23" height="18" fill="none" stroke="currentColor" stroke-width="2.2"/></svg></button>
-        <button id="shCircle" class="pen tool shape" data-sk="c" title="Circle: drag from the center out" aria-label="Circle">&#9711;</button>
-        <button id="hand" class="pen tool" title="Hand: look around (one finger pans, no ink)" aria-label="Hand">&#9995;</button>
-        <button id="snap" class="pill tool" title="Shapes snap to the grid (tap for Freeform)">Snap</button>
-        <button id="unit" class="pill" title="Lengths in inches or mm (holes stay metric)"><span data-u="in">in</span> | <span data-u="mm">mm</span></button>
-        <button id="undo" class="pill big tool" title="Undo the last change (Ctrl+Z)">&#8630;<span class="lbl"> Undo</span></button>
-        <button id="redo" class="pill big tool" title="Redo: put back what Undo took (Ctrl+Y)" disabled>&#8631;<span class="lbl"> Redo</span></button>
+      <div class="pipbar"><div class="pipsize" title="Drag to make the window bigger or smaller"></div><div class="pipgrip" title="Drag to move the window anywhere">&#10303; 2D</div><button class="pipmin" type="button" title="Fold to a tab at the edge" aria-label="Fold to a tab">&#8211;</button><button class="pipbig" type="button" title="Fill the page with this" aria-label="Fill the page">&#9974;</button><button class="pipdock" type="button" hidden title="Put the picture back in the corner">Dock</button></div>
+      <!-- the toolbox (toolbox.js): the tools you chose, then Undo, Redo, Snap / Freeform, in | mm, all tools, Clear. It floats, snaps to an edge, or folds to one button -->
+      <div id="tbx" class="dk">
+        <div class="dkbar"><div id="tbxGrip" class="dkgrip" title="Drag the toolbox: it floats, or snaps to an edge">&#10303;</div><button id="tbxMin" class="dkmin" type="button" title="Fold the toolbox to one button" aria-label="Fold the toolbox">&#8211;</button></div>
+        <div id="pens">
+          <button id="undo" class="pill big tool" title="Undo the last change, whatever tool made it (Ctrl+Z)">&#8630;<span class="lbl"> Undo</span></button>
+          <button id="redo" class="pill big tool" title="Redo: put back what Undo took (Ctrl+Y)" disabled>&#8631;<span class="lbl"> Redo</span></button>
+          <button id="snap" class="pill tool" title="Shapes snap to the grid (tap for Freeform)">Snap</button>
+          <button id="unit" class="pill" title="Lengths in inches or mm (holes stay metric)"><span data-u="in">in</span> | <span data-u="mm">mm</span></button>
+          <button id="boxBtn" class="pill tool" type="button" title="All tools, and choose which are in the box (S, or press and hold on the sketch)">Tools</button>
+          <button id="clearHold" class="pill tool" type="button" title="Clear the sketch: press and hold. Undo brings it back" aria-label="Clear: press and hold"><span>Clear</span></button>
+        </div>
       </div>
-      <div class="pipbar"><div class="pipsize" title="Drag to make the picture bigger or smaller"></div><div class="pipgrip" title="Drag to move the picture anywhere">&#10303;</div><button class="pipdock" type="button" hidden title="Put the picture back in the corner">Dock</button></div>
+      <div id="tbxMini" class="dkmini" role="button" tabindex="0" hidden title="Open the toolbox (drag to move)" aria-label="Open the toolbox"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 9h18v11H3zM8 9V5h8v4M3 14h18M12 12.500v3"/></svg></div>
+      <!-- Tool options: what the tool in hand can change. Docks, floats and folds like the toolbox -->
+      <div id="topt" class="dk" hidden>
+        <div class="dkbar"><div id="toptGrip" class="dkgrip" title="Drag Tool options: it floats, or snaps to an edge">&#10303; <span id="toptName">Options</span></div><button id="toptMin" class="dkmin" type="button" title="Fold Tool options" aria-label="Fold Tool options">&#8211;</button></div>
+        <div id="toptBody"><div id="toptGen" class="osec"></div>
       <div id="erasebar" hidden><button data-ek="r" class="go">Rub out</button><button data-ek="t">Trim</button><button data-ek="w">Whole line</button></div>
       <div id="dimbar" hidden>
         <button data-dk="s" title="Smart: the drag direction picks horizontal, vertical or aligned">Smart</button>
@@ -148,12 +155,15 @@
         <button id="hdepth" title="Depth: THRU, or tap to type a depth">THRU</button>
         <button id="holeclose" title="Put the hole tools away">&times;</button>
       </div>
+        </div>
+      </div>
+      <div id="toptMini" class="dkmini" role="button" tabindex="0" hidden title="Tool options: color, line font, sizes (drag to move)" aria-label="Open Tool options"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.200"/><circle cx="9" cy="17" r="2.200"/></svg></div>
     </div>
     <div id="divider" title="Drag to resize"></div>
     <div id="right"><div class="tag" id="viewtag">3D</div>
       <!-- this half shows the 3D view or the chat (remembered per room on this device) -->
       <div id="half" role="group" aria-label="This half shows"><button id="half3d" type="button" aria-pressed="true">3D</button><button id="halfChat" type="button" aria-pressed="false">Chat</button></div>
-      <div class="pipbar"><div class="pipsize" title="Drag to make the picture bigger or smaller"></div><div class="pipgrip" title="Drag to move the picture anywhere">&#10303;</div><button class="pipdock" type="button" hidden title="Put the picture back in the corner">Dock</button></div>
+      <div class="pipbar"><div class="pipsize" title="Drag to make the window bigger or smaller"></div><div class="pipgrip" title="Drag to move the window anywhere">&#10303; 3D</div><button class="pipmin" type="button" title="Fold to a tab at the edge" aria-label="Fold to a tab">&#8211;</button><button class="pipbig" type="button" title="Fill the page with this" aria-label="Fill the page">&#9974;</button><button class="pipdock" type="button" hidden title="Put the picture back in the corner">Dock</button></div>
       <div id="fdock">
         <div id="ftree" hidden><button id="fthead" type="button" aria-expanded="true">Features <span id="ftarrow">&#9662;</span></button><ol id="ftlist"></ol></div>
         <div id="fprop" hidden>
@@ -182,8 +192,14 @@
         <div id="note" hidden></div>
       </div>
     </div>
+    <!-- the chat as a panel of its own (3 panels: sketch, 3D view, chat) -->
+    <div id="chatpane" class="chatbig narrow" hidden><div class="pipbar"><div class="pipsize" title="Drag to make the window bigger or smaller"></div><div class="pipgrip" title="Drag to move the window anywhere">&#10303; Chat</div><button class="pipmin" type="button" title="Fold to a tab at the edge" aria-label="Fold to a tab">&#8211;</button><button class="pipbig" type="button" title="Fill the page with this" aria-label="Fill the page">&#9974;</button><button class="pipdock" type="button" hidden title="Put the picture back in the corner">Dock</button></div><div id="chathome"></div></div>
+    <div id="tab_3d" class="wtab" role="button" tabindex="0" hidden title="Open the 3D window (drag along the edge)">3D</div><div id="tab_2d" class="wtab" role="button" tabindex="0" hidden title="Open the sketch window (drag along the edge)">2D</div><div id="tab_chat" class="wtab" role="button" tabindex="0" hidden title="Open the chat window (drag along the edge)">Chat</div>
+    <div id="stagebar" role="group" aria-label="What fills the page" hidden><button data-st="3d" type="button" aria-pressed="false">3D</button><button data-st="2d" type="button" aria-pressed="true">2D</button><button data-st="chat" type="button" aria-pressed="false">Chat</button><button id="stageNext" type="button" title="Next panel (Q, or swipe here)" aria-label="Next panel">&#10132;</button></div>
     <div id="asks" hidden></div>
   </div>
+  <div id="sbox" hidden role="dialog" aria-label="Toolbox"></div>
+  <div id="sheet" hidden><div class="scard" role="dialog" aria-labelledby="sheetTitle"><div class="shd"><b id="sheetTitle"></b><button id="sheetClose" type="button" class="go">Done</button></div><div id="sheetBody"></div></div></div>
   <div id="keys" hidden>
     <div id="kresize" title="Drag to make the keyboard bigger or smaller"></div>
     <div id="ktop"><button id="kgrip" type="button" title="Drag to move the keyboard anywhere">&#10303;</button><div id="kshow">&nbsp;</div><button data-k="ok" id="kok" class="go" hidden>OK</button><button id="kdel" type="button" hidden title="Remove this text">Delete</button><button id="kdock" type="button" hidden title="Put the keyboard back in its place">Dock</button><button data-k="close">Close</button></div>

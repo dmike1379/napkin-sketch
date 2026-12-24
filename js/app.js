@@ -305,7 +305,7 @@ function applyPrefs(prefs) {
   const st = N.readPrefs(prefs);
   myView = N.viewPrefs(Object.assign({}, st));
   if (st.split !== null) lay.split = st.split;
-  if (st.pip) { lay.pip = st.pip.on; lay.big = st.pip.big; lay.pipBox = st.pip.box; }
+  if (st.pip && !lay.three) { lay.pip = st.pip.on; lay.big = st.pip.big; lay.pipBox = st.pip.box; }
   if (st.split !== null || st.pip) applyLayout();
   if (st.kb) { kb = Object.assign({ float: false, x: 0, y: 0, w: 420, h: 360 }, st.kb); kbApply(); try { if (store) store.setItem(KB_KEY, JSON.stringify(kb)); } catch (e) { /* ignore */ } }
   if (st.chat !== null) { chatOpen = st.chat; try { if (store) store.setItem(CHAT_KEY, chatOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } showChat(); }
@@ -335,20 +335,11 @@ startSignIn();
 // napkin_admin.py feature ...). Napkin's own tools are on for everyone. A pack's button exists only when it is on, and its
 // code is loaded only then. First pack: Room (N-72): photo sphere -> floor plan on the napkin.
 // =====================================================================
+var tb = null, draft = null;      // the toolbox and the 2D drafting tools (made below, once the sketch is there)
 function setFeatures(f) {
   features = f || {};
-  const btn = $('roomTool');
-  if (features.room && !btn) {
-    const b = document.createElement('button');
-    b.id = 'roomTool'; b.className = 'tool'; b.type = 'button'; b.textContent = 'Room';
-    b.title = 'Room: a photo sphere of a room becomes a floor plan on the napkin';
-    b.disabled = !(room && room.canDraw()); b.hidden = !!(room && room.frozen);
-    b.onclick = openRoomTool;
-    $('hole').after(b);
-  } else if (!features.room && btn) {
-    if (window.NapkinRoomTool) window.NapkinRoomTool.close();
-    btn.remove();
-  }
+  if (!features.room && window.NapkinRoomTool) window.NapkinRoomTool.close();
+  if (tb) tb.fill();      // the Room button is in the toolbox only when the pack is on
 }
 let roomToolLoad = null;
 function openRoomTool() {
@@ -367,7 +358,7 @@ function placeRoom(R) {
   const plan = N.RoomMath.toSketch(R, (W / 2 - v.x) / v.s, (H / 2 - v.y) / v.s);
   if (!plan) return false;
   try {
-    plan.lines.forEach(l => room.addShape({ k: 'l', p: l, c: 'k' }));
+    plan.lines.forEach(l => room.addShape({ k: 'l', p: l, c: 'k', L: curLayer }));
     plan.dims.forEach(d => room.addDim({ k: d.k, p: d.p, q: d.q, z: d.z, v: d.v }));
     plan.labels.forEach(L => room.addLabel(L.text, L.x, L.y, L.z, 'k', 's'));
   } catch (e) { status('You no longer have the pen: the room plan was only partly put on the napkin.'); return true; }
@@ -399,7 +390,7 @@ async function enter(mode) {
     try { const u = new URL(location.href); u.searchParams.set('room', room.code); history.replaceState(null, '', u); } catch (e) { /* ignore */ }
     $('start').hidden = true; $('app').hidden = false;
     $('roomCode').textContent = room.code;
-    setHalf(savedHalf(room.code));
+    setHalf(savedHalf(room.code)); curLayer = 0; histOpen(room);
     sizePad(); sizeView(); refreshAll(); camBack(); savePrefsSoon();
     status(room.canDraw() ? `Room ${room.code} is ready. Share the code. You have the pen: draw a shape (grid = ${N.gridSpec(unit).name}).`
       : `Joined room ${room.code}. ${room.penName() || 'Someone'} has the pen. Pinch or wheel to zoom; drag to look around.`);
@@ -423,6 +414,7 @@ $('leave').onclick = async () => {
   flushPrefs();   // signed in: the last room and its view are saved now (not 2 s later)
   const r = room; room = null; setRead(false); setHalf('3d');
   if (window.NapkinRoomTool) window.NapkinRoomTool.close();
+  tb.closeSheet(); tb.closeBox();
   try { await r.leave(); } catch (e) { /* ignore */ }
   setMode('draw');
   shownInitial = false; lastPen = null; declinedSeen = false; clearTimeout(declineTimer); $('asks').hidden = true; wasFrozen = false; sketchView = null; stillSrc = null; bgSrc = null; bgImg = null; pdfDoc = null; $('pages').hidden = true; v.s = 1; v.x = 0; v.y = 0; show({ parts: [] }, '#9aa3ad', '3D', null); waitDone = 0; showBuilding(null); selId = null; showProp(); chatForce = false; $('cin').value = ''; replyAnswers = null; $('vmenu').hidden = true; showChat();
@@ -444,13 +436,16 @@ function onChange(kind, extra) {
   if (!r) return;
   if (kind === 'strokes' || kind === 'shapes') snapCache = null;      // lines moved, added or erased: snap to where they are now
   if (kind === 'redo') return refreshRedo();
+  if (kind === 'op') { histAdd(r, extra.label); refreshRedo(); if (draft) tb.options(); return; }
+  if (kind === 'shapes') { layersSeen = null; if (tb) tb.tick(); }
+  if (shownInitial !== null && !r.canDraw() && /^(strokes|labels|dims|shapes|holes)$/.test(kind)) histLater(r);
   if (kind === 'denied') { status('The server no longer accepts your changes. Leave the room and sign in again, or ask Mike.'); return; }
-  if (kind === 'strokes' || kind === 'labels' || kind === 'dims' || kind === 'shapes') redraw();
+  if (kind === 'strokes' || kind === 'labels' || kind === 'dims' || kind === 'shapes' || kind === 'holes') redraw();
   else if (kind === 'frozen') frozenChanged();
   else if (kind === 'bg') { refreshPen(); redraw(); }
   else if (kind === 'people' || kind === 'pen' || kind === 'requests') { refreshPen(); if (kind === 'pen') { propAccess(); showChat(); } }
   else if (kind === 'reclaimed') status('Welcome back: the pen is yours again.');
-  else if (kind === 'chat') showChat();
+  else if (kind === 'chat') { showChat(); markNew('chat'); }
   else if (kind === 'depth') showDepth();
   else if (kind === 'raw') { /* old rooms only: the instant gray shape is no longer shown (see showRawFallback) */ }
   else if (kind === 'wait') refreshBuilding();
@@ -459,6 +454,7 @@ function onChange(kind, extra) {
     if (extra) return showInitial(r);
     if (N.hasModel(r.model)) {
       if (half === 'chat') $('half3d').classList.add('new');      // a dot on 3D: a new model is behind the chat
+      markNew('3d');
       if (r.wait) waitDone = r.wait.n;     // this model answers the request that is pending
       status(r.model.note || 'The model from Claude is up.'); showModel(r.model); refreshBuilding();
     } else if (!r.model) clearedView(r);
@@ -507,6 +503,7 @@ function frozenChanged() {
     sketchView = { s: v.s, x: v.x, y: v.y };
     const W = pad.clientWidth || 1, H = pad.clientHeight || 1, k = Math.min(W / room.frozen.w, H / room.frozen.h) * 0.95;
     v.s = k; v.x = (W - room.frozen.w * k) / 2; v.y = (H - room.frozen.h * k) / 2;
+    if (lay.three) setStage('2d');
     if (!room.canDraw()) status((room.frozen.by || 'Someone') + ' froze the 3D view to mark it up.');
   } else if (!f && wasFrozen) {   // back to the hand sketch, same zoom as before
     if (sketchView) Object.assign(v, sketchView);
@@ -531,18 +528,18 @@ function refreshPen() {
   const fr = !!room.frozen;
   $('go').hidden = fr; $('freeze').hidden = fr; $('send').hidden = !fr; $('unfreeze').hidden = !fr;
   // background drawing: add one any time on the sketch; Set scale and Remove only when there is one
-  for (const id of ['photo', 'open', 'paste', 'dim', 'hole', 'shLine', 'shRect', 'shCircle']) $(id).hidden = fr;   // dimensions, holes and shapes belong to the hand sketch
-  if ($('roomTool')) $('roomTool').hidden = fr;
+  for (const id of ['photo', 'open', 'paste']) $(id).hidden = fr;
+  toolAccess();
   if (window.NapkinRoomTool && window.NapkinRoomTool.isOpen() && (!mine || fr)) window.NapkinRoomTool.close();
-  if (fr && (dimming || holing || shaping)) setMode('draw', true);
+  if (fr && (dimming || holing || drafting)) setMode('draw', true);
   $('setScale').hidden = $('removeBg').hidden = fr || !room.bg;
   if (scaling && (!mine || !room.bg || fr)) setMode('draw', true);
   if (lastPen !== null && lastPen !== room.pen) {
     if (mine) status('You have the pen now. Draw, type, move or erase.');
     else status((who || 'Nobody') + ' has the pen.');
   }
-  if (!mine && (erasing || typing || moving || dimming || holing || labelEdit || shaping || handing)) setMode('draw', true);
-  if (!mine) { cur = null; drag = null; $('confirm').hidden = true; $('pages').hidden = true; }
+  if (!mine && (erasing || typing || moving || dimming || holing || labelEdit || drafting || handing)) setMode('draw', true);
+  if (!mine) { if (tb) { tb.closeBox(); if (tb.sheet() === 'text' || tb.sheet() === 'edit') tb.closeSheet(); } cur = null; drag = null; $('confirm').hidden = true; $('pages').hidden = true; }
   lastPen = room.pen;
   if (!$('people').hidden) fillPeople();
   pad.style.cursor = padCursor();
@@ -550,6 +547,15 @@ function refreshPen() {
 
 
 // people list: everyone by name; the pen holder taps a name to pass the pen
+// which tools work now: all of them for the pen holder, on a frozen still only the ones that mark it
+const ON_STILL = ['black', 'red', 'erase', 'type', 'move', 'hand'];
+const toolAllowed = id => !(room && room.frozen) || ON_STILL.includes(id);
+function toolAccess() {
+  const mine = !!(room && room.canDraw()), fr = !!(room && room.frozen);
+  for (const b of document.querySelectorAll('#pens [data-t]')) { b.disabled = !mine; b.hidden = !toolAllowed(b.dataset.t); }
+  if (tb) tb.options(true);
+  void fr;
+}
 function fillPeople() {
   if (!room) return;
   const mine = room.canDraw(), ids = Object.keys(room.people).sort((a, b) => room.people[a].n.localeCompare(room.people[b].n));
@@ -619,7 +625,7 @@ const pad = $('pad'), ctx = pad.getContext('2d');
 let eraseKind = 'r', rub = null;
 let drag = null, moving = false, cur = null, erasing = false, typing = false, typed = '', holeDraft = null;
 let scaling = null;                                 // "Set scale": {pts: [[x, y], ...]} while picking 2 points
-let penColor = 'k';                                // 'k' black, 'r' red (redline: "change this")
+let penColor = 'k', penInk = 'k';                  // a code of N.INKS; 'r' red = redline: "change this". penInk = the Pen's color when it is not the red one
 // "Dim": dimension mode. dimKind: 's' Smart, 'h', 'v', 'a', 'r', 'd', 'g' (see logic.js). dimDraft: the drag being made;
 // dimPick: angle picks so far; dimEdit: the id of the dim whose value the keypad is typing
 let dimming = false, dimKind = 's', dimDraft = null, dimPick = null, dimEdit = null, snapCache = null;
@@ -628,39 +634,54 @@ const DIM_INK = '#0a6cff', DIM_GREY = '#8a96a3';
 // (identical holes placed in one go share one callout); holeEdit = the group being changed (tapped an existing hole);
 // holeDepth = the keypad is typing the depth. labelEdit: {id, layer} of a typed label being changed (tap a label)
 let holing = false, holeSet = { k: 't', s: 'M5', f: 'p', d: '' }, holeGroup = null, holeEdit = null, holeDepth = false, labelEdit = null;
-// N-66 shapes: shaping = a shape tool is on (shapeKind l | r | c), shapeDraft = the drag being made.
+// drafting = the 2D drafting tool in hand (a tool id of draft.js: shLine, arc3, trim...), or null.
 // N-67 Hand: one finger looks around (pans, pinch zooms), no ink. snapOn: shapes snap to the grid (else Freeform).
-let shaping = false, shapeKind = 'l', shapeDraft = null, handing = false;
+let drafting = null, handing = false, dimTool = 'dim';
 const SNAP_KEY = 'napkin_snap', UNIT_KEY = 'napkin_unit';
 let snapOn = (() => { try { return store ? store.getItem(SNAP_KEY) !== 'free' : true; } catch (e) { return true; } })();
 // the in | mm toggle: every typed length is typed and shown in it (kept in mm); hole data stays metric
 let unit = (() => { try { return N.cleanUnit(store && store.getItem(UNIT_KEY)); } catch (e) { return 'mm'; } })();
+// Tool options, kept on this device: snaps, line font, construction, sizes (mm) for the exact fields
+const OPT_KEY = 'napkin_opts';
+const opts = { font: '', sides: 6, offset: 5, fillet: 5, cham: 5, count: 4, total: 360, textMM: 5, factor: '', angle: '', rel: 'h', together: true, relMarks: true, snaps: {} };
+try { Object.assign(opts, JSON.parse((store && store.getItem(OPT_KEY)) || '{}')); } catch (e) { /* ignore */ }
+opts.snaps = Object.assign({ end: true, mid: true, center: true, int: true, quad: true, perp: true, tan: true, near: false, grid: true, ortho: false, infer: true, polar: 0 }, opts.snaps);
+for (const k of ['len', 'w', 'h', 'dia', 'rad', 'across', 'slotW', 'space', 'angle', 'factor']) opts[k] = '';   // an exact size left typed yesterday would surprise
+const saveOpts = () => { try { if (store) store.setItem(OPT_KEY, JSON.stringify(opts)); } catch (e) { /* ignore */ } };
+// layers: shared by the room (records k = 'Y'); which one new lines go on is this device's choice
+let curLayer = 0, layersSeen = null;
+const layers = () => layersSeen || (layersSeen = N.layerList(room ? room.shapeList() : []));
+const layerOf = L => layers().find(y => y.L === (L || 0));
+const seen = o => { const y = layerOf(o.L); return !(y && y.h); };                    // not on a hidden layer
+const free = o => { const y = layerOf(o.L); return !(y && (y.h || y.lk)); };          // and not on a locked one
+const look = () => { const o = { c: penColor }; if (opts.font) o.f = opts.font; if (curLayer) o.L = curLayer; return o; };
+const inkOf = o => { const y = layerOf(o.L); return y && y.c && y.c !== 'k' ? y.c : N.inkOk(o.c); };
 const v = { s: 1, x: 0, y: 0 };                    // screen = world * s + (x, y). World px: 4 px = 1 mm
 // which layer the left pane shows: 's' the hand sketch, or 'f' marks on a frozen still of the 3D view
 const layer = () => (room && room.frozen ? 'f' : 's');
-const INK = { k: '#111', r: '#d0021b' }, TEXT = { k: '#0a3d91', r: '#d0021b' };
+const inkHex = c => c === 'k' ? '#111' : N.INKS[N.inkOk(c)].hex, textHex = c => c === 'k' ? '#0a3d91' : inkHex(c);   // black text shows dark blue
 function strokes() {
   if (!room) return [];
-  const S = room.strokeList(layer()).map(s => (drag && drag.kind === 's' && drag.id === s.id) ? Object.assign({}, s, { pts: drag.pts }) : s);
+  const S = room.strokeList(layer()).filter(seen).map(s => (drag && drag.kind === 's' && drag.id === s.id) ? Object.assign({}, s, { pts: drag.pts }) : s);
   if (!rub || rub.layer !== layer()) return S;
-  return S.filter(s => !rub.s[s.id]).concat(...['s', 'sh'].map(k => Object.keys(rub[k]).map(id => rub[k][id].map((pts, i) => ({ id: id + '~' + i, pts, c: rub.c[id], t: 0 })))).flat());   // being rubbed out
+  return S.filter(s => !rub.s[s.id]).concat(...['s', 'sh'].map(k => Object.keys(rub[k]).map(id => rub[k][id].map((pts, i) => Object.assign({}, rub.c[id], { id: id + '~' + i, pts, t: 0 })))).flat());   // being rubbed out
 }
 function labels() {
   if (!room) return [];
-  return room.labelList(layer()).map(L => (drag && drag.kind === 'l' && drag.id === L.id) ? Object.assign({}, L, { x: drag.x, y: drag.y })
+  return room.labelList(layer()).filter(seen).map(L => (drag && drag.kind === 'l' && drag.id === L.id) ? Object.assign({}, L, { x: drag.x, y: drag.y })
     : (labelEdit && labelEdit.id === L.id && typed) ? Object.assign({}, L, { text: typed }) : L);   // a label being changed shows the new text
 }
 function holes() {
   if (!room || layer() !== 's') return [];
-  return room.holeList().map(h => (drag && drag.kind === 'h' && drag.id === h.id) ? Object.assign({}, h, { x: drag.x, y: drag.y }) : h);
+  return room.holeList().filter(seen).map(h => (drag && drag.kind === 'h' && drag.id === h.id) ? Object.assign({}, h, { x: drag.x, y: drag.y }) : h);
 }
 function dims() {
   if (!room || layer() !== 's') return [];
-  return room.dimList().map(d => Object.assign({}, d, { du: unit }, (drag && drag.kind === 'd' && drag.id === d.id) ? { q: drag.q } : {}));
+  return room.dimList().filter(seen).map(d => Object.assign({}, d, { du: unit }, (drag && drag.kind === 'd' && drag.id === d.id) ? { q: drag.q } : {}));
 }
 function shapes() {
   if (!room || layer() !== 's') return [];
-  return room.shapeList().filter(x => !(rub && rub.sh[x.id])).map(x => (drag && drag.kind === 'sh' && drag.id === x.id) ? Object.assign({}, x, { p: drag.p }) : x);
+  return room.shapeList().filter(x => (x.k === 'R' || x.k === 'Y' || seen(x)) && !(rub && rub.sh[x.id])).map(x => (drag && drag.kind === 'sh' && drag.id === x.id) ? Object.assign({}, x, { p: drag.p }) : x);
 }
 // the frozen still as a picture (loaded once per still)
 let stillImg = null, stillSrc = null;
@@ -755,29 +776,54 @@ function paintDim(c, view, d, alpha) {
   }
   c.restore();
 }
-// S: [{pts, c}], L: labels with c. Black or red.
-function paintMarks(c, view, S, L, D, H, SH) {
-  c.lineWidth = 3 / Math.max(1, view.s); c.lineCap = c.lineJoin = 'round';
-  for (const st of S) { c.strokeStyle = INK[st.c] || INK.k; c.beginPath(); st.pts.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.stroke(); }
-  for (const sh of SH || []) {   // basic shapes: exact lines, rectangles and circles in the pen color
-    c.save(); if (sh.draft) c.globalAlpha = 0.55;
-    c.strokeStyle = INK[sh.c] || INK.k; c.beginPath();
+// one line in its color and line font. Dashes are measured in sketch px, so they look the same on every device.
+let penWidth = 3;
+function pen(c, o, thin) {
+  c.strokeStyle = inkHex(inkOf(o)); c.lineWidth = penWidth * (thin ? 0.55 : 1); c.lineJoin = 'round';
+  const f = o.f || (o.cn ? 'h' : ''); c.lineCap = f ? 'butt' : 'round'; c.setLineDash(f ? N.FONTS[f].dash : []);
+}
+function drawLine(c, pts, o, alpha) {
+  c.save(); if (alpha) c.globalAlpha = alpha; pen(c, o);
+  c.beginPath(); pts.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.stroke(); c.restore();
+}
+// one exact shape (sketch2d.js kinds): the outline; a point is a small cross, a leader has an arrow and its words, notes are just words
+function drawShape(c, sh, alpha) {
+  c.save(); if (alpha) c.globalAlpha = alpha;
+  pen(c, sh, sh.k === 'x' || sh.k === 'C' || sh.cn || sh.k === 'n'); c.beginPath();
+  if (sh.k === 'p') { const [x, y] = sh.p[0]; c.setLineDash([]); c.moveTo(x - 7, y); c.lineTo(x + 7, y); c.moveTo(x, y - 7); c.lineTo(x, y + 7); c.stroke(); c.beginPath(); c.arc(x, y, 2.5, 0, 7); c.fillStyle = c.strokeStyle; c.fill(); }
+  else if (sh.k === 'n' || sh.k === 'N') {
+    const b = N.noteBox(sh), z = sh.sz; c.setLineDash([]);
+    if (sh.k === 'n') {
+      const [a, q] = sh.p, e = [b.left ? q[0] - z * 0.4 : q[0] + z * 0.4, q[1]], L = Math.hypot(q[0] - a[0], q[1] - a[1]) || 1, ux = (q[0] - a[0]) / L, uy = (q[1] - a[1]) / L, AL = z * 0.6, AW = z * 0.2;
+      c.moveTo(a[0], a[1]); c.lineTo(q[0], q[1]); c.lineTo(e[0], e[1]); c.stroke();
+      c.fillStyle = c.strokeStyle; c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(a[0] + ux * AL - uy * AW, a[1] + uy * AL + ux * AW); c.lineTo(a[0] + ux * AL + uy * AW, a[1] + uy * AL - ux * AW); c.closePath(); c.fill();
+    }
+    c.fillStyle = textHex(inkOf(sh)); c.font = `600 ${z}px Consolas, monospace`; c.textBaseline = 'middle'; c.textAlign = 'left';
+    sh.tx.split('\n').forEach((t, i) => c.fillText(t, b.x + z * 0.2, b.y + z * 1.3 * (i + 0.5)));
+  } else {
     if (sh.k === 'c') { const r = N.shapeRadius(sh); c.moveTo(sh.p[0][0] + r, sh.p[0][1]); c.arc(sh.p[0][0], sh.p[0][1], r, 0, 2 * Math.PI); }
-    else N.shapePts(sh).forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1]));
-    c.stroke(); c.restore();
+    else { N.shapePts(sh, 128).forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); if (N.isClosed(sh)) c.closePath(); }
+    c.stroke();
   }
+  c.restore();
+}
+// S: [{pts, c, f, L}], L: labels, SH: shapes
+function paintMarks(c, view, S, L, D, H, SH) {
+  penWidth = 3 / Math.max(1, view.s);
+  for (const st of S) drawLine(c, st.pts, st);
+  for (const sh of SH || []) if (N.isDrawn(sh)) drawShape(c, sh, sh.draft ? 0.55 : 1);
   for (const d of D || []) paintDim(c, view, d);
   paintHoles(c, view, H);
   c.lineWidth = 3 / Math.max(1, view.s); c.lineCap = c.lineJoin = 'round';
   c.textBaseline = 'middle';
-  for (const lb of L) { c.fillStyle = TEXT[lb.c] || TEXT.k; c.font = `600 ${lb.size}px Consolas, monospace`; c.fillText(lb.text, lb.x, lb.y); }
+  for (const lb of L) { c.fillStyle = textHex(inkOf(lb)); c.font = `600 ${lb.size}px Consolas, monospace`; c.fillText(lb.text, lb.x, lb.y); }
 }
 function redraw() {
-  const S = strokes().map(s => ({ pts: s.pts, c: s.c })); if (cur) S.push({ pts: cur, c: penColor });
+  const S = strokes(); if (cur) S.push(Object.assign({ pts: cur }, look()));
   const SH = shapes();
-  if (shapeDraft && shapeDraft.b) { const d = N.shapeOk({ k: shapeKind, p: [shapeDraft.a, shapeDraft.b], c: penColor }); if (d) { d.draft = true; SH.push(d); } }
   paint(ctx, v, pad.clientWidth, pad.clientHeight, devicePixelRatio || 1, S, labels(), still(), layer() === 's' ? bgPic() : null, dims(), holes(), SH, unit);
   if (dimming) paintDimDraft();
+  if (draft && layer() === 's' && room) { const d = devicePixelRatio || 1; ctx.setTransform(d * v.s, 0, 0, d * v.s, d * v.x, d * v.y); draft.paint(ctx); }
   if (scaling && scaling.pts.length) {   // the points picked for "Set scale"
     const d = devicePixelRatio || 1, r = 10 / v.s, P = scaling.pts;
     ctx.setTransform(d * v.s, 0, 0, d * v.s, d * v.x, d * v.y);
@@ -788,7 +834,7 @@ function redraw() {
 }
 // whole drawing at 1:1 scale, for the clean-up request (same scale whatever the zoom)
 function snapshot() {
-  const S = strokes().map(s => ({ pts: s.pts, c: s.c })), L = labels(), D = dims(), H = holes(), SH = shapes();
+  const S = strokes(), L = labels(), D = dims(), H = holes(), SH = shapes();
   const box = N.snapBox(S.map(s => s.pts).concat(SH.map(N.shapeExtent)).concat(D.map(N.dimExtent)).concat(H.length ? [N.holeExtent(H, HOLE_Z)] : []), L);
   if (!box) return { png: pad.toDataURL('image/png'), px_per_mm: PX_PER_MM };
   let k = 1;
@@ -800,37 +846,38 @@ function snapshot() {
 const toWorld = e => { const r = pad.getBoundingClientRect(); return [(e.clientX - r.left - v.x) / v.s, (e.clientY - r.top - v.y) / v.s]; };
 function zoomAt(sx, sy, f) { const ns = Math.min(20, Math.max(0.2, v.s * f)); f = ns / v.s;
   v.x = sx - (sx - v.x) * f; v.y = sy - (sy - v.y) * f; v.s = ns; redraw(); }
-const hitLabel = p => labels().slice().reverse().find(L => N.labelHit(L, p));
-const hitStroke = p => strokes().slice().reverse().find(s => N.strokeHit(s.pts, p, v.s));
+const hitLabel = p => labels().filter(free).reverse().find(L => N.labelHit(L, p));
+const hitStroke = p => strokes().filter(free).reverse().find(s => N.strokeHit(s.pts, p, v.s));
 // a dimension touched at p: only on its value box (textOnly), or anywhere on it
-const hitDim = (p, textOnly) => dims().slice().reverse().find(d => { const h = N.dimHit(d, p, v.s); return textOnly ? h === 'text' : !!h; });
-const hitHole = p => holes().slice().reverse().find(h => N.holeHit(h, p, v.s));
-const hitShape = p => shapes().slice().reverse().find(x => N.shapeHit(x, p, v.s));
+const hitDim = (p, textOnly) => dims().filter(free).reverse().find(d => { const h = N.dimHit(d, p, v.s); return textOnly ? h === 'text' : !!h; });
+const hitHole = p => holes().filter(free).reverse().find(h => N.holeHit(h, p, v.s));
+const hitShape = p => shapes().filter(x => free(x) && N.shapeHit(x, p, v.s)).reverse().sort((a, b) => N.shapeDist(a, p) - N.shapeDist(b, p))[0];   // the nearest one
 // a straight line under p for the Angle dim: a freehand stroke, or a shape's line or rectangle edge
-const hitLine = p => { const S = hitStroke(p); if (S) return S; const X = hitShape(p); return X && X.k !== 'c' ? { pts: N.shapePts(X) } : null; };
+const hitLine = p => { const S = hitStroke(p); if (S) return S; const X = hitShape(p); return X && 'lCxrqgP'.includes(X.k) ? { pts: N.shapePts(X) } : null; };
 function eraseAt(p) {
   if (!room || !room.canDraw()) return;
-  const hIds = holes().filter(h => N.holeHit(h, p, v.s)).map(h => h.id);   // one hole at a time (its callout count drops)
+  const hIds = holes().filter(h => free(h) && N.holeHit(h, p, v.s)).map(h => h.id);   // one hole at a time (its callout count drops)
   if (hIds.length) { room.erase([], [], layer(), [], hIds.slice(-1)); return; }
-  const sIds = strokes().filter(s => N.strokeHit(s.pts, p, v.s)).map(s => s.id);
-  const lIds = labels().filter(L => N.labelHit(L, p)).map(L => L.id);
-  const dIds = dims().filter(d => N.dimHit(d, p, v.s)).map(d => d.id);   // a whole dimension goes at once
-  const shIds = shapes().filter(x => N.shapeHit(x, p, v.s)).map(x => x.id);
+  const sIds = strokes().filter(s => free(s) && N.strokeHit(s.pts, p, v.s)).map(s => s.id);
+  const lIds = labels().filter(L => free(L) && N.labelHit(L, p)).map(L => L.id);
+  const dIds = dims().filter(d => free(d) && N.dimHit(d, p, v.s)).map(d => d.id);   // a whole dimension goes at once
+  const shIds = shapes().filter(x => free(x) && N.shapeHit(x, p, v.s)).map(x => x.id);
   if (sIds.length || lIds.length || dIds.length || shIds.length) room.erase(sIds, lIds, layer(), dIds, [], shIds);
 }
 const RUB_R = 11;   // rub-out radius on the screen, so zooming in makes it finer
 function rubAt(p) {
   const r = RUB_R / v.s, take = (k, o, pts) => {
     let any = false; const left = (rub[k][o.id] || [pts]).flatMap(q => { const x = N.strokeRub(q, p, r); if (x) any = true; return x || [q]; });
-    if (any) { rub[k][o.id] = left; rub.c[o.id] = o.c; } };
-  room.strokeList(rub.layer).forEach(s => take('s', s, s.pts));
-  if (rub.layer === 's') room.shapeList().forEach(x => take('sh', x, N.shapePts(x)));
+    if (any) { rub[k][o.id] = left; rub.c[o.id] = { c: o.c, f: o.f, L: o.L }; } };
+  room.strokeList(rub.layer).filter(free).forEach(s => take('s', s, s.pts));
+  if (rub.layer === 's') room.shapeList().filter(x => free(x) && 'pnNRY'.indexOf(x.k) < 0).forEach(x => take('sh', x, N.shapePts(x, 256)));
 }
 function trimAt(p) {
+  if (layer() === 's') { draft.trimAt(p); return; }   // the sketch: exact shapes stay exact (a circle leaves an arc)
   const S = hitStroke(p), X = !S && hitShape(p), o = S || X;
   if (!o) return;
   const others = strokes().filter(s => s !== S).map(s => s.pts).concat(shapes().filter(x => x.id !== o.id).map(x => N.shapePts(x)));
-  room.cut({ [S ? 's' : 'sh']: { [o.id]: N.strokeTrim(S ? S.pts : N.shapePts(X), p, others) } }, layer());
+  room.cut({ [S ? 's' : 'sh']: { [o.id]: N.strokeTrim(S ? S.pts : N.shapePts(X), p, others) } }, layer(), 'Trim');
 }
 function rubStart(e) { const p = toWorld(e); rub = { id: e.pointerId, p0: p, last: p, sx: e.clientX, sy: e.clientY, going: false, layer: layer(), s: {}, sh: {}, c: {} }; }
 // nothing happens until the pen moves or lifts, so the first finger of a two-finger zoom erases nothing
@@ -865,22 +912,33 @@ function eraseOne(p, single) {
   room.erase([], L ? [L.id] : [], layer(), d ? [d.id] : [], h ? [h.id] : []);
 }
 // one finger / pen / mouse = draw or erase (pen holder) or look around (others); two fingers = pinch zoom + pan; wheel = zoom
-const ptrs = new Map(); let pinch = null, pan = null;
+const ptrs = new Map(); let pinch = null, pan = null, lpTimer = 0, lastAt = null;
+// the touch in progress makes nothing (a press and hold opened the toolbox)
+function dropTouch() { ptrs.clear(); cur = null; drag = null; pan = null; pinch = null; dimDraft = null; holeDraft = null; rub = null; if (drafting) draft.up(null, null, false); redraw(); }
+function layerBlocked() {
+  const y = layerOf(curLayer); if (y && !y.h && !y.lk) return false;
+  if (!y) { curLayer = 0; return false; }
+  status('The layer "' + y.nm + '" is ' + (y.h ? 'hidden' : 'locked') + '. Pick another one in Layers.'); return true;
+}
 function pinchState() { const [a, b] = [...ptrs.values()]; const r = pad.getBoundingClientRect();
   return { d: Math.hypot(a.x - b.x, a.y - b.y), cx: (a.x + b.x) / 2 - r.left, cy: (a.y + b.y) / 2 - r.top }; }
 pad.addEventListener('pointerdown', e => {
   if (!room) return;
   try { pad.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ }
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (ptrs.size === 2) { cur = null; drag = null; pan = null; dimDraft = null; holeDraft = null; shapeDraft = null; rub = null; if (scaling) scaling.down = null; pinch = pinchState(); redraw(); return; }
+  if (ptrs.size === 2) { cur = null; drag = null; pan = null; dimDraft = null; holeDraft = null; if (drafting) draft.up(null, null, false); rub = null; clearTimeout(lpTimer); if (scaling) scaling.down = null; pinch = pinchState(); redraw(); return; }
   if (ptrs.size > 2 || e.button === 2) return;
+  lastAt = { x: e.clientX, y: e.clientY };
+  if (e.pointerType !== 'mouse' && room.canDraw() && !scaling && !$('left').classList.contains('small')) {   // press and hold: the toolbox comes to the finger
+    clearTimeout(lpTimer); lpTimer = setTimeout(() => { if (ptrs.size !== 1 || !ptrs.has(e.pointerId)) return; dropTouch(); tb.openBox(e.clientX, e.clientY, false, true); }, 550);
+  }
   // Hand, a viewer, or the sketch is the small picture-in-picture window: look around only (pan; two fingers / wheel zoom), no ink, no tools
   if (!room.canDraw() || e.button === 1 || handing || $('left').classList.contains('small')) { pan = { x: e.clientX, y: e.clientY }; return; }
   // "Set scale": 2 taps on the drawing, then the keypad for the real distance.
   // A tap counts when the finger lifts, so a two-finger pinch to zoom in first does not leave a point.
   if (scaling) { if (scaling.pts.length < 2) scaling.down = { id: e.pointerId, p: toWorld(e) }; return; }
   if (holing) { holeDraft = { id: e.pointerId, p0: toWorld(e), sx: e.clientX, sy: e.clientY }; return; }
-  if (shaping) { shapeDraft = { id: e.pointerId, a: shapeSnap(toWorld(e)), b: null }; return; }
+  if (drafting) { if (layerBlocked()) return; draft.down(toWorld(e), e); return; }
   if (dimming) { const p = toWorld(e); dimDraft = { id: e.pointerId, p0: p, sx: e.clientX, sy: e.clientY, moved: false, a: snapAt(p), b: null, hit: hitDim(p, true) }; redraw(); return; }
   { const p = toWorld(e), HH = moving && hitHole(p);
     if (HH) { drag = { kind: 'h', id: HH.id, x: HH.x, y: HH.y, last: p, layer: layer() }; return; }
@@ -894,25 +952,21 @@ pad.addEventListener('pointerdown', e => {
   if (moving) return;
   if (typing) {
     if (labelEdit) { applyLabelEdit(); return; }   // a tap off the label being changed: keep the change
-    if (typed.trim()) { const [x, y] = toWorld(e); room.addLabel(typed, x, y, 24 / v.s, penColor, layer()); typed = ''; showTyped(); }
+    if (typed.trim()) { const [x, y] = toWorld(e); if (layerBlocked()) return; room.addLabel(typed, x, y, 24 / v.s, penColor, layer(), { L: layer() === 's' ? curLayer : 0 }); typed = ''; showTyped(); }
     return;
   }
-  if (erasing) rubStart(e); else cur = [toWorld(e)];
+  if (erasing) rubStart(e); else { if (layerBlocked()) return; cur = [toWorld(e)]; }
   if (cur) cur.sx = e.clientX, cur.sy = e.clientY;
 });
 pad.addEventListener('pointermove', e => {
-  if (!ptrs.has(e.pointerId)) return;
+  if (!ptrs.has(e.pointerId)) { if (e.pointerType === 'mouse') { lastAt = { x: e.clientX, y: e.clientY }; if (drafting && room && room.canDraw() && !$('left').classList.contains('small')) draft.move(toWorld(e), e); } return; }
+  if (lastAt && Math.hypot(e.clientX - lastAt.x, e.clientY - lastAt.y) > 8) clearTimeout(lpTimer);
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (ptrs.size === 2 && pinch) { const n = pinchState();
     v.x += n.cx - pinch.cx; v.y += n.cy - pinch.cy; zoomAt(n.cx, n.cy, n.d / (pinch.d || 1)); pinch = n; return; }
   if (ptrs.size === 1 && pan) { v.x += e.clientX - pan.x; v.y += e.clientY - pan.y; pan = { x: e.clientX, y: e.clientY }; redraw(); return; }
   if (ptrs.size === 1 && dimDraft && dimDraft.id === e.pointerId) { dimMove(e); return; }
-  if (ptrs.size === 1 && shapeDraft && shapeDraft.id === e.pointerId) {
-    shapeDraft.b = shapeSnap(toWorld(e));
-    const d = N.shapeOk({ k: shapeKind, p: [shapeDraft.a, shapeDraft.b] });
-    if (d) status(N.shapeText(d, unit) + (snapOn ? '' : ' (freeform)'));
-    redraw(); return;
-  }
+  if (ptrs.size === 1 && drafting) { draft.move(toWorld(e), e); return; }
   if (ptrs.size === 1 && drag) { const p = toWorld(e), dx = p[0] - drag.last[0], dy = p[1] - drag.last[1]; drag.last = p;
     if (drag.kind === 'l' || drag.kind === 'h') { drag.x += dx; drag.y += dy; if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 6) drag.moved = true; }
     else if (drag.kind === 'd') { drag.q[0] += dx; drag.q[1] += dy; if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 6) drag.moved = true; }
@@ -932,17 +986,13 @@ function scaleTap(p) {
 }
 const end = e => {
   if (scaling && scaling.down && scaling.down.id === e.pointerId) { const d = scaling.down; scaling.down = null; if (e.type === 'pointerup' && scaling.pts.length < 2) scaleTap(d.p); }
+  clearTimeout(lpTimer); const mineNow = ptrs.has(e.pointerId), alone = ptrs.size === 1 && !pan; if (mineNow && e.pointerType === 'mouse') lastAt = { x: e.clientX, y: e.clientY };
   ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = null; pan = null;
   if (rub && rub.id === e.pointerId) rubEnd(e);
   if (holeDraft && holeDraft.id === e.pointerId) { const hd = holeDraft; holeDraft = null;
     if (e.type === 'pointerup' && room && room.canDraw() && Math.hypot(e.clientX - hd.sx, e.clientY - hd.sy) < 12) holeTap(hd.p0); }
   if (dimDraft && dimDraft.id === e.pointerId) { const dd = dimDraft; dimDraft = null; if (e.type === 'pointerup' && room && room.canDraw()) dimUp(dd, toWorld(e)); }
-  if (shapeDraft && shapeDraft.id === e.pointerId) { const sd = shapeDraft; shapeDraft = null;
-    if (e.type === 'pointerup' && room && room.canDraw()) {
-      const b = sd.b || shapeSnap(toWorld(e)), d = N.shapeOk({ k: shapeKind, p: [sd.a, b], c: penColor });
-      if (d) { try { room.addShape(d); status(N.shapeText(d, unit) + '. Undo takes it back.'); } catch (err) { /* lost the pen */ } }
-      else status(SHAPE_HINT[shapeKind]);
-    } }
+  if (drafting && mineNow && alone) { try { draft.up(toWorld(e), e, e.type === 'pointerup' && !!room && room.canDraw()); } catch (err) { if (String(err && err.message) !== 'nopen') throw err; } }
   if (drag && room && room.canDraw()) {
     const d = drag; drag = null;
     try {
@@ -954,7 +1004,7 @@ const end = e => {
     } catch (err) { /* lost the pen mid-drag */ }
   }
   drag = null;
-  if (cur && cur.length > 2 && room && room.canDraw()) { try { room.addStroke(cur, penColor, layer()); } catch (err) { /* lost the pen */ } }
+  if (cur && cur.length > 2 && room && room.canDraw()) { try { room.addStroke(cur, penColor, layer(), layer() === 's' ? look() : { c: penColor }); } catch (err) { /* lost the pen */ } }
   else if (cur && e.type === 'pointerup' && !erasing && room && room.canDraw() && Math.hypot(e.clientX - cur.sx, e.clientY - cur.sy) < 8) {
     const L = hitLabel(toWorld(e)); if (L) { cur = null; openLabelEdit(L.id); }   // a tap on typed text: change it
   }
@@ -963,20 +1013,19 @@ const end = e => {
 pad.addEventListener('pointerup', end); pad.addEventListener('pointercancel', end);
 pad.addEventListener('wheel', e => { e.preventDefault(); const r = pad.getBoundingClientRect();
   zoomAt(e.clientX - r.left, e.clientY - r.top, e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
-pad.addEventListener('contextmenu', e => e.preventDefault());
+pad.addEventListener('contextmenu', e => { e.preventDefault(); if (e.pointerType !== 'touch' && e.button === 2 && room && room.canDraw() && !$('left').classList.contains('small')) tb.openBox(e.clientX, e.clientY); });   // right click: the toolbox
 
-function setMode(m, quiet) {
+function setMode(m, quiet, id) {
   erasing = m === 'erase'; rub = null; $('erasebar').hidden = !erasing; typing = m === 'type'; moving = m === 'move';
-  shaping = m === 'shape'; handing = m === 'hand'; shapeDraft = null;
+  drafting = m === 'draft' ? id : null; handing = m === 'hand'; draft.set(drafting);
   dimming = m === 'dim'; dimDraft = null; dimPick = null; dimEdit = null;
-  $('dimbar').hidden = !dimming; $('dim').classList.toggle('go', dimming);
+  $('dimbar').hidden = !dimming;
   if (labelEdit || holeDepth) { typed = ''; showTyped(); }   // an abandoned text or depth edit leaves nothing to place
   holing = m === 'hole'; holeDraft = null; holeEdit = null; holeDepth = false; labelEdit = null; $('kdel').hidden = true;
   if (holing) { holeGroup = newGroup(); refreshHoleBar(); }
-  $('holebar').hidden = !holing; $('hole').classList.toggle('go', holing);
+  $('holebar').hidden = !holing;
   const wasScaling = !!scaling;
   scaling = m === 'scale' ? { pts: [] } : null;
-  for (const k of ['erase', 'type', 'move']) $(k).classList.toggle('go', k === m);
   $('setScale').classList.toggle('go', m === 'scale');
   $('keys').hidden = !typing;
   $('kok').hidden = !scaling;
@@ -984,37 +1033,37 @@ function setMode(m, quiet) {
   if (scaling || wasScaling) { typed = ''; showTyped(); redraw(); }
   pad.style.cursor = padCursor();
   refreshPens();
-  if (shaping) { if (!quiet) status(SHAPE_HINT[shapeKind] + (snapOn ? ' Snaps to the grid.' : ' Freeform.')); return; }
+  if (drafting) { redraw(); if (!quiet) status(draft.picked().length ? draft.picked().length + ' picked. ' + draft.hint(drafting) : draft.hint(drafting) + (/^sh/.test(drafting) ? (snapOn ? ' Snaps to the grid.' : ' Freeform.') : '')); return; }
   if (handing) { if (!quiet) status('Hand: one finger moves the sketch, two fingers zoom. No ink. Tap a pencil or a shape to draw again.'); return; }
   if (dimming) { refreshDimBar(); if (!quiet) status(DIM_HINT[dimKind]); return; }
   if (holing) { if (!quiet) status(holeHint()); return; }
   if (!quiet) status(scaling ? 'Set scale: tap 2 points on the drawing whose real distance you know.' : erasing ? ERASE_HINT[eraseKind] : typing ? 'Type: enter text, tap the sketch to place it. Drag any text to move it.' : moving ? 'Move: drag any line, shape or text.' : 'Draw mode.');
 }
 const ERASE_HINT = { r: 'Rub out: only what is under the pen goes. Zoom in for a finer eraser.', t: 'Trim: tap a piece of a line. It goes back to the nearest line that crosses it.', w: 'Whole line: touch a line and all of it goes.' };
-const SHAPE_HINT = { l: 'Line: drag from one end to the other.', r: 'Rectangle: drag from one corner to the opposite corner.', c: 'Circle: drag from the center out.' };
 const padCursor = () => room && !room.canDraw() ? 'grab' : handing ? 'grab' : erasing ? 'cell' : typing ? 'text' : moving ? 'move' : 'crosshair';
-// the pen section: which pencil, shape or Hand is on; Snap / Freeform; in | mm
+// which tool is in hand, by its toolbox id
+const toolNow = () => erasing ? 'erase' : typing ? 'type' : moving ? 'move' : dimming ? dimTool : holing ? 'hole' : handing ? 'hand' : drafting ? drafting : scaling ? '' : penColor === 'r' ? 'red' : 'black';
+// the toolbox: which tool is lit; Snap / Freeform; in | mm
 function refreshPens() {
-  const drawing = !erasing && !typing && !moving && !dimming && !holing && !scaling && !shaping && !handing;
-  $('black').classList.toggle('go', drawing && penColor === 'k'); $('red').classList.toggle('go', drawing && penColor === 'r');
-  for (const b of document.querySelectorAll('#pens .shape')) b.classList.toggle('go', shaping && b.dataset.sk === shapeKind);
-  $('hand').classList.toggle('go', handing);
+  if (tb) tb.refresh();
   $('snap').textContent = snapOn ? 'Snap' : 'Freeform'; $('snap').classList.toggle('free', !snapOn);
   $('snap').title = snapOn ? 'Shapes snap to the grid (tap for Freeform)' : 'Freeform: shapes go exactly where you drag (tap for Snap)';
   for (const sp of $('unit').querySelectorAll('span')) sp.classList.toggle('on', sp.dataset.u === unit);
 }
-for (const b of document.querySelectorAll('#pens .shape')) b.onclick = () => { shapeKind = b.dataset.sk; setMode('shape'); };
-$('hand').onclick = () => setMode(handing ? 'draw' : 'hand');
 $('snap').onclick = () => {
   snapOn = !snapOn; try { if (store) store.setItem(SNAP_KEY, snapOn ? 'snap' : 'free'); } catch (e) { /* ignore */ }
   refreshPens(); savePrefsSoon(); status(snapOn ? 'Snap: shapes snap to the grid and to points.' : 'Freeform: shapes go exactly where you drag.');
 };
-// shapes snap (Snap on) to line ends, corners, centers and shape points, else to the grid (5 mm, 1 mm zoomed in;
-// inch mode 1/8 in, 1/16 in zoomed in)
-function shapeSnap(p) {
-  if (!snapOn) return p;
-  const r = N.snapTo(p, allSnapPoints(), 16 / v.s);
-  return r.k && r.k !== 'grid' ? r.p : N.gridSnap(p, N.shapeGridStep(v.s, unit));
+// the grid shapes snap to (5 mm, 1 mm zoomed in; inch mode 1/8 in, 1/16 in zoomed in)
+const gridAt = p => N.gridSnap(p, N.shapeGridStep(v.s, unit));
+// what the drafting tools can catch: points and outlines of everything shown. skip = {id: 1} of the things being dragged
+function snapData(skip) {
+  const H = shapes().filter(x => N.isDrawn(x) && !(skip && skip[x.id])), S = strokes().filter(s => !(skip && skip[s.id]));
+  if (!skip && snapCache && snapCache.data) return snapCache.data;
+  const targets = [].concat(...H.map(N.snapTargets), N.snapPoints(S.map(s => s.pts)).map(q => ({ p: q.p, t: q.k === 'center' ? 'center' : 'end', free: true })), holes().filter(h => !(skip && skip[h.id])).map(h => ({ p: [h.x, h.y], t: 'center' })), dims().filter(d => !(skip && skip[d.id])).flatMap(d => d.p.map(p => ({ p, t: 'end' }))));
+  const data = { targets, prims: [].concat(...H.map(N.prims), ...S.map(s => N.prims({ pts: N.rdp(s.pts, 0.7) }))) };
+  if (!skip) { allSnapPoints(); snapCache.data = data; }
+  return data;
 }
 // the grid crossing dims and holes fall back to: 10 mm (mm mode, as before); 1/8 in, 1/16 in zoomed in (inch mode)
 function pointGrid() { return unit === 'in' ? N.shapeGridStep(v.s, unit) : 10 * PX_PER_MM; }
@@ -1043,11 +1092,30 @@ function depthMM() {
   if (room && x === N.toUnit(room.depth, unit)) return room.depth;   // untouched: the exact mm value
   return N.fromUnit(x || 0, unit) || (room ? room.depth : 10);
 }
-$('erase').onclick = () => setMode('erase');
-$('move').onclick = () => setMode('move');
-$('type').onclick = () => setMode(typing ? 'draw' : 'type');
-$('dim').onclick = () => setMode(dimming ? 'draw' : 'dim');
-$('hole').onclick = () => setMode(holing ? 'draw' : 'hole');
+// a tool from the toolbox (the dock, the pop-up or a letter key)
+function runTool(id) {
+  if (!room || !room.canDraw() || !toolAllowed(id)) return;
+  const kind = { dimAng: 'g', dimRad: 'r', dimDia: 'd' }[id];
+  if (id === 'black' || id === 'red') { setMode('draw', true); setColor(id === 'red' ? 'r' : penInk); }
+  else if (id === 'erase' || id === 'move') setMode(id);
+  else if (id === 'type' || id === 'hole') setMode((id === 'type' ? typing : holing) ? 'draw' : id);
+  else if (id === 'hand') setMode(handing ? 'draw' : 'hand');
+  else if (id === 'dim') { const was = dimming && dimTool === 'dim'; dimTool = 'dim'; if ('grd'.includes(dimKind) && !was) dimKind = 's'; setMode(was ? 'draw' : 'dim'); }
+  else if (kind) { dimTool = id; dimKind = kind; setMode('dim'); }
+  else if (id === 'roomTool') openRoomTool();
+  else if (id === 'layers') tb.layerSheet(); else if (id === 'snaps') tb.snapSheet(); else if (id === 'hist') tb.histSheet(); else if (id === 'fitAll') fitAll();
+  else if (draft.has(id)) setMode('draft', false, id);
+}
+// zoom so the whole drawing shows, clear of the toolbox and the options panel
+function fitAll() {
+  const P = [].concat(...strokes().map(s => s.pts), ...shapes().map(N.shapeExtent), ...dims().map(N.dimExtent), holes().length ? N.holeExtent(holes(), HOLE_Z) : [], labels().flatMap(L => [[L.x, L.y - L.size], [L.x + L.size * 0.6 * L.text.length, L.y + L.size]]));
+  if (!P.length) { $('fit').onclick(); return; }
+  const x0 = Math.min(...P.map(p => p[0])), x1 = Math.max(...P.map(p => p[0])), y0 = Math.min(...P.map(p => p[1])), y1 = Math.max(...P.map(p => p[1])), lr = pad.getBoundingClientRect(), W = lr.width, H = lr.height;
+  const e = tb.state(), side = id => $(id).hidden ? 0 : $(id).offsetWidth, tall = id => $(id).hidden ? 0 : $(id).offsetHeight, m = { l: 12, r: 12, t: 54, b: 12 };
+  if (e.tbx.e && !e.tbx.shut) m[e.tbx.e] += 'lr'.includes(e.tbx.e) ? side('tbx') : tall('tbx'); if (e.opt.shown && e.opt.e) m[e.opt.e] += 'lr'.includes(e.opt.e) ? side('topt') : tall('topt');
+  const w = Math.max(80, W - m.l - m.r), h = Math.max(60, H - m.t - m.b), k = Math.min(20, Math.max(0.2, Math.min(w / Math.max(40, x1 - x0), h / Math.max(40, y1 - y0)) * 0.95));
+  v.s = k; v.x = m.l + w / 2 - (x0 + x1) / 2 * k; v.y = m.t + h / 2 - (y0 + y1) / 2 * k; redraw(); status('The whole drawing shows.');
+}
 
 // =====================================================================
 // "Dim": dimensions on the hand sketch. Drag between 2 points (snaps to line ends, corners, circle centers, then the
@@ -1083,7 +1151,8 @@ function dimMove(e) {
 function newDim(k, p) {
   const z = Math.min(120, Math.max(6, 22 / v.s)), q = N.dimDefaultQ(k, p);
   let id = null;
-  try { id = room.addDim({ k, p, q, z }); } catch (err) { return; }
+  if (layerBlocked()) return;
+  try { id = room.addDim({ k, p, q, z, L: curLayer }); } catch (err) { return; }
   dimPick = null;
   if (id) openDimEdit(id);
 }
@@ -1099,7 +1168,8 @@ function dimUp(dd, pUp) {
   if (dimKind === 'g') return angleTap(p);
   if (dimKind === 'r' || dimKind === 'd' || dimKind === 's') {
     const X = hitShape(p), S = !X && hitStroke(p);   // a circle shape gives its exact center and radius
-    const c = X ? (X.k === 'c' ? { cx: X.p[0][0], cy: X.p[0][1], r: N.shapeRadius(X), full: true } : null) : S && N.circleOf(S.pts);
+    const A3 = X && X.k === 'a' ? N.arc3(X.p) : null;
+    const c = X ? (X.k === 'c' ? { cx: X.p[0][0], cy: X.p[0][1], r: N.shapeRadius(X), full: true } : A3 ? { cx: A3.c[0], cy: A3.c[1], r: A3.r, full: false } : null) : S && N.circleOf(S.pts);
     if (c) {
       const k = dimKind === 's' ? (c.full ? 'd' : 'r') : dimKind, dx = p[0] - c.cx, dy = p[1] - c.cy, L = Math.hypot(dx, dy) || 1;
       return newDim(k, [[c.cx, c.cy], [c.cx + dx / L * c.r, c.cy + dy / L * c.r]]);
@@ -1111,7 +1181,8 @@ function dimUp(dd, pUp) {
 function angleTap(p) {
   if (!dimPick) {
     const S = hitLine(p), sn = snapAt(p);
-    if (S && sn.k !== 'end' && sn.k !== 'corner') { dimPick = { mode: 'lines', segs: [N.segmentAt(S.pts, p)], taps: [p] }; status('Angle: now tap the second line.'); }
+    const seg = S && N.segmentAt(S.pts, p), tip = seg && sn.k && seg.some(q => Math.hypot(q[0] - sn.p[0], q[1] - sn.p[1]) < 0.5);      // a tap near a line's middle still means the line
+    if (seg && !tip && sn.k !== 'corner') { dimPick = { mode: 'lines', segs: [seg], taps: [p] }; status('Angle: now tap the second line.'); }
     else { dimPick = { mode: 'pts', pts: [sn.p] }; status('Angle: corner picked. Tap a point on the first arm.'); }
   } else if (dimPick.mode === 'lines') {
     const S = hitLine(p);
@@ -1219,7 +1290,8 @@ function holeTap(p) {
   }
   if (holeEdit) { holeEdit = null; holeGroup = newGroup(); }
   const q = holeSnap(p);
-  try { room.addHole(Object.assign({}, holeSet, { x: q[0], y: q[1], g: holeGroup })); } catch (err) { return; }
+  if (layerBlocked()) return;
+  try { room.addHole(Object.assign({}, holeSet, { L: curLayer, x: q[0], y: q[1], g: holeGroup })); } catch (err) { return; }
   status(holeHint());
 }
 // depth: the keypad types it (empty = THRU)
@@ -1372,7 +1444,7 @@ function askFirst(msg, yes, act) { $('cmsg').textContent = msg; $('cyes').textCo
 $('startOver').onclick = () => { if (room && room.canDraw()) askFirst('Start over for everyone? This clears the sketch and the model.', 'Start over', async () => {
   try { await room.startOver(); setMode('draw', true); status('Started over: a blank sheet for everyone.'); }
   catch (e) { status('Could not start over. Check the internet and try again.'); } }); };
-$('clear').onclick = () => { if (room && room.canDraw()) askFirst(layer() === 'f' ? 'Clear the marks on the still for everyone?' : 'Clear the sketch for everyone in the room?', 'Clear',
+$('clear').onclick = () => { if (room && room.canDraw()) askFirst(layer() === 'f' ? 'Clear the marks on the still for everyone?' : 'Clear the sketch for everyone in the room? Undo brings it back.', 'Clear',
   async () => { try { await room.clear(layer()); status('Cleared for everyone.'); } catch (e) { status('Could not clear. Check the internet and try again.'); } }); };
 $('cno').onclick = () => { $('confirm').hidden = true; confirmAct = null; };
 $('confirm').addEventListener('click', e => { if (e.target === $('confirm')) { $('confirm').hidden = true; confirmAct = null; } });
@@ -1384,21 +1456,19 @@ $('cyes').onclick = async () => {
 };
 $('undo').onclick = () => { if (room && room.canDraw()) room.undo(layer()); };
 // Redo: puts back what Undo took (in order); greyed when there is nothing to put back. A new change empties it (room.js).
-function refreshRedo() { if (room) $('redo').disabled = !room.canRedo(layer()); }
+function refreshRedo() { if (room) { $('redo').disabled = !room.canRedo(layer()); $('undo').disabled = !room.canUndo(layer()); } }
 $('redo').onclick = () => { if (room && room.canRedo(layer())) room.redo(layer()); };
 // Ctrl+Z = Undo; Ctrl+Y or Ctrl+Shift+Z = Redo (not while typing in a field)
 addEventListener('keydown', e => {
   if (!(e.ctrlKey || e.metaKey) || e.altKey || !room || !room.canDraw()) return;
   const ae = document.activeElement, k = e.key.toLowerCase();
   if (ae && (/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName) || ae.isContentEditable)) return;
-  if (k === 'z' && !e.shiftKey) { e.preventDefault(); room.undo(layer()); }
+  if (k === 'z' && !e.shiftKey) { e.preventDefault(); if (drafting && draft.points()) { draft.cancel(); return; } room.undo(layer()); }
   else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); if (room.canRedo(layer())) room.redo(layer()); }
 });
-// the pencils: tapping one picks its color and goes back to drawing (out of Hand, a shape, Erase...)
-function setColor(c) { penColor = c; refreshPens();
-  status(c === 'r' ? 'Red pencil: redline what should change.' : 'Black pencil.'); }
-$('black').onclick = () => { setMode('draw', true); setColor('k'); };
-$('red').onclick = () => { setMode('draw', true); setColor('r'); };
+// the color of the pen, the shapes and typed text
+function setColor(c) { penColor = N.inkOk(c); if (penColor !== 'r') penInk = penColor; if (drawingNow() || c === 'r') status(c === 'r' ? 'Red pencil: redline what should change.' : N.INKS[penColor].name[0].toUpperCase() + N.INKS[penColor].name.slice(1) + ' pencil.'); refreshPens(); redraw(); }
+const drawingNow = () => !erasing && !typing && !moving && !dimming && !holing && !scaling && !drafting && !handing;
 $('depth').addEventListener('change', () => { if (room && room.canDraw()) room.setDepth(depthMM()); });
 $('depth').addEventListener('blur', () => showDepth());
 // the bar's menus: File, View and the room menu ("..."); one open at a time, under its button
@@ -1572,7 +1642,7 @@ function drawingShot(b, S, L, D, HL, SH) {
   for (let i = 0; i < 8; i++) {
     const W = Math.max(1, Math.ceil(box.w * k)), H = Math.max(1, Math.ceil(box.h * k));
     const off = document.createElement('canvas'); off.width = W; off.height = H;
-    paint(off.getContext('2d'), { s: k, x: -box.x0 * k, y: -box.y0 * k }, W, H, 1, S.map(s => ({ pts: s.pts, c: s.c })), L, null, b, D, HL, SH);
+    paint(off.getContext('2d'), { s: k, x: -box.x0 * k, y: -box.y0 * k }, W, H, 1, S, L, null, b, D, HL, SH);
     const png = off.toDataURL('image/png');
     if (png.length < N.REQ_MAX_CHARS) return { png, w: W, h: H, k, box };
     k *= Math.min(0.8, Math.sqrt(N.REQ_MAX_CHARS / png.length) * 0.9);
@@ -1581,14 +1651,21 @@ function drawingShot(b, S, L, D, HL, SH) {
 }
 const cantSend = (e, what) => N.isDenied(e) ? 'Not sent: wait a few seconds between requests, then try again. If it keeps happening, ask Mike.'
   : String(e && e.message) === 'toobig' ? 'Too big to send. Remove some lines or the drawing and try again.' : what + ' Check the internet and try again.';
+// what is sent: everything on a layer that shows; the shapes a relation names carry their id
+function payShapes() {
+  const S = shapes().filter(x => x.k !== 'Y'), drawn = {}; S.forEach(x => { if (N.isDrawn(x)) drawn[x.id] = x; });
+  const R = S.filter(x => x.k === 'R' && drawn[x.a] && (!x.b || drawn[x.b])); R.forEach(x => { drawn[x.a].rel = 1; if (x.b) drawn[x.b].rel = 1; });
+  return Object.values(drawn).map(x => Object.assign(x, { c: inkOf(x) })).concat(R);
+}
+const layerName = L => (layerOf(L) || { nm: 'Layer ' + L }).nm;
 async function sendDrawingMarkup() {
   const b = bgPic();
   if (!b) { status('The drawing is still loading. Try again in a moment.'); return; }
-  const S = strokes(), L = labels(), D = dims(), H = holes(), SH = shapes();   // no marks is fine too: "make this drawing"
+  const S = strokes(), L = labels(), D = dims(), H = holes(), SH = payShapes();   // no marks is fine too: "make this drawing"
   try {
     const shot = drawingShot(b, S, L, D, H, SH);
     const n = await room.makeIt3D({ type: 'markup', over: 'drawing', png: shot.png, image_w: shot.w, image_h: shot.h,
-      px_per_mm: PX_PER_MM, png_px_per_mm: PX_PER_MM * shot.k, origin_px: [shot.box.x0, shot.box.y0], depth: depthMM(), unit, shapes: N.shapesPayload(SH, unit),
+      px_per_mm: PX_PER_MM, png_px_per_mm: PX_PER_MM * shot.k, origin_px: [shot.box.x0, shot.box.y0], depth: depthMM(), unit, shapes: N.shapesPayload(SH, unit, layerName),
       strokes: S.map(s => ({ c: s.c, pts: s.pts.map(p => [Math.round(p[0]), Math.round(p[1])]) })),
       labels: L.map(lb => ({ text: lb.text, x: lb.x, y: lb.y, size: lb.size, c: lb.c })), dims: N.dimsPayload(D), holes: N.holesPayload(H),
       background: { x: b.x, y: b.y, s: b.s, w: b.w, h: b.h, scale_set: !!room.bg.sc },
@@ -1912,7 +1989,7 @@ let chatOpen = (() => { let v = null; try { v = store && store.getItem(CHAT_KEY)
 let chatForce = false, replyAnswers = null;    // chatForce: the note was tapped (show the chat even with no lines yet)
 function showChat() {
   const r = room, list = r ? r.chatList() : [], ol = $('clist'), mine = !!(r && r.canDraw());
-  const big = $('right').classList.contains('chatbig');      // the chat fills this half: always there, never folded
+  const big = chatBig();      // the chat fills this half: always there, never folded
   $('chat').hidden = !list.length && !((chatForce || big) && r);
   $('creply').hidden = !mine; $('chint').hidden = mine || !r;
   $('chat').classList.toggle('shut', !chatOpen && !big);
@@ -1974,6 +2051,7 @@ $('cin').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDe
 $('note').onclick = () => {
   if (!room) return;
   chatForce = true;
+  if (lay.three) openWin('chat');
   if (!chatOpen) { chatOpen = true; try { if (store) store.setItem(CHAT_KEY, 'open'); } catch (e) { /* ignore */ } }
   showChat();
   if (room.canDraw()) $('cin').focus(); else status('Request the pen to reply.');
@@ -2065,7 +2143,7 @@ function pickSurface(cx, cy) {
 const dockBottom = () => { $('fdock').style.bottom = (Math.max($('bdock').offsetHeight, $('vbtn').offsetHeight) + 18) + 'px'; };
 new ResizeObserver(dockBottom).observe($('bdock'));
 dockBottom();
-$('chead').onclick = () => { if ($('right').classList.contains('chatbig')) return; chatOpen = !chatOpen; try { if (store) store.setItem(CHAT_KEY, chatOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } showChat(); savePrefsSoon(); };
+$('chead').onclick = () => { if (chatBig()) return; chatOpen = !chatOpen; try { if (store) store.setItem(CHAT_KEY, chatOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } showChat(); savePrefsSoon(); };
 $('fthead').onclick = () => { ftOpen = !ftOpen; try { if (store) store.setItem(FT_KEY, ftOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } ftApply(); savePrefsSoon(); };
 ftApply();
 
@@ -2129,18 +2207,18 @@ $('go').onclick = async () => {
   pressFlash($('go'));
   if (!room || !room.canDraw()) return;
   if (room.bg) return sendDrawingMarkup();   // marks over a drawing: no gray shape from redlines
-  const S = strokes(), SH = shapes(), H = holes(), D = dims(), L = labels();
+  const S = strokes(), SH = payShapes(), H = holes(), D = dims(), L = labels();
   if (!S.length && !SH.length && !H.length && !D.length && !L.length) { status('Draw something first.'); return; }   // shapes or holes alone are fine
   const depth = depthMM();
   // goes along in the request; not shown (Claude builds the model). Closed shapes count as loops.
-  const spec = N.sketchToSpec(S.map(s => s.pts).concat(SH.filter(x => x.k !== 'l').map(x => N.shapePts(x))), depth);
+  const spec = N.sketchToSpec(S.map(s => s.pts).concat(SH.map(N.loopOf).filter(Boolean)), depth);
   status('Sending the sketch to Claude...');
   try {
     const shot = snapshot();
     const n = await room.makeIt3D({ png: shot.png, px_per_mm: PX_PER_MM, png_px_per_mm: shot.px_per_mm, depth,
-      strokes: S.map(s => s.pts.map(p => [Math.round(p[0]), Math.round(p[1])])), stroke_colors: S.map(s => s.c),
+      strokes: S.map(s => s.pts.map(p => [Math.round(p[0]), Math.round(p[1])])), stroke_colors: S.map(inkOf),
       labels: L.map(lb => ({ text: lb.text, x: lb.x, y: lb.y, size: lb.size, c: lb.c })), dims: N.dimsPayload(D), holes: N.holesPayload(H),
-      shapes: N.shapesPayload(SH, unit), unit, raw_spec: spec });
+      shapes: N.shapesPayload(SH, unit, layerName), unit, raw_spec: spec });
     status(`Sent as sketch ${n}. Claude is building the model...`);
   } catch (e) { status(cantSend(e, 'Could not send the sketch.')); }
 };
@@ -2162,7 +2240,7 @@ $('send').onclick = async () => {
   const S = strokes(), L = labels();
   if (!S.length && !L.length) { status('Mark up the still first.'); return; }
   const off = document.createElement('canvas'); off.width = pic.w; off.height = pic.h;
-  paint(off.getContext('2d'), { s: 1, x: 0, y: 0 }, pic.w, pic.h, 1, S.map(s => ({ pts: s.pts, c: s.c })), L, pic);
+  paint(off.getContext('2d'), { s: 1, x: 0, y: 0 }, pic.w, pic.h, 1, S, L, pic);
   try {
     const n = await room.makeIt3D({ type: 'markup', png: off.toDataURL('image/png'), image_w: pic.w, image_h: pic.h,
       strokes: S.map(s => ({ c: s.c, pts: s.pts.map(p => [Math.round(p[0]), Math.round(p[1])]) })),
@@ -2201,11 +2279,80 @@ document.addEventListener('fullscreenchange', fsChange); document.addEventListen
 const mainEl = $('main'), divider = $('divider');
 const LAYOUT_KEY = 'napkin_layout';
 // pipBox: where the small window floats ({x, y, w, h} in #main px, one for both panes so Swap keeps it), or null = docked
-let lay = { split: 50, pip: false, big: 'left', pipBox: null };
+// three: the 3 equal panels (sketch, 3D view, chat): stage = the one that fills the page ('2d' | '3d' | 'chat'); the other two are windows
+// win = {panel: {x, y, w, h (in #main px), tab: folded to a tab, e: the tab's edge, at: how far along it}}. All of it is this device's own.
+let lay = { split: 50, pip: false, big: 'left', pipBox: null, three: true, stage: '2d', win: {} };
 try { lay = Object.assign(lay, JSON.parse((store && store.getItem(LAYOUT_KEY)) || '{}')); } catch (e) { /* ignore */ }
-const pipPane = () => lay.pip ? $(lay.big === 'left' ? 'right' : 'left') : null;
+const pipPane = () => lay.pip && !lay.three ? $(lay.big === 'left' ? 'right' : 'left') : null;
+// ---------- 3 equal panels: the sketch, the 3D view and the chat ----------
+const STAGES = ['3d', '2d', 'chat'], STAGE_NAME = { '3d': '3D', '2d': '2D', chat: 'Chat' }, paneEl = { '2d': $('left'), '3d': $('right'), chat: $('chatpane') };
+const chatBig = () => lay.three || $('right').classList.contains('chatbig');      // the chat in its own panel, or filling the 3D half
+const tight = () => mainEl.clientHeight < 460 || mainEl.clientWidth < 620;
+// where a window starts: two in the upper left (a phone starts with both folded to tabs)
+function winState(k) {
+  const W = mainEl.clientWidth || 800, H = mainEl.clientHeight || 500, slot = STAGES.filter(x => x !== lay.stage).indexOf(k), w = Math.round(Math.min(320, W * 0.34)), h = Math.round(Math.min(k === 'chat' ? 300 : 230, H * 0.42));
+  if (!lay.win[k] && !mainEl.clientHeight) return { x: 0, y: 0, w: 300, h: 220, tab: true, e: 'l', at: 0.4 };      // the page is not up yet
+  if (!lay.win[k]) lay.win[k] = { x: 8, y: slot > 0 ? 8 + Math.round(Math.min(230, H * 0.42)) + 10 : 8, w, h, tab: tight(), e: 'l', at: slot > 0 ? 0.62 : 0.4 };
+  return lay.win[k];
+}
+const winSize = (k, w, h) => { const z = N.pipSize(w, h, mainEl.clientWidth, mainEl.clientHeight); return k === 'chat' ? { w: Math.max(Math.min(230, mainEl.clientWidth), z.w), h: Math.max(Math.min(170, mainEl.clientHeight), z.h) } : z; };
+function winClamp(k, b) {   // inside the page; close to an edge it snaps flush to it
+  const W = mainEl.clientWidth, H = mainEl.clientHeight, z = winSize(k, b.w, b.h), S = 16; let x = Math.max(0, Math.min(W - z.w, b.x)), y = Math.max(0, Math.min(H - z.h, b.y));
+  if (x < S) x = 0; else if (W - z.w - x < S) x = W - z.w; if (y < S) y = 0; else if (H - z.h - y < S) y = H - z.h;
+  y = barClear(x, z.w, y, z.h, H);
+  return { x: Math.round(x), y: Math.round(y), w: z.w, h: z.h };
+}
+// nothing hides under the 3D | 2D | Chat control: a panel that would starts below it
+function barClear(x, w, y, h, H) {
+  const b = $('stagebar'); if (b.hidden || !b.offsetWidth) return y;
+  const m = mainEl.getBoundingClientRect(), r = b.getBoundingClientRect(), l = r.left - m.left, bot = r.bottom - m.top + 4;
+  return x < l + r.width + 4 && x + w > l - 4 && y < bot && y + h > r.top - m.top ? Math.max(0, Math.min(bot, Math.max(H - h, 40))) : y;
+}
+mainEl.addEventListener('pointerdown', e => { mainEl.classList.toggle('wintop', !!e.target.closest('.win, .wtab')); }, true);      // the window or the toolbox you touched last is on top
+function threeApply() {
+  const on = !!lay.three; mainEl.classList.toggle('three', on); $('stagebar').hidden = !on; paneEl.chat.hidden = !on;
+  const home = on ? $('chathome') : $('bdock'), chat = $('chat'); if (chat.parentElement !== home) home.insertBefore(chat, home.firstChild);
+  const bh = on && lay.stage === 'chat' ? paneEl.chat : right; if ($('building').parentElement !== bh) bh.appendChild($('building'));
+  if (!on) { for (const k of STAGES) { paneEl[k].classList.remove('stage', 'win'); paneEl[k].style.display = ''; $('tab_' + k).hidden = true; } return; }
+  if (!STAGES.includes(lay.stage)) lay.stage = '2d';
+  for (const k of STAGES) {
+    const el = paneEl[k], st = k === lay.stage, w = st ? null : winState(k);
+    el.classList.toggle('stage', st); el.classList.toggle('win', !st); el.classList.toggle('small', !st);
+    el.style.display = !st && w.tab ? 'none' : '';
+    if (st) Object.assign(el.style, { left: '', top: '', width: '', height: '' }); else { const b = winClamp(k, w); Object.assign(el.style, { left: b.x + 'px', top: b.y + 'px', width: b.w + 'px', height: b.h + 'px' }); }
+    const t = $('tab_' + k); t.hidden = st || !w.tab;
+    if (!t.hidden) { t.dataset.e = w.e || 'l'; const W = mainEl.clientWidth, H = mainEl.clientHeight, a = Math.max(0, Math.min(1, w.at)), tw = t.offsetWidth, th = t.offsetHeight; t.style.left = ('lr'.includes(w.e) ? (w.e === 'l' ? 0 : W - tw) : a * (W - tw)) + 'px'; t.style.top = ('lr'.includes(w.e) ? a * (H - th) : w.e === 't' ? 0 : H - th) + 'px'; }
+  }
+  for (const b of $('stagebar').querySelectorAll('[data-st]')) { const me = b.dataset.st === lay.stage; b.classList.toggle('on', me); b.setAttribute('aria-pressed', me ? 'true' : 'false'); if (me) b.classList.remove('new'); }
+}
+function setStage(k) { if (!lay.three || !STAGES.includes(k)) return; const was = lay.stage; lay.stage = k; if (was !== k && room && tb) { tb.closeBox(); if (k !== '2d' && drafting) draft.cancel(); } applyLayout(); if (k === 'chat') $('clist').scrollTop = $('clist').scrollHeight; }
+const nextStage = by => setStage(STAGES[(STAGES.indexOf(lay.stage) + (by || 1) + 3) % 3]);
+function openWin(k) { if (lay.stage !== k) { winState(k).tab = false; $('tab_' + k).classList.remove('new'); applyLayout(); } }
+const paneShown = k => !lay.three || lay.stage === k || !winState(k).tab;
+function markNew(k) { if (!lay.three || !shownInitial) return; if (!paneShown(k)) $('tab_' + k).classList.add('new'); if (lay.stage !== k) $('stagebar').querySelector('[data-st="' + k + '"]').classList.toggle('new', !paneShown(k)); }
+const winPanel = k => ({ start: () => {}, box: () => winClamp(k, winState(k)), size: (w, h) => winSize(k, w, h), set: b => { Object.assign(winState(k), winClamp(k, b)); threeApply(); sizePad(); sizeView(); }, done: () => saveLayout() });
+// a window's strip works for the 3 panels, or for the old picture in picture
+function panelOf(el) { const k = STAGES.find(x => paneEl[x].contains(el)), w = winPanel(k), pick = f => (...a) => (lay.three ? w : pipPanel)[f](...a); return { start: pick('start'), box: pick('box'), size: pick('size'), set: pick('set'), done: pick('done') }; }
+for (const k of STAGES) {
+  const el = paneEl[k]; el.querySelector('.pipbig').onclick = () => setStage(k); el.querySelector('.pipmin').onclick = () => { winState(k).tab = true; applyLayout(); };
+  const t = $('tab_' + k); let st = null;      // the tab: tap to open, drag it along any edge
+  t.addEventListener('pointerdown', e => { e.preventDefault(); try { t.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ } st = { x: e.clientX, y: e.clientY, moved: false }; });
+  t.addEventListener('pointermove', e => { if (!st) return; if (!st.moved && Math.hypot(e.clientX - st.x, e.clientY - st.y) < 8) return; st.moved = true; const r = mainEl.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, w = winState(k); w.e = N.edgeOf({ x, y, w: 0, h: 0 }, r.width, r.height, 1e9); w.at = Math.max(0, Math.min(1, 'lr'.includes(w.e) ? y / r.height : x / r.width)); threeApply(); });
+  const end = e => { const s = st; st = null; if (!s) return; if (s.moved) saveLayout(); else if (e.type === 'pointerup') openWin(k); }; t.addEventListener('pointerup', end); t.addEventListener('pointercancel', end);
+  t.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openWin(k); } });
+}
+{ // the stage control: tap a name to go there, the arrow (or a swipe, or Q) for the next one
+  const bar = $('stagebar'); let sw = null, swiped = 0;
+  for (const b of bar.querySelectorAll('[data-st]')) b.onclick = () => { if (performance.now() - swiped > 350) setStage(b.dataset.st); };
+  $('stageNext').onclick = () => { if (performance.now() - swiped > 350) nextStage(1); };
+  bar.addEventListener('pointerdown', e => { sw = { id: e.pointerId, x: e.clientX, y: e.clientY }; });
+  addEventListener('pointerup', e => { const s = sw; if (!s || s.id !== e.pointerId) return; sw = null; const dx = e.clientX - s.x; if (Math.abs(dx) > 30 && Math.abs(dx) > Math.abs(e.clientY - s.y)) { swiped = performance.now(); nextStage(dx < 0 ? 1 : -1); } });
+  addEventListener('pointercancel', () => { sw = null; });
+}
+$('three').onclick = () => { lay.three = !lay.three; applyLayout(); status(lay.three ? '3 panels: one fills the page, the other two float. Tap 3D, 2D or Chat to swap.' : 'Split view: drag the divider to resize.'); };
 // place the small window: docked = the corner from style.css; floating = kept inside #main (after a rotation too)
 function pipApply() {
+  if (lay.three) { threeApply(); return; }
   const small = pipPane(), fl = !!(small && lay.pipBox);
   mainEl.classList.toggle('pipfloat', fl);
   for (const el of [$('left'), $('right')]) {
@@ -2227,8 +2374,8 @@ const pipPanel = {
   set: b => { const m = mainEl.getBoundingClientRect(); lay.pipBox = N.pipClamp(b, m.width, m.height); pipApply(); sizePad(); sizeView(); },
   done: () => saveLayout()
 };
-for (const el of document.querySelectorAll('.pipgrip')) floatDrag(el, 'move', pipPanel);
-for (const el of document.querySelectorAll('.pipsize')) floatDrag(el, 'size', pipPanel);
+for (const el of document.querySelectorAll('.pipgrip')) floatDrag(el, 'move', panelOf(el));
+for (const el of document.querySelectorAll('.pipsize')) floatDrag(el, 'size', panelOf(el));
 // (on pointerup too: a tap right after a finger drag on the strip may not make a click on some phones)
 const pipDock = () => { if (lay.pipBox) { lay.pipBox = null; applyLayout(); } };
 for (const el of document.querySelectorAll('.pipdock')) { el.onclick = pipDock; el.addEventListener('pointerup', pipDock); }
@@ -2237,7 +2384,7 @@ let half = '3d';
 const halfKey = code => 'napkin_half_' + code;
 function savedHalf(code) { try { return store && store.getItem(halfKey(code)) === 'chat' ? 'chat' : '3d'; } catch (e) { return '3d'; } }
 function applyHalf() {
-  const el = $('right'), on = half === 'chat' && !el.classList.contains('small'), was = el.classList.contains('chatbig');
+  const el = $('right'), on = !lay.three && half === 'chat' && !el.classList.contains('small'), was = el.classList.contains('chatbig');
   el.classList.toggle('chatbig', on);
   for (const [id, me] of [['half3d', half !== 'chat'], ['halfChat', half === 'chat']]) { $(id).classList.toggle('on', me); $(id).setAttribute('aria-pressed', me ? 'true' : 'false'); }
   if (on !== was) { showChat(); $('clist').scrollTop = $('clist').scrollHeight; }
@@ -2255,15 +2402,15 @@ new ResizeObserver(() => { const l = $('clist'), h = l.clientHeight; if (l.scrol
 function applyLayout() {
   lay.split = Math.min(85, Math.max(15, +lay.split || 50));
   mainEl.style.setProperty('--split', lay.split + '%');
-  mainEl.classList.toggle('pip', !!lay.pip);
-  $('left').classList.toggle('small', !!lay.pip && lay.big !== 'left');
-  $('right').classList.toggle('small', !!lay.pip && lay.big === 'left');
-  pipApply(); applyHalf();
+  mainEl.classList.toggle('pip', !!lay.pip || !!lay.three);
+  if (!lay.three) { threeApply(); $('left').classList.toggle('small', !!lay.pip && lay.big !== 'left'); $('right').classList.toggle('small', !!lay.pip && lay.big === 'left'); }
+  pipApply(); applyHalf(); showChat();
+  $('three').textContent = lay.three ? 'Split view' : '3 panels'; $('layout').hidden = !!lay.three;
   // long labels on wide screens, short ones on narrow screens (style.css)
   $('layout').innerHTML = lay.pip ? '<span class="long">Split view</span><span class="short">Split</span>' : '<span class="long">Picture in picture</span><span class="short">PiP</span>';
-  $('swap').hidden = !lay.pip;
+  $('swap').hidden = !lay.pip || !!lay.three;
   saveLayout();
-  sizePad(); sizeView();
+  sizePad(); sizeView(); if (tb) tb.layout();
 }
 const portrait = () => matchMedia('(orientation: portrait)').matches;
 let divDrag = null;
@@ -2281,6 +2428,71 @@ $('layout').onclick = () => { lay.pip = !lay.pip; applyLayout(); };
 $('swap').onclick = () => { lay.big = lay.big === 'left' ? 'right' : 'left'; applyLayout(); };
 applyLayout();
 
+// =====================================================================
+// history of the room, on this device: the whole sketch after every change, so nothing drawn is ever lost to a wrong tap.
+// Kept in the browser's own database (IndexedDB; the page's small storage is shared with other apps): the newest 100 for each room.
+// =====================================================================
+const HIST_MAX = 100; let histDb = null, histMem = [], histTimer = 0, histLast = '';
+function histStore() {
+  if (!histDb) histDb = new Promise(ok => { try { const q = indexedDB.open('napkin_history', 1); q.onupgradeneeded = () => { q.result.createObjectStore('h', { keyPath: 'id', autoIncrement: true }).createIndex('room', 'room'); }; q.onsuccess = () => ok(q.result); q.onerror = q.onblocked = () => ok(null); } catch (e) { ok(null); } });
+  return histDb;
+}
+const histCount = d => ['s', 'l', 'dm', 'ho', 'sh'].reduce((a, k) => a + Object.values(d[k] || {}).filter(x => x.k !== 'R' && x.k !== 'Y').length, 0);
+function histAdd(r, label) {
+  clearTimeout(histTimer);
+  if (!r || (r.frozen && layer() === 'f')) return;
+  const data = r.dataNow(), key = r.code + JSON.stringify(data); if (key === histLast) return; histLast = key;
+  const e = { room: r.code, at: Date.now(), label: String(label || 'Change').slice(0, 60), n: histCount(data), data };
+  histStore().then(db => {
+    if (!db) { histMem.push(e); if (histMem.length > HIST_MAX) histMem.shift(); return; }
+    const t = db.transaction('h', 'readwrite'), st = t.objectStore('h'); st.add(e);
+    st.index('room').getAllKeys(r.code).onsuccess = q => { const K = q.target.result; K.slice(0, Math.max(0, K.length - HIST_MAX)).forEach(k => st.delete(k)); };
+    t.onerror = t.onabort = () => { histMem.push(e); };      // no room left on the device: keep it for this visit
+  });
+}
+// someone else is drawing: one entry when they pause
+function histLater(r) { clearTimeout(histTimer); histTimer = setTimeout(() => { if (room === r && !r.canDraw()) histAdd(r, 'Drawn by ' + (r.penName() || 'someone')); }, 4000); }
+function histOpen(r) { histLast = ''; if (histCount(r.dataNow())) histAdd(r, 'When you opened the room'); }
+function histList_(code) {
+  return histStore().then(db => !db ? [] : new Promise(ok => { const q = db.transaction('h').objectStore('h').index('room').getAll(code); q.onsuccess = () => ok(q.result); q.onerror = () => ok([]); })).then(L => L.concat(histMem.filter(e => e.room === code)).sort((a, b) => b.at - a.at || (b.id || 0) - (a.id || 0)));
+}
+function histThumb(cv, data) {
+  const d = room.readData(data), P = [].concat(...d.S.map(s => s.pts), ...d.SH.map(N.shapeExtent), ...d.D.map(x => x.p), d.H.map(h => [h.x, h.y]), d.L.map(l => [l.x, l.y])), W = cv.width, H = cv.height, c = cv.getContext('2d');
+  c.fillStyle = '#fff'; c.fillRect(0, 0, W, H); if (!P.length) return;
+  const x0 = Math.min(...P.map(p => p[0])), x1 = Math.max(...P.map(p => p[0])), y0 = Math.min(...P.map(p => p[1])), y1 = Math.max(...P.map(p => p[1])), k = Math.min(W / Math.max(40, x1 - x0), H / Math.max(40, y1 - y0)) * 0.86;
+  c.setTransform(k, 0, 0, k, W / 2 - (x0 + x1) / 2 * k, H / 2 - (y0 + y1) / 2 * k); penWidth = 1.8 / k;
+  d.S.forEach(s => drawLine(c, s.pts, s)); d.SH.filter(N.isDrawn).forEach(s => drawShape(c, s)); c.fillStyle = '#0a6cff'; d.H.forEach(h => { c.beginPath(); c.arc(h.x, h.y, 5 / k, 0, 7); c.fill(); }); d.D.forEach(x => paintDim(c, { s: k }, x)); c.fillStyle = '#0a3d91'; c.textBaseline = 'middle'; d.L.forEach(l => { c.font = `600 ${l.size}px Consolas, monospace`; c.fillText(l.text, l.x, l.y); });
+}
+
+// =====================================================================
+// the 2D drafting tools (draft.js) and the toolbox around them (toolbox.js)
+// =====================================================================
+draft = N.makeDraft({ room: () => room, v, opts, unit: () => unit, snapOn: () => snapOn, look, free, status, redraw, shapes, strokes, labels, dims, holes, gridSnap: gridAt, snapData, drawShape, drawLine, askText: o => tb.askText(o), options: () => { if (tb) tb.options(true); } });
+tb = N.makeToolbox({ host: $('left'), store: store || { getItem: () => null, setItem: () => {} }, opts, saveOpts, draft, status, redraw, run: runTool, on: toolNow, allowed: toolAllowed, access: () => { refreshPenButtons(); }, canDraw: () => !!(room && room.canDraw()), hasRoom: () => !!features.room, unit: () => unit, setUnit: u => setUnit(u), snapOn: () => snapOn,
+  color: () => penColor, penInk: () => penInk, setColor, frozen: () => !!(room && room.frozen), clearOf: barClear,
+  layers, curLayer: () => curLayer, useLayer: L => { curLayer = L; const y = layerOf(L); refreshPens(); tb.options(true); status('New lines go on "' + (y ? y.nm : 'Main') + '".'); },
+  setLayer: (L, ch) => { const y = layers().find(x => x.L === L); if (!y || !y.id || !room.canDraw()) return; room.putShapes([Object.assign({ k: 'Y', p: [], L, nm: y.nm, c: y.c, h: y.h, lk: y.lk, id: y.id }, ch)], null, 'Layer'); if (curLayer === L && (ch.h || ch.lk)) curLayer = 0; redraw(); tb.options(true); },
+  addLayer: () => { let L = 1; while (layers().some(y => y.L === L)) L++; room.addShape({ k: 'Y', p: [], L, nm: 'Layer ' + L }); curLayer = L; tb.options(true); },
+  history: () => histList_(room.code), restore: h => { if (room && room.canDraw()) { room.restore(h.data, 'Restore'); status('Restored. Undo goes back to how it was.'); } }, thumb: histThumb,
+  clear: () => { if (!room || !room.canDraw()) return; room.clear(layer()); draft.cancel(); status('Cleared. Undo brings it all back.'); } });
+function refreshPenButtons() { const mine = !!(room && room.canDraw()); for (const b of document.querySelectorAll('#pens [data-t]')) { b.disabled = !mine; b.hidden = !toolAllowed(b.dataset.t); } }
+$('toolsBtn').onclick = () => tb.editor(); $('layersBtn').onclick = () => tb.layerSheet(); $('snapsBtn').onclick = () => tb.snapSheet(); $('histBtn2').onclick = () => tb.histSheet();
+refreshPens(); tb.layout();
+// keys: S = the toolbox at the pointer, Q = the next panel, a tool's own letter, Enter = done, Esc = cancel, Delete
+addEventListener('keydown', e => {
+  const ae = document.activeElement;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || !room || $('app').hidden || (ae && (/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName) || ae.isContentEditable))) return;
+  if (typing || dimEdit || labelEdit || holeDepth || scaling || (window.NapkinRoomTool && window.NapkinRoomTool.isOpen()) || !$('confirm').hidden) return;
+  const k = e.key.toLowerCase();
+  if (e.key === 'Escape') { if (tb.closeBox() || tb.closeSheet()) return; if (drafting && draft.cancel()) return; if (room.canDraw()) setMode('draw'); return; }
+  if (k === 'q' && lay.three) { e.preventDefault(); nextStage(e.shiftKey ? -1 : 1); return; }
+  if (!room.canDraw() || $('left').classList.contains('small') || tb.sheet()) return;
+  if (k === 's') { e.preventDefault(); if (tb.isOpen()) tb.closeBox(); else { const r = pad.getBoundingClientRect(), a = lastAt && lastAt.x >= r.left && lastAt.x <= r.right && lastAt.y >= r.top && lastAt.y <= r.bottom ? lastAt : { x: r.left + r.width / 2, y: r.top + r.height / 2 }; tb.openBox(a.x, a.y); } }
+  else if (e.key === 'Enter' && drafting && !(ae && ae.tagName === 'BUTTON')) draft.finish();
+  else if ((e.key === 'Delete' || e.key === 'Backspace') && drafting && draft.picked().length) { e.preventDefault(); draft.removeSel(); }
+  else if (/^[a-z]$/.test(k) && !e.shiftKey) { const id = tb.byKey(k); if (id) { tb.closeBox(); runTool(id); } }
+});
+
 addEventListener('resize', () => { pipApply(); sizePad(); sizeView(); });
 new ResizeObserver(() => { pipApply(); sizePad(); sizeView(); }).observe($('main'));
 
@@ -2291,6 +2503,7 @@ if ('serviceWorker' in navigator && !FAKE && (location.protocol === 'https:' || 
 
 // for the checks: read-only peeks
 window.NAPKIN_DEBUG = {
+  setView: (k, x, y) => { v.s = k; v.x = x; v.y = y; redraw(); },
   packs: () => Object.assign({}, features), roomBtn: () => !!$('roomTool'),
   room: () => room, view: () => ({ s: v.s, x: v.x, y: v.y }),
   modelParts: () => model.children.length,
@@ -2347,8 +2560,8 @@ window.NAPKIN_DEBUG = {
   status: () => $('status').textContent, setStatus: t => status(t), layout: () => Object.assign({}, lay),
   prefs: () => viewNow(), flushPrefs: () => flushPrefs(), pendingCam: () => pendingCam,
   pip: () => ({ box: lay.pipBox && Object.assign({}, lay.pipBox), pad: [pad.width, pad.height], dpr: devicePixelRatio || 1,
-    view: [renderer.domElement.clientWidth, renderer.domElement.clientHeight], aspect: cam.aspect }), mode: () => (erasing ? 'erase' : typing ? 'type' : moving ? 'move' : dimming ? 'dim' : holing ? 'hole' : shaping ? 'shape' : handing ? 'hand' : 'draw'),
-  shapes: () => shapes().map(x => ({ id: x.id, k: x.k, p: x.p.map(q => q.slice()), c: x.c })), shapeKind: () => shapeKind, snap: () => snapOn, unit: () => unit,
+    view: [renderer.domElement.clientWidth, renderer.domElement.clientHeight], aspect: cam.aspect }), mode: () => (erasing ? 'erase' : typing ? 'type' : moving ? 'move' : dimming ? 'dim' : holing ? 'hole' : /^sh/.test(drafting || '') ? 'shape' : drafting ? 'draft' : handing ? 'hand' : 'draw'),
+  shapes: () => shapes().filter(N.isDrawn).map(x => ({ id: x.id, k: x.k, p: x.p.map(q => q.slice()), c: x.c })), shapeKind: () => ({ shLine: 'l', shRect: 'r', shCircle: 'c' })[drafting] || null, tool: () => toolNow(), picked: () => draft.picked(), points: () => draft.points(), tb: () => tb, opts: () => opts, stage: () => lay.three ? lay.stage : null, curLayer: () => curLayer, layerList: () => layers(), history: () => histList_(room.code), marks: () => draft.marks(), full: () => shapes(), pay: () => N.shapesPayload(payShapes(), unit, layerName), snap: () => snapOn, unit: () => unit,
   shapesPayload: () => N.shapesPayload(shapes(), unit), pens: () => [...document.querySelectorAll('#pens button')].filter(b => b.classList.contains('go')).map(b => b.id),
   holes: () => holes().map(h => ({ id: h.id, k: h.k, s: h.s, f: h.f, d: h.d, x: h.x, y: h.y, g: h.g })), callouts: () => N.holeCallouts(holes()).map(c => c.text),
   holeSet: () => Object.assign({ edit: holeEdit, depthKeys: holeDepth }, holeSet), labelEdit: () => labelEdit && Object.assign({ text: typed }, labelEdit),

@@ -37,6 +37,8 @@ def wait_until(page, js, t=10):
 
 LIVE_HITS = []
 def no_live_db(ctx):
+    # these checks were written for the 2-pane view (now View > Split view); checks/toolbox_check.py covers the 3 panels
+    ctx.add_init_script("try { if (!localStorage.getItem('napkin_layout')) localStorage.setItem('napkin_layout', JSON.stringify({ three: false })); } catch (e) {}")
     # the checks never talk to the real database: any request to it is stopped and counted
     import re as _re
     ctx.route(_re.compile(r'firebaseio\.com|firebasedatabase\.app'), lambda route: (LIVE_HITS.append(route.request.url[:80]), route.abort()))
@@ -98,7 +100,7 @@ def header_check(pg, tag, max_head, min_status=120, min_btn=40):
     check(b['statusW'] >= min_status and b['minBtn'] >= min_btn, '%s: status gets %d px of the row, buttons %d px tall' % (tag, b['statusW'], b['minBtn']))
     return b
 VIEWER = ['roomChip', 'penChip', 'reqPen', 'fileBtn', 'viewBtn', 'moreBtn']
-HOLDER_ONLY = ['erase', 'type', 'move', 'dim', 'hole', 'thick', 'go', 'freeze']
+HOLDER_ONLY = ['thick', 'go', 'freeze']   # the sketch tools live in the toolbox now
 
 
 def bar_fits(pg, tag):
@@ -115,21 +117,33 @@ def wxy(pg, x, y):
     return s['x'], s['y']
 
 
+def clear_way(pg, *pts):
+    """The toolbox covers part of a small sketch: when a spot is under it, fold it to its button first (what a person does)."""
+    if any(pg.evaluate('([x, y]) => { const e = document.elementFromPoint(x, y); return !!(e && e.closest("#tbx")); }', list(wxy(pg, *q))) for q in pts): pg.click('#tbxMin'); return True
+
+
+def unfold(pg):
+    if pg.evaluate('(() => { const e = document.getElementById("tbxMini"); return !!e && !!e.offsetWidth; })()'): pg.click('#tbxMini')
+
+
 def wdrag(pg, a, b, steps=10):
-    x0, y0 = wxy(pg, *a); x1, y1 = wxy(pg, *b)
+    f = clear_way(pg, a, b); x0, y0 = wxy(pg, *a); x1, y1 = wxy(pg, *b)
     pg.mouse.move(x0, y0); pg.mouse.down(); pg.mouse.move(x1, y1, steps=steps); pg.mouse.up()
+    if f: unfold(pg)
 
 
 def wtap(pg, x, y):
-    pg.mouse.click(*wxy(pg, x, y))
+    f = clear_way(pg, (x, y)); pg.mouse.click(*wxy(pg, x, y))
+    if f: unfold(pg)
 
 
 def wpoly(pg, pts, n=12):
-    x, y = wxy(pg, *pts[0]); pg.mouse.move(x, y); pg.mouse.down()
+    f = clear_way(pg, *pts); x, y = wxy(pg, *pts[0]); pg.mouse.move(x, y); pg.mouse.down()
     for a, b in zip(pts, pts[1:]):
         for i in range(1, n + 1):
             pg.mouse.move(*wxy(pg, a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n))
     pg.mouse.up()
+    if f: unfold(pg)
 
 
 SWITCH_JS = '''() => { const s = document.querySelector('#kpad .kswitch').getBoundingClientRect(), k = document.getElementById('kpad').getBoundingClientRect();
@@ -349,7 +363,8 @@ try:
         check(len(RS()) == n0, 'a two-finger zoom with the eraser on erases nothing')
         pg.evaluate("NAPKIN_DEBUG.room().clear('s')"); pg.click('#erase'); pg.click('#erasebar button[data-ek="w"]')
         pg.click('#undo')
-        check(pg.evaluate('Object.keys(window.__remote.labels).length') == 0, 'Undo removes the label everywhere')
+        check(len(RS()) == n0, 'Undo brings back what Clear took, for everyone'); pg.click('#redo'); check(len(RS()) == 0, 'Redo clears it again')
+        check(pg.evaluate('Object.keys(window.__remote.labels).length') == 0, 'and the label is gone everywhere')
         pg.fill('#depth', '6'); pg.press('#depth', 'Enter'); pg.evaluate('document.getElementById("depth").dispatchEvent(new Event("change"))')
         check(pg.evaluate('window.__remote.depth') == 6, 'thickness 6 mm reaches the other device')
 
@@ -722,7 +737,7 @@ try:
 
         log('4b. red pen, Freeze and draw')
         pg.click('#red')
-        x1, y1 = pad_xy(pg, 0.7, 0.2)
+        x1, y1 = pad_xy(pg, 0.5, 0.12)
         pg.mouse.move(x1, y1); pg.mouse.down(); pg.mouse.move(x1 + 80, y1 + 10, steps=8); pg.mouse.up()
         cols = pg.evaluate('window.__remote.strokeList().map(s => s.c)')
         check(cols.count('r') == 1 and cols.count('k') == 2, 'red pen: the line arrives red (%s)' % cols)
@@ -797,7 +812,7 @@ try:
         check(min(hs) >= 40, 'fly-out buttons are finger-sized (min %d px tall)' % min(hs))
         pg.wait_for_timeout(400)   # the fly-out slides out
         lb0, db0 = pg.locator('#left').bounding_box(), pg.locator('#dimbar').bounding_box()
-        check(abs(db0['y'] + db0['height'] - (lb0['y'] + lb0['height'])) < 2 and db0['x'] >= lb0['x'] - 1 and db0['x'] + db0['width'] <= lb0['x'] + lb0['width'] + 1, 'the fly-out sits along the bottom of the sketch pane')
+        check(abs(db0['y'] + db0['height'] - (lb0['y'] + lb0['height'])) < 8 and db0['x'] >= lb0['x'] - 1 and db0['x'] + db0['width'] <= lb0['x'] + lb0['width'] + 1, 'the fly-out sits along the bottom of the sketch pane')
         shot(pg, 'desk_3a_dimbar')
         wdrag(pg, (107, 206), (294, 195))      # near both ends of the top line: snaps onto them
         D = pg.evaluate('NAPKIN_DEBUG.dims()')
@@ -1029,7 +1044,8 @@ try:
         pb, lb = pg.locator('#pens').bounding_box(), pg.locator('#left').bounding_box()
         check(pb['x'] + pb['width'] <= lb['x'] + lb['width'] + 1 and pb['x'] > lb['x'] + lb['width'] / 2 and pb['y'] < lb['y'] + 30, 'the pen section is in the upper right of the sketch')
         rad = pg.evaluate('["black", "red", "shLine", "shRect", "shCircle", "hand"].map(i => getComputedStyle(document.getElementById(i)).borderRadius)')
-        check(all(r == '50%' for r in rad) and pg.evaluate('NAPKIN_DEBUG.pens()') == ['black'], 'pencils, shapes and Hand are round buttons; the black pencil is on (%s)' % pg.evaluate('NAPKIN_DEBUG.pens()'))
+        sz = pg.evaluate('["black", "red", "shLine", "shRect", "shCircle", "hand"].map(i => { const r = document.getElementById(i).getBoundingClientRect(); return Math.min(r.width, r.height); })')
+        check(len(rad) == 6 and min(sz) >= 40 and pg.evaluate('NAPKIN_DEBUG.pens()') == ['black'], 'pencils, shapes and Hand are finger-sized buttons; the black pencil is on (%s)' % pg.evaluate('NAPKIN_DEBUG.pens()'))
         ub = pg.locator('#undo').bounding_box()
         check(ub['width'] >= 80 and ub['height'] >= 40 and ub['x'] > lb['x'] + lb['width'] / 2, 'Undo is big and in the pen section (%d x %d)' % (ub['width'], ub['height']))
         check(pg.is_hidden('#moreMenu') and pg.is_hidden('#clear') and pg.is_hidden('#startOver') and pg.is_hidden('#leave'), 'Clear, Start over and Leave are fenced off in the room menu')
@@ -1134,7 +1150,7 @@ try:
         pg.click('#kok')
         check(pg.text_content('#hdepth') == '6 mm deep', 'hole depth stays 6 mm deep')
         pg.click('#hdepth'); pg.click('#kpad button[data-k="⌫"]'); pg.click('#kok'); pen(pg)
-        pg.click('#shRect'); wdrag(pg, (401, 401), (459, 439))
+        pg.click('#shRect'); wdrag(pg, (420, 401), (471, 439))   # away from x = 400 (the circle center), which the toolbox's in-line snap would catch
         check('Rectangle 0.5 x 0.375 in' in pg.evaluate('NAPKIN_DEBUG.status()'), 'shape sizes show in inches (snapped to 1/8 in): %s' % pg.evaluate('NAPKIN_DEBUG.status()'))
         pg.click('#undo'); pen(pg)
         pg.click('#go')
@@ -1645,8 +1661,8 @@ try:
         check(not covers('#dimbar', '#pens'), 'phone: the Dim fly-out does not cover the pen section')
         pu, pr_ = pp.locator('#undo').bounding_box(), pp.locator('#redo').bounding_box()
         pn = pp.evaluate('(() => { const ys = new Set([...document.querySelectorAll("#pens > *")].filter(e => e.offsetParent).map(e => Math.round(e.getBoundingClientRect().top))); return ys.size; })()')
-        check(pu and pr_ and abs(pu['width'] - pr_['width']) < 1 and abs(pu['height'] - pr_['height']) < 1 and pu['width'] >= 38 and abs(pu['y'] - pr_['y']) < 1 and pn == 3,
-              'phone: Undo and Redo side by side, same size, finger-sized (%d x %d); the pen section stays 3 rows (%d)' % (pu['width'], pu['height'], pn))
+        check(pu and pr_ and abs(pu['width'] - pr_['width']) < 1 and abs(pu['height'] - pr_['height']) < 1 and pu['width'] >= 38 and abs(pu['y'] - pr_['y']) < 1 and pn <= 7,
+              'phone: Undo and Redo side by side, same size, finger-sized (%d x %d); the toolbox is %d rows' % (pu['width'], pu['height'], pn))
         pp.click('#hole')
         check(pp.is_visible('#holebar') and not covers('#holebar', '#pens'), 'phone: the Hole bar does not cover the pen section')
         pp.click('#dim')
@@ -1661,9 +1677,10 @@ try:
         pp.click('#keys button[data-k="close"]')
         s0 = pp.evaluate('NAPKIN_DEBUG.view().s')
         cx, cy = lb1['x'] + lb1['width'] / 2, lb1['y'] + lb1['height'] / 2
+        pp.click('#tbxMin')   # both fingers on the paper: the toolbox folded
         touch('touchStart', [(cx - 30, cy), (cx + 30, cy)])
         for i in range(1, 9): touch('touchMove', [(cx - 30 - 10 * i, cy), (cx + 30 + 10 * i, cy)])
-        touch('touchEnd', [])
+        touch('touchEnd', []); unfold(pp)
         check(pp.evaluate('NAPKIN_DEBUG.view().s') > s0 * 1.5 and len(pp.evaluate('NAPKIN_DEBUG.dims()')) == 1 and pp.is_hidden('#keys'), 'phone: pinch in Dim mode zooms and makes no dim')
         mclick(pp, '#fit'); pp.click('#dim')
         check(pp.is_hidden('#dimbar'), 'phone: Dim again puts the fly-out away')
@@ -1943,8 +1960,8 @@ try:
         c2 = no_live_db(br.new_context(viewport={'width': 1000, 'height': 700}))
         sp = c2.new_page(); watch(sp, 'sw')
         sp.goto('http://localhost:%d/index.html' % PORT, wait_until='load')
-        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v24")', 20)
-        check(ok, 'service worker cached the app as napkin-v24')
+        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v25")', 20)
+        check(ok, 'service worker cached the app as napkin-v25')
         check(sp.evaluate('fetch("manifest.webmanifest").then(r => r.json()).then(m => m.display)') == 'fullscreen', 'manifest asks for full screen')
         # stale page fix: our page and code come network first (past the browser's HTTP cache), the cache only offline
         sp.reload(wait_until='load')

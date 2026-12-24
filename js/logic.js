@@ -913,5 +913,5 @@
     return N.boxClamp({ x: b.x, y: b.y, w: s.w, h: s.h }, mw, mh, N.PIP_MIN_W, N.PIP_MIN_H, s.w, s.h);
   };
 
-  if (typeof module !== 'undefined' && module.exports) module.exports = N;
+  if (typeof module !== 'undefined' && module.exports) { module.exports = N; require('./sketch2d.js'); }   // the drafting geometry (its own <script> in the page)
 })(typeof globalThis !== 'undefined' ? globalThis : this);
