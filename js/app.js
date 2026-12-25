@@ -93,7 +93,7 @@ function getDb() {
       .then(() => {
         const cfg = window.FAMILY_GAMES_FIREBASE;
         if (!cfg) throw new Error('no config');
-        let app; try { app = firebase.app('napkin'); } catch (e) { app = firebase.initializeApp(cfg, 'napkin'); }
+        let app; try { app = firebase.app('cutesytown'); } catch (e) { app = firebase.initializeApp(cfg, 'cutesytown'); }   // the town's app name: one Google sign-in for every game on this site
         auth = googleAuth(app.auth());
         return { db: app.database(), TS: firebase.database.ServerValue.TIMESTAMP };
       });
