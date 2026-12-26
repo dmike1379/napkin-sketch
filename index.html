@@ -13,10 +13,20 @@
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="style.css">
+<!-- three.js and the PDF reader: our own checked copies (family-shared vendor/), each file refused by the browser if it was changed -->
 <script type="importmap">
 { "imports": {
-  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  "three": "./shared/vendor/three/0.160.0/build/three.module.js",
+  "three/addons/": "./shared/vendor/three/0.160.0/examples/jsm/"
+}, "integrity": {
+  "./shared/vendor/three/0.160.0/build/three.module.js": "sha384-61S/Nu32S3E5+n+KpCOTb2eRYps6fVKm+9Gz1QBvSePFthb46f063Aa/qe/lykFZ",
+  "./shared/vendor/three/0.160.0/examples/jsm/controls/OrbitControls.js": "sha384-qlO/ZugKPxAQUAvTlQoo0QECzxJIJySZmCF/DHdb2Xn/hHndFwX/vfUAC9Hbk6LP",
+  "./shared/vendor/three/0.160.0/examples/jsm/exporters/STLExporter.js": "sha384-asFNg7wL3Pl1xb8Wnx91cfhJVpmwKWIfOBKZaXNqPDWTLajmNiNQWXd5sP71UzcR",
+  "./shared/vendor/three/0.160.0/examples/jsm/loaders/GLTFLoader.js": "sha384-oxY9vSeh7Mrt5WmhN8xfWoDRnmoW9krEiRBY7vJKaK90jMUidM0fhbUwcblpBgTu",
+  "./shared/vendor/three/0.160.0/examples/jsm/loaders/STLLoader.js": "sha384-iUykpV7CnAlHYQ2KS0JYVxQcsk6JdCjM1k3R0BuPqwd5p2g2A8HioqUrteJrWZKo",
+  "./shared/vendor/three/0.160.0/examples/jsm/utils/BufferGeometryUtils.js": "sha384-jHGXS4+FuVOBnZkNme2ury3Ccg5DWDLYK22xX/WGdZCZsjRM4J+3n6Qc4CXx1Hjf",
+  "./shared/vendor/pdfjs-dist/4.10.38/build/pdf.min.mjs": "sha384-+0ti2moQlmLN7WZHE2RHIf5lV8hHxhxEalN0il3YZceG26fUPyOkR0hp9daxk1i7",
+  "./shared/vendor/pdfjs-dist/4.10.38/build/pdf.worker.min.mjs": "sha384-ToeVvShCxKc6CEvhHeMt0Q8A06pSPDbAlngO9nokrDmh914gk/pYd0N7D0a4Lz2o"
 } }
 </script>
 <script src="js/logic.js"></script>
@@ -25,7 +35,9 @@
 <script src="js/toolbox.js"></script>
 <script src="js/room.js"></script>
 <script src="js/users.js"></script>
-<script src="js/firebase_config.js"></script>
+<script src="shared/config/firebase.js"></script>
+<script src="shared/config/libraries.js"></script>
+<script src="shared/core/signin.js"></script>
 </head>
 <body>
 <div id="start">

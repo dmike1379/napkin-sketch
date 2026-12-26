@@ -87,7 +87,6 @@ codeIn.addEventListener('keydown', e => { if (e.key === 'Enter' && !$('joinBtn')
 
 // the database and the sign-in: real Firebase or the test fakes. Loaded when the page opens, because the Google window may
 // only open straight from the tap (a browser blocks it after a wait).
-const SDK = 'https://www.gstatic.com/firebasejs/10.12.2/';
 let dbPromise = null;
 let auth = null;                                   // {onUser(fn), signIn(), signOut()} once loaded
 function addScript(src) {
@@ -110,30 +109,12 @@ function getDb() {
       return { db: window.__napkinFakeStore.client(), TS: N.FAKE_TS };
     });
   } else {
-    dbPromise = (window.firebase && window.firebase.database && window.firebase.auth ? Promise.resolve() :
-      addScript(SDK + 'firebase-app-compat.js').then(() => addScript(SDK + 'firebase-auth-compat.js')).then(() => addScript(SDK + 'firebase-database-compat.js')))
-      .then(() => {
-        const cfg = window.FAMILY_GAMES_FIREBASE;
-        if (!cfg) throw new Error('no config');
-        let app; try { app = firebase.app('cutesytown'); } catch (e) { app = firebase.initializeApp(cfg, 'cutesytown'); }   // the town's app name: one Google sign-in for every game on this site
-        auth = googleAuth(app.auth());
-        return { db: app.database(), TS: firebase.database.ServerValue.TIMESTAMP };
-      });
+    // the shared sign-in (shared/core/signin.js, from family-shared): our own checked Firebase copy and the town's 'cutesytown'
+    // app, so one Google sign-in works for every game on this site. A popup, never a redirect (see signin.js for why).
+    dbPromise = window.FamilySignin.load().then(r => { auth = r.auth; return { db: r.db, TS: r.TS }; });
   }
   dbPromise.catch(() => { dbPromise = null; });
   return dbPromise;
-}
-// Google sign-in in a popup window, on every device. Not the redirect way: the page is on github.io and Firebase's sign-in page is
-// on firebaseapp.com, and today's browsers do not let those two share storage, so a redirect comes back signed out.
-// The sign-in is remembered on the device (Firebase keeps it) until Sign out.
-function googleAuth(fa) {
-  const google = new firebase.auth.GoogleAuthProvider();
-  google.setCustomParameters({ prompt: 'select_account' });
-  return {
-    onUser: f => fa.onAuthStateChanged(u => f(u ? { uid: u.uid, email: u.email || '', name: u.displayName || '' } : null)),
-    signIn: () => fa.signInWithPopup(google),
-    signOut: () => fa.signOut()
-  };
 }
 function withTimeout(p, ms) { return Promise.race([p, new Promise((_, bad) => setTimeout(() => bad(new Error('timeout')), ms))]); }
 
@@ -253,7 +234,8 @@ function onGoogle(g) {
   google = g; user = null; userRec = null; histList = []; setFeatures({});
   prefsReady = false; clearTimeout(prefsTimer); pendingCam = null; myView = {}; $('reopen').hidden = true;
   $('history').hidden = true; $('recent').textContent = ''; hMsg(''); $('startMsg').textContent = '';
-  if (g) checkAccess(); else showHome('out');
+  // signed out with no internet: "Could not reach" and Try again, as before (the sign-in files now open offline from the saved copy)
+  if (g) checkAccess(); else showHome(navigator.onLine === false ? 'fail' : 'out');
 }
 const SIGNIN_ERR = {
   'auth/popup-closed-by-user': 'The Google window was closed. Tap to try again.',
@@ -273,7 +255,7 @@ $('gBtn').onclick = () => {
 };
 function startSignIn() {
   showHome('wait');
-  withTimeout(getDb(), 20000).then(() => { if (!auth.heard) { auth.heard = true; auth.onUser(onGoogle); } else if (google) checkAccess(); else showHome('out'); }, () => showHome('fail'));
+  withTimeout(getDb(), 20000).then(() => { if (!auth.heard) { auth.heard = true; auth.onUser(onGoogle); } else if (google) checkAccess(); else showHome(navigator.onLine === false ? 'fail' : 'out'); }, () => showHome('fail'));
 }
 function signOut(msg) { if (auth) auth.signOut().then(() => siMsg(msg || 'Signed out.'), () => siMsg('Could not sign out. Try again.', true)); }
 $('retryBtn').onclick = startSignIn;
@@ -1608,11 +1590,12 @@ document.addEventListener('pointerdown', e => { if (!e.target.closest('#status, 
 // background drawing: a photo, picture, PDF page or pasted screen grab under the sketch, to mark up
 // (shared with everyone; not erasable; zooms and pans with the sketch; Start over and Remove take it away)
 // =====================================================================
-const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/';   // pinned
+// the PDF reader: our own checked copy (family-shared vendor/), pinned; its folder comes from shared/config/libraries.js
+const PDFJS = () => new URL('../shared/' + window.FAMILY_LIBS['pdfjs-dist'].path + 'build/', import.meta.url).href;
 let pdfLib = null, pdfDoc = null;
 function getPdfLib() {
   if (!pdfLib) {
-    pdfLib = import(PDFJS + 'pdf.min.mjs').then(m => { m.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.mjs'; return m; });
+    pdfLib = Promise.resolve().then(PDFJS).then(base => import(base + 'pdf.min.mjs').then(m => { m.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.mjs'; return m; }));
     pdfLib.catch(() => { pdfLib = null; });
   }
   return pdfLib;
