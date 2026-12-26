@@ -36,6 +36,7 @@ function townUrl() {
   return (local ? new URL('../cutesy-town/', location.href).href : 'https://dmike1379.github.io/cutesy-town/') + '?back=' + back;
 }
 function backToTown() {
+  try { if (tabStore) tabStore.removeItem('napkin_town_visit'); } catch (e) { /* ignore */ }
   const u = townUrl();
   if (FAKE && window.__napkinNoNav) { window.__napkinWent = u; return; }   // tests: record, don't leave
   location.assign(u);                                                    // the room is left by the pagehide handler
@@ -48,6 +49,25 @@ if (FROM_TOWN) {
   cb.id = 'townChip'; cb.className = 'chip'; cb.type = 'button'; cb.textContent = '\u{1F3E0}'; cb.title = 'Back to town'; cb.setAttribute('aria-label', 'Back to town'); cb.onclick = backToTown;
   $('roomChip').before(cb);
 }
+// Kid mode (7ba, Mike 12/25): every room opened from the town is a kid's own Design Room. One private room per account
+// (napkin/people/<uid>/prefs/town_room, made with the normal Start path on the first visit), the first name only, a simple page
+// (the 2D sketch with pen, colors, eraser, Line, Rectangle, Circle, Polygon, Undo/Redo/Clear, and the chat; no 3D, no engineering
+// tools), and every visit LOOKS fresh: chat and sketch from before this visit are hidden, never deleted ("My older ideas" shows them).
+const KID = FROM_TOWN;
+const KID_VISIT_KEY = 'napkin_town_visit';
+let kidCut = null, kidOld = false, kidErr = '';
+if (KID) {
+  document.body.classList.add('kid');
+  const ob = document.createElement('button');
+  ob.id = 'kidOld'; ob.className = 'chip'; ob.type = 'button'; ob.hidden = true; ob.textContent = '\u{1F552} My older ideas';
+  ob.onclick = () => kidShowOld(!kidOld);
+  $('roomChip').before(ob);
+  const kg = document.createElement('button');
+  kg.id = 'kidGo'; kg.className = 'go big'; kg.type = 'button'; kg.textContent = 'Open my Design Room';
+  kg.onclick = () => goKidRoom();
+  $('newBtn').before(kg);
+  $('cin').placeholder = 'Tell Claude your idea...';
+}
 
 // =====================================================================
 // start screen: Google sign-in is required to Start or Join a room, and the person must be on Mike's list.
@@ -55,7 +75,7 @@ if (FROM_TOWN) {
 // =====================================================================
 const codeIn = $('code');
 let wantRoom = params.get('room') ? N.cleanCode(params.get('room')) : '';   // the room a link asked for (joined after sign-in)
-if (!N.validCode(wantRoom)) wantRoom = '';
+if (!N.validCode(wantRoom) || KID) wantRoom = '';   // kid mode: only her own room, whatever the link says
 if (wantRoom) codeIn.value = wantRoom;
 function refreshStart() {
   $('joinBtn').disabled = !user || !N.validCode(N.cleanCode(codeIn.value));
@@ -192,7 +212,7 @@ async function checkAccess() {
   showHome('wait');
   try {
     const { db } = await withTimeout(getDb(), 20000);
-    const p = await withTimeout(N.openPerson(db, g), 20000);
+    const p = await withTimeout(N.openPerson(db, KID ? Object.assign({}, g, { name: await kidName(db, g) }) : g), 20000);
     if (google !== g) return;      // signed out or switched meanwhile
     if (FAKE_FX.length) {   // tests and the LAN preview only: switch features on in the in-memory test database
       const fx = {}; FAKE_FX.forEach(k => { fx[k] = true; }); window.__napkinFakeStore.write([['napkin/people/' + p.key + '/fx', fx]]); p.rec.fx = fx;
@@ -200,11 +220,30 @@ async function checkAccess() {
     user = { key: p.key, name: p.name };
     showHome('in'); hMsg(p.created ? 'Welcome, ' + p.name + '.' : '');
     gotRecord(db, p.rec);
-    goWanted();
+    if (KID) goKidRoom(); else goWanted();
   } catch (e) {
     if (google !== g) return;
     if (N.isDenied(e)) notOnList(); else showHome('fail');
   }
+}
+// kid mode: the first name only. The town's own name for her (cutesy/names/<uid>, set by Mike) wins, else the first word of
+// the Google name. It becomes her Napkin name (the rules tie every chat line to it), so Claude sees only the first name too.
+async function kidName(db, g) {
+  let n = '';
+  try { const sn = await withTimeout(db.ref('cutesy/names/' + g.uid + '/n').once('value'), 6000); n = typeof sn.val() === 'string' ? sn.val() : ''; } catch (e) { /* not readable: the Google name */ }
+  return N.firstName(n) || N.firstName(g.name) || '';
+}
+// kid mode: her own room (the code saved in her record), made the first time or when it is gone
+async function goKidRoom() {
+  if (!user || room) return;
+  const code = userRec && userRec.prefs && userRec.prefs.town_room;
+  if (typeof code === 'string' && N.validCode(code)) {
+    codeIn.value = code; refreshStart();
+    if (await enter('join')) return;
+    if (kidErr !== 'noroom') return;
+  }
+  codeIn.value = '';
+  await enter('start');
 }
 function onGoogle(g) {
   if (g && google && g.uid === google.uid && user) return;   // the same person again (a token refresh)
@@ -289,12 +328,13 @@ function viewNow() {
   return N.viewPrefs(o);
 }
 function savePrefsSoon() {
+  if (KID) return;      // kid mode: her view settings are not saved (the grown-up page keeps its own)
   if (!user || !prefsReady || !historyOk) return;
   clearTimeout(prefsTimer); prefsTimer = setTimeout(flushPrefs, 2000);
 }
 function flushPrefs() {
   clearTimeout(prefsTimer);
-  if (!user || !prefsReady || !historyOk) return Promise.resolve(false);
+  if (KID || !user || !prefsReady || !historyOk) return Promise.resolve(false);
   const u = user, o = viewNow();
   if (!o.cam && myView.cam) o.cam = '';   // drop the old room's camera (an empty text = none; update would keep it otherwise)
   myView = Object.assign({}, myView, o);
@@ -304,9 +344,9 @@ function flushPrefs() {
 function applyPrefs(prefs) {
   const st = N.readPrefs(prefs);
   myView = N.viewPrefs(Object.assign({}, st));
-  if (st.split !== null) lay.split = st.split;
-  if (st.pip && !lay.three) { lay.pip = st.pip.on; lay.big = st.pip.big; lay.pipBox = st.pip.box; }
-  if (st.split !== null || st.pip) applyLayout();
+  if (st.split !== null && !KID) lay.split = st.split;
+  if (st.pip && !lay.three && !KID) { lay.pip = st.pip.on; lay.big = st.pip.big; lay.pipBox = st.pip.box; }
+  if ((st.split !== null || st.pip) && !KID) applyLayout();
   if (st.kb) { kb = Object.assign({ float: false, x: 0, y: 0, w: 420, h: 360 }, st.kb); kbApply(); try { if (store) store.setItem(KB_KEY, JSON.stringify(kb)); } catch (e) { /* ignore */ } }
   if (st.chat !== null) { chatOpen = st.chat; try { if (store) store.setItem(CHAT_KEY, chatOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } showChat(); }
   if (st.ftree !== null) { ftOpen = st.ftree; try { if (store) store.setItem(FT_KEY, ftOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } ftApply(); }
@@ -385,18 +425,27 @@ async function enter(mode) {
     const { db, TS } = await withTimeout(getDb(), 20000);
     const me = { id: N.deviceId(tabStore), name, uid: user.key };
     room = await withTimeout(N.openRoom(db, { mode, code: mode === 'join' ? codeIn.value : null, me, TS, onChange }), 20000);
+    if (KID) kidSetup(room);
     window.__napkinRoom = room;
+    if (KID && mode === 'start') {
+      const u = user; userRec = userRec || {}; userRec.prefs = Object.assign({}, userRec.prefs, { town_room: room.code });
+      N.savePrefs(db, u, { town_room: room.code }).catch(() => { /* next visit makes another */ });
+    }
     noteMine(room);
     try { const u = new URL(location.href); u.searchParams.set('room', room.code); history.replaceState(null, '', u); } catch (e) { /* ignore */ }
     $('start').hidden = true; $('app').hidden = false;
     $('roomCode').textContent = room.code;
-    setHalf(savedHalf(room.code)); curLayer = 0; histOpen(room);
+    setHalf(KID ? 'chat' : savedHalf(room.code)); curLayer = 0; histOpen(room);
     sizePad(); sizeView(); refreshAll(); camBack(); savePrefsSoon();
     status(room.canDraw() ? `Room ${room.code} is ready. Share the code. You have the pen: draw a shape (grid = ${N.gridSpec(unit).name}).`
       : `Joined room ${room.code}. ${room.penName() || 'Someone'} has the pen. Pinch or wheel to zoom; drag to look around.`);
     if (room.reclaimed) status('Welcome back: the pen is yours again.');   // the pen came back while joining
+    if (KID) status('Your Design Room! Draw your idea, or tell Claude about it in the chat.');
+    $('newBtn').disabled = false;
+    return true;
   } catch (e) {
     const m = String(e && e.message || e);
+    kidErr = m;
     $('startMsg').textContent =
       m === 'noroom' ? 'No room with that code. Check the letters.' :
       m === 'taken' ? 'Could not get a free code. Try again.' :
@@ -407,6 +456,46 @@ async function enter(mode) {
     refreshStart();
   }
   $('newBtn').disabled = false;
+  return false;
+}
+// ---------- kid mode: this visit's start, and the room seen through it ----------
+// A visit starts when she comes through the town's door (the town adds visit=<token>); a reload in the same visit keeps it.
+// Sketch times (t) are this device's clock; chat times (at) are the server's, so each has its own cut.
+function kidSetup(r) {
+  const v = String(params.get('visit') || '').slice(0, 24);
+  let c = null;
+  try { c = JSON.parse((tabStore && tabStore.getItem(KID_VISIT_KEY)) || 'null'); } catch (e) { c = null; }
+  if (!(c && v && c.v === v && c.room === r.code && c.uid === r.me.uid)) c = { v, room: r.code, uid: r.me.uid, t: Date.now(), s: r.serverNow() };
+  try { if (tabStore) tabStore.setItem(KID_VISIT_KEY, JSON.stringify(c)); } catch (e) { /* ignore */ }
+  kidCut = c; kidOld = false;
+  const isNew = x => kidOld || (+x.t || 0) >= kidCut.t;
+  const raw = {};
+  for (const f of ['strokeList', 'labelList', 'dimList', 'holeList', 'shapeList']) {
+    raw[f] = r[f];
+    r[f] = function () { return raw[f].apply(r, arguments).filter(x => x.k === 'Y' || isNew(x)); };   // layers stay
+  }
+  raw.chatList = r.chatList;
+  r.chatList = () => raw.chatList.call(r).filter(m => kidOld || (+m.at || 0) >= kidCut.s);
+  r.kidHidden = () => !kidOld && (raw.chatList.call(r).length > r.chatList().length ||
+    ['strokeList', 'labelList', 'shapeList'].some(f => raw[f].call(r).filter(x => x.k !== 'Y').length > r[f]().filter(x => x.k !== 'Y').length));
+  // Clear takes only what she sees (older ideas stay hidden, not deleted). Undo's "newest line" also sees only these lists.
+  r.clear = function () {
+    const d = r.dataNow(), m = {};
+    for (const p of ['s', 'l', 'dm', 'ho', 'sh']) for (const id in d[p] || {}) { const x = d[p][id]; if (x && x.k !== 'Y' && isNew(x)) m[p + '/' + id] = null; }
+    return r.commit('Clear', m, 's') ? r.sent : Promise.resolve();
+  };
+}
+function kidShowOld(on) {
+  kidOld = !!on;
+  if (!room) return;
+  snapCache = null; layersSeen = null; redraw(); showChat(); if (tb) tb.tick();
+  status(kidOld ? 'Here are your older ideas too. Tap "Hide older ideas" for a clean page again.' : 'A clean page again. Your older ideas are kept.');
+}
+function kidChip() {
+  const b = $('kidOld'); if (!b) return;
+  b.hidden = !room || !(kidOld || (room.kidHidden && room.kidHidden()));
+  b.textContent = kidOld ? '\u2728 Hide older ideas' : '\u{1F552} My older ideas';
+  b.setAttribute('aria-pressed', kidOld ? 'true' : 'false');
 }
 $('joinBtn').onclick = () => enter('join');
 $('leave').onclick = async () => {
@@ -2011,7 +2100,7 @@ function showChat() {
   }
   if (atEnd || !ol.dataset.seen) ol.scrollTop = ol.scrollHeight;   // stay at the newest line unless someone scrolled up
   ol.dataset.seen = list.length ? '1' : '';
-  markSay(); readNew(list);
+  markSay(); readNew(list); kidChip();
 }
 // answer buttons under a Claude message: each option sends itself as the reply; "Type your own" goes to the box.
 // Pen holder only; once someone answered, they stay greyed with the chosen one lit.
@@ -2040,8 +2129,8 @@ async function sendReply(text, answers, fromBox) {
   text = String(text || '').trim();
   if (!text) { status('Type a reply for Claude first.'); $('cin').focus(); return; }
   try {
-    const n = await room.featureRequest('ask', { feature: null, text, answers: answers || undefined });
-    if (fromBox) { $('cin').value = ''; replyAnswers = null; $('cin').placeholder = 'Reply to Claude...'; }
+    const n = await room.featureRequest('ask', { feature: null, text, answers: answers || undefined, town: KID && kidCut ? { since: kidCut.s, old: kidOld } : undefined });
+    if (fromBox) { $('cin').value = ''; replyAnswers = null; $('cin').placeholder = KID ? 'Tell Claude your idea...' : 'Reply to Claude...'; }
     status('Sent to Claude (request ' + n + ').');
   } catch (e) { status(cantSend(e, 'Could not send the reply.')); }
 }
@@ -2283,6 +2372,7 @@ const LAYOUT_KEY = 'napkin_layout';
 // win = {panel: {x, y, w, h (in #main px), tab: folded to a tab, e: the tab's edge, at: how far along it}}. All of it is this device's own.
 let lay = { split: 50, pip: false, big: 'left', pipBox: null, three: true, stage: '2d', win: {} };
 try { lay = Object.assign(lay, JSON.parse((store && store.getItem(LAYOUT_KEY)) || '{}')); } catch (e) { /* ignore */ }
+if (KID) lay = Object.assign({}, lay, { split: 58, pip: false, big: 'left', pipBox: null, three: false });
 const pipPane = () => lay.pip && !lay.three ? $(lay.big === 'left' ? 'right' : 'left') : null;
 // ---------- 3 equal panels: the sketch, the 3D view and the chat ----------
 const STAGES = ['3d', '2d', 'chat'], STAGE_NAME = { '3d': '3D', '2d': '2D', chat: 'Chat' }, paneEl = { '2d': $('left'), '3d': $('right'), chat: $('chatpane') };
@@ -2363,7 +2453,7 @@ function pipApply() {
   }
   for (const d of document.querySelectorAll('.pipdock')) d.hidden = !lay.pipBox;
 }
-function saveLayout() { try { if (store) store.setItem(LAYOUT_KEY, JSON.stringify(lay)); } catch (e) { /* ignore */ } savePrefsSoon(); }
+function saveLayout() { if (KID) return; try { if (store) store.setItem(LAYOUT_KEY, JSON.stringify(lay)); } catch (e) { /* ignore */ } savePrefsSoon(); }
 const pipPanel = {
   start: () => { if (!lay.pipBox) {   // pull it out where it is now
     const r = pipPane().getBoundingClientRect(), m = mainEl.getBoundingClientRect();
@@ -2468,7 +2558,7 @@ function histThumb(cv, data) {
 // the 2D drafting tools (draft.js) and the toolbox around them (toolbox.js)
 // =====================================================================
 draft = N.makeDraft({ room: () => room, v, opts, unit: () => unit, snapOn: () => snapOn, look, free, status, redraw, shapes, strokes, labels, dims, holes, gridSnap: gridAt, snapData, drawShape, drawLine, askText: o => tb.askText(o), options: () => { if (tb) tb.options(true); } });
-tb = N.makeToolbox({ host: $('left'), store: store || { getItem: () => null, setItem: () => {} }, opts, saveOpts, draft, status, redraw, run: runTool, on: toolNow, allowed: toolAllowed, access: () => { refreshPenButtons(); }, canDraw: () => !!(room && room.canDraw()), hasRoom: () => !!features.room, unit: () => unit, setUnit: u => setUnit(u), snapOn: () => snapOn,
+tb = N.makeToolbox({ kid: KID, host: $('left'), store: store || { getItem: () => null, setItem: () => {} }, opts, saveOpts, draft, status, redraw, run: runTool, on: toolNow, allowed: toolAllowed, access: () => { refreshPenButtons(); }, canDraw: () => !!(room && room.canDraw()), hasRoom: () => !!features.room, unit: () => unit, setUnit: u => setUnit(u), snapOn: () => snapOn,
   color: () => penColor, penInk: () => penInk, setColor, frozen: () => !!(room && room.frozen), clearOf: barClear,
   layers, curLayer: () => curLayer, useLayer: L => { curLayer = L; const y = layerOf(L); refreshPens(); tb.options(true); status('New lines go on "' + (y ? y.nm : 'Main') + '".'); },
   setLayer: (L, ch) => { const y = layers().find(x => x.L === L); if (!y || !y.id || !room.canDraw()) return; room.putShapes([Object.assign({ k: 'Y', p: [], L, nm: y.nm, c: y.c, h: y.h, lk: y.lk, id: y.id }, ch)], null, 'Layer'); if (curLayer === L && (ch.h || ch.lk)) curLayer = 0; redraw(); tb.options(true); },

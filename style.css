@@ -427,3 +427,12 @@ button.pen.go { border: 3px solid #2f7de1; background: #dcebff; box-shadow: 0 0 
 /* opened from Cutesy Town: the way back (js/app.js FROM_TOWN) */
 #start #townBack { display: block; margin: 0 0 12px; font-size: 20px; padding: 10px 16px; background: #f59ac6; color: #2b1e2a; font-weight: 700; border-radius: 10px; }
 button#townChip { background: #f59ac6; color: #2b1e2a; }
+
+/* Kid mode (rooms opened from Cutesy Town, 7ba): the sketch and the chat only. No 3D, no engineering tools or menus. */
+body.kid #roomChip, body.kid #penChip, body.kid .thick, body.kid #go, body.kid #freeze, body.kid #send, body.kid #unfreeze,
+body.kid #fileBtn, body.kid #viewBtn, body.kid #moreBtn, body.kid #half, body.kid #vcube, body.kid #fdock, body.kid #building,
+body.kid #stagebar, body.kid .wtab, body.kid #snap, body.kid #unit, body.kid #boxBtn, body.kid #sAll, body.kid #sEdit,
+body.kid #dimbar, body.kid #holebar, body.kid #viewtag, body.kid #view, body.kid #fprop, body.kid #ftree { display: none !important; }
+body.kid #home > :not(.hrow):not(#kidGo):not(#hmsg), body.kid #home .jrow { display: none !important; }
+body.kid #kidOld { font-weight: 600; }
+body.kid #kidOld[hidden] { display: none; }

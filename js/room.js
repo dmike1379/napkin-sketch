@@ -661,6 +661,8 @@
         if (kind === 'edit') body.changes = req.changes;
         if (req.surface) body.surface = req.surface;
         if (answers) body.answers = answers;
+        // a kid's own Design Room opened from Cutesy Town: the home PC's Claude talks kid-style there and never builds from chat
+        if (req.town && typeof req.town === 'object') body.town = { kid: true, since: +req.town.since || 0, old: !!req.town.old };
         if (req.unit) body.unit = req.unit === 'in' ? 'in' : 'mm';   // the panel's in | mm toggle (changes are in mm, each with its entered value)
         var line = { who: me.name, text: (kind === 'edit' ? req.summary || text : text).slice(0, 1000) || '(edit)', at: TS, k: kind, uid: me.uid };
         if (feature) line.feature = feature.id;

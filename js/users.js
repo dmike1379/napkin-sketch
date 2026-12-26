@@ -23,6 +23,11 @@
     var n = N.cleanName(displayName);
     return !n || /claude/i.test(n) ? 'Guest' : n;
   };
+  // kid mode (from Cutesy Town): the first word of a name only, letters (and ' -) kept, max 20; '' when there is none
+  N.firstName = function (txt) {
+    var w = (N.cleanName(txt).split(' ')[0] || '').replace(/[^A-Za-z\u00C0-\u024F'\-]/g, '').slice(0, 20);
+    return !w || /claude/i.test(w) ? '' : w;
+  };
   function isDenied(e) { return /permission|denied/i.test(String(e && (e.code || e.message) || e)); }
   N.isDenied = isDenied;
 

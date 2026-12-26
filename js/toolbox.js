@@ -35,6 +35,8 @@
     layers: ['Layers', 'View', '', '<path d="M12 3l10 5-10 5L2 8zM3 12.500l9 4.500 9-4.500M3 16.500l9 4.500 9-4.500"/>'], snaps: ['Snap settings', 'View', '', '<path d="M5 3v8a7 7 0 0 0 14 0V3h-5v8a2 2 0 0 1-4 0V3zM5 7h5M14 7h5"/>'], hist: ['History', 'View', '', '<path d="M3 12a9 9 0 1 0 3-6.700L3 8M3 3v5h5M12 7v5l4 2"/>'], fitAll: ['Fit the drawing', 'View', '', '<path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5"/><rect x="8" y="8" width="8" height="8"/>']
   };
   const FIXED = ['undo', 'redo', 'snap', 'unit', 'boxBtn', 'clearHold'];
+  // kid mode (rooms opened from Cutesy Town): only these, always, in this order; no editor, no full list
+  N.KID_TOOLS = ['black', 'shLine', 'shRect', 'shCircle', 'polygon', 'erase'];
   N.TOOL_INFO = T;
 
   N.makeToolbox = function (A) {
@@ -42,7 +44,7 @@
     const load = (k, d) => { try { return Object.assign(d, JSON.parse(A.store.getItem(k) || '{}')); } catch (e) { return d; } }, save = (k, v) => { try { A.store.setItem(k, typeof v === 'string' ? v : JSON.stringify(v)); } catch (e) { /* ignore */ } };
     const BOX = 'napkin_box', DOCK = 'napkin_docks', text = (() => { try { return A.store.getItem(BOX); } catch (e) { return null; } })();
     let box = N.readBox(text, ALL, A.unit()), touched = (() => { try { return Object.keys((JSON.parse(text) || {}).lists || {}); } catch (e) { return []; } })();
-    const list = () => { const L = box.lists[box.cur].filter(id => id !== 'roomTool' || A.hasRoom()); if (A.hasRoom() && !touched.includes(box.cur) && !L.includes('roomTool')) L.splice(Math.max(0, L.indexOf('hole') + 1), 0, 'roomTool'); return L; };
+    const list = () => { if (A.kid) return N.KID_TOOLS.slice(); const L = box.lists[box.cur].filter(id => id !== 'roomTool' || A.hasRoom()); if (A.hasRoom() && !touched.includes(box.cur) && !L.includes('roomTool')) L.splice(Math.max(0, L.indexOf('hole') + 1), 0, 'roomTool'); return L; };
     const keepBox = () => { const o = {}; touched.forEach(k => { o[k] = box.lists[k]; }); save(BOX, { cur: box.cur, lists: o }); };
     const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; if (tag === 'button') e.type = 'button'; return e; };
     const tip = id => T[id][0] + (T[id][4] ? ': ' + T[id][4] : A.draft.hint(id) ? ': ' + A.draft.hint(id).replace(/^[^:]*: /, '') : '') + (T[id][2] ? ' (' + T[id][2].toUpperCase() + ')' : '');
@@ -139,6 +141,7 @@
     let held = false, lift = null; addEventListener('pointerup', e => { if (held) { held = false; lift = { x: e.clientX, y: e.clientY, t: performance.now() }; } }, true); addEventListener('pointercancel', () => { held = false; }, true);
     sbox.addEventListener('click', e => { if (held || (lift && performance.now() - lift.t < 400 && Math.hypot(e.clientX - lift.x, e.clientY - lift.y) < 12)) { e.stopPropagation(); e.preventDefault(); } }, true);
     function openBox(x, y, whole, hold) {
+      if (A.kid) whole = false;
       if (!A.canDraw()) return; if (hold) held = true; full = !!whole; spot = { x, y }; sbox.innerHTML = '';
       const g = el('div', 'sgrid');
       if (!full) list().filter(A.allowed).forEach(id => g.append(pick(id)));
@@ -161,6 +164,7 @@
     let chosen = null;
     function setList(L) { box.lists[box.cur] = L; if (!touched.includes(box.cur)) touched.push(box.cur); keepBox(); fill(); editor(true); }
     function editor(again) {
+      if (A.kid) return;
       const at = again ? body.scrollTop : 0, B = openSheet('edit', 'Your toolbox'), L = list();
       const tabs = el('div', 'etabs'); Object.keys(N.LAYOUTS).forEach(k => { const b = el('button', k === box.cur ? 'go' : '', N.LAYOUTS[k].name); b.dataset.lay = k; b.onclick = () => { chosen = null; setLayout(k); editor(); }; tabs.append(b); }); B.append(tabs);
       B.append(el('p', 'ehelp', 'Tap a tool in your box, then move or remove it. Drag works too. Tap a tool below to add it.'));
@@ -248,7 +252,7 @@
       b.addEventListener('pointerdown', e => { if (b.disabled) return; e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ } b.classList.add('arm'); t = setTimeout(() => { t = 0; b.classList.remove('arm'); A.clear(); }, 900); }); b.addEventListener('pointerup', stop); b.addEventListener('pointercancel', stop); }
 
     fill();
-    return { refresh, options, layout: () => { layout(); layout(); }, fill, openBox, closeBox, editor, snapSheet, layerSheet, histSheet, closeSheet, askText, setLayout, sheet: () => sheet.hidden ? '' : sheetKind, isOpen: () => !sbox.hidden, list, cur: () => box.cur, dock: () => JSON.parse(JSON.stringify(dock)), byKey: k => ALL.find(id => T[id][2] === k && (id !== 'roomTool' || A.hasRoom())) || null,
+    return { refresh, options, layout: () => { layout(); layout(); }, fill, openBox, closeBox, editor, snapSheet, layerSheet, histSheet, closeSheet, askText, setLayout, sheet: () => sheet.hidden ? '' : sheetKind, isOpen: () => !sbox.hidden, list, cur: () => box.cur, dock: () => JSON.parse(JSON.stringify(dock)), byKey: k => (A.kid ? N.KID_TOOLS : ALL).find(id => T[id][2] === k && (id !== 'roomTool' || A.hasRoom())) || null,
       state: () => ({ tbx: { shut: dock.tbx.shut, e: dock.tbx.e }, opt: { shown: !$('topt').hidden, e: dock.opt.e } }), tick: () => { if (sheetKind === 'layers') layerSheet(); } };
   };
   void FIXED;
