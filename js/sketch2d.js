@@ -517,6 +517,34 @@
     s.p.forEach((c, i) => w(c, rep(i), i, isLin(s) || (s.k === 'P' && !s.z && (i === 0 || i === s.p.length - 1))));
     return H;
   };
+  // ---------- push handles (Drag ends): a dot in the middle of each straight side, and one in the middle of a closed shape ----------
+  // A side dot moves that side along ONE axis only, across the side (its normal), both of its ends together, length kept; the
+  // sides next to it in the same shape stretch to follow. The center dot moves the whole shape freely. Only whole closed shapes
+  // (rectangle, turned rectangle, polygon, closed polyline) get a center dot: once trimmed, broken or exploded they are open
+  // pieces and plain lines, each line with its own side dot. A circle and a polygon already have a center handle (N.handles).
+  // Each: { p, mid: 'side' | 'center', moves: [the corners that move, as they are now], shift(q) -> [dx, dy], set(q) -> the new shape }
+  const sideOf = (s, V, i, rebuild) => {
+    const a = V[i], b = V[(i + 1) % V.length], m = mid(a, b), u = unit(a, b), n = [-u[1], u[0]];
+    const shift = q => { const k = dot(sub(q, m), n); return [n[0] * k, n[1] * k]; };
+    return { p: m, mid: 'side', n, moves: [a, b], shift, set: q => { const d = shift(q), W = V.map((v, j) => j === i || j === (i + 1) % V.length ? add(v, d) : v); return rebuild(W); } };
+  };
+  N.pushHandles = function (s) {
+    const H = [];
+    if (!isDraw(s) || !Array.isArray(s.p)) return H;
+    if (isLin(s)) { if (dist(s.p[0], s.p[1]) > EPS) H.push(sideOf(s, s.p, 0, W => Object.assign({}, s, { p: [W[0], W[1]] }))); return H; }
+    let V = null, rebuild = null;
+    if (s.k === 'r') { V = N.corners4(s); rebuild = W => Object.assign({}, s, { p: [W[0], W[2]] }); }
+    else if (s.k === 'q') { V = N.corners4(s); rebuild = W => Object.assign({}, s, { p: [W[0], W[1], W[2]] }); }
+    else if (s.k === 'g') { V = N.polyPts(s); rebuild = W => { const o = Object.assign({}, s, { k: 'P', z: 1, p: W }); delete o.n; return o; }; }   // one side out: no longer regular
+    else if (s.k === 'P' && s.z) { V = s.p; rebuild = W => Object.assign({}, s, { p: W }); }
+    if (!V) return H;
+    V.forEach((v, i) => { if (dist(v, V[(i + 1) % V.length]) > EPS) H.push(sideOf(s, V, i, rebuild)); });
+    if (s.k !== 'g') {   // the polygon's own center handle already moves it
+      const c = V.reduce((o, v) => [o[0] + v[0] / V.length, o[1] + v[1] / V.length], [0, 0]), shift = q => sub(q, c);
+      H.push({ p: c, mid: 'center', moves: V.slice(), shift, set: q => { const d = shift(q); return N.mapShape(s, N.xfMove(d[0], d[1])); } });
+    }
+    return H;
+  };
   // a freehand line pulled by one end: the far end stays, the rest follows
   N.pullStroke = function (pts, last, q) {
     const n = pts.length - 1, L = [0]; for (let i = 1; i <= n; i++) L.push(L[i - 1] + dist(pts[i - 1], pts[i]));

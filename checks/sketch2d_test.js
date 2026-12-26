@@ -5,7 +5,7 @@ const N = require('../js/logic.js'); require('../js/fakedb.js'); require('../js/
 let pass = 0; const bad = [];
 const check = (ok, m) => { console.log((ok ? '  PASS ' : '  FAIL ') + m); if (ok) pass++; else bad.push(m); };
 const near = (a, b, t) => Math.abs(a - b) <= (t || 0.01), pn = (p, q, t) => near(p[0], q[0], t) && near(p[1], q[1], t);
-const ok = s => N.shapeOk(s), d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const ok = s => N.shapeOk(s), d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]), add2 = (a, b, k) => [a[0] + b[0] * k, a[1] + b[1] * k];
 const L = (x1, y1, x2, y2, o) => ok(Object.assign({ k: 'l', p: [[x1, y1], [x2, y2]] }, o || {}));
 
 console.log('1. records: every kind goes to the database and comes back');
@@ -125,5 +125,29 @@ check(!N.loopOf(ok(Object.assign({ k: 'g', cn: 1 }, samples.g))) && N.loopOf(ok(
   console.log('10. the toolbox lists');
   const all = N.LAYOUTS.mm.tools.concat(['offset', 'notes', 'pline', 'arcC', 'roomTool', 'extend']); let q = N.readBox('garbage', all, 'in'); check(q.cur === 'in' && q.lists.my.length && q.lists.ft.includes('pline'), 'bad text: the presets, on the unit the device uses');
   q = N.readBox(JSON.stringify({ cur: 'ft', lists: { ft: ['dim', 'dim', 'nope', 'offset'] } }), all); check(q.cur === 'ft' && q.lists.ft.join() === 'dim,offset' && q.lists.mm.length === N.LAYOUTS.mm.tools.length, 'a saved list: repeats and unknown tools go; the others keep their presets'); check(N.moveTool(['a', 'b', 'c'], 'c', 0).join() === 'c,a,b' && N.edgeOf({ x: 4, y: 90, w: 50, h: 50 }, 400, 300) === 'l' && N.edgeOf({ x: 100, y: 90, w: 50, h: 50 }, 400, 300) === '', 'reorder; edges');
+  console.log('11. push handles (Drag ends): side dots and center dots');
+  { const PH = x => N.pushHandles(ok(x)), side = (H, i) => H.filter(h => h.mid === 'side')[i], ctr = H => H.find(h => h.mid === 'center');
+    let H = PH({ k: 'l', p: [[0, 0], [100, 0]] }); check(H.length === 1 && pn(H[0].p, [50, 0]) && !ctr(H), 'a straight line: one dot in its middle, no center dot');
+    let m = H[0].set([80, 40]); check(pn(m.p[0], [0, 40]) && pn(m.p[1], [100, 40]), 'a level line moves only up or down (a sideways pull does nothing), length kept');
+    H = PH({ k: 'l', p: [[0, 0], [0, 100]] }); m = H[0].set([-30, 90]); check(pn(m.p[0], [-30, 0]) && pn(m.p[1], [-30, 100]), 'an upright line moves only left or right');
+    H = PH({ k: 'l', p: [[0, 0], [60, 80]] }); m = H[0].set([30 + 80, 40 - 60]); const sh = H[0].shift([30 + 80, 40 - 60]);
+    check(near(d(m.p[0], m.p[1]), 100) && near(sh[0] * 60 + sh[1] * 80, 0) && near(Math.hypot(sh[0], sh[1]), 100), 'an angled line moves along its normal only, length kept');
+    H = PH({ k: 'C', p: [[0, 0], [0, 90]], f: 'c' }); check(H.length === 1, 'a construction line has its middle dot too');
+    H = PH({ k: 'r', p: [[0, 0], [100, 60]] }); check(H.filter(h => h.mid === 'side').length === 4 && ctr(H) && pn(ctr(H).p, [50, 30]), 'a rectangle: 4 side dots and a center dot');
+    m = ok(side(H, 1).set([140, 10])); check(m && m.k === 'r' && near(Math.max(m.p[0][0], m.p[1][0]), 140) && near(Math.min(m.p[0][0], m.p[1][0]), 0) && near(Math.abs(m.p[1][1] - m.p[0][1]), 60), 'push the right side out: the rectangle gets wider, height kept');
+    m = ok(side(H, 0).set([50, 20])); check(m && near(Math.min(m.p[0][1], m.p[1][1]), 20) && near(Math.max(m.p[0][1], m.p[1][1]), 60), 'push the top side in: the rectangle gets shorter');
+    m = ok(ctr(H).set([70, 45])); check(m && m.k === 'r' && pn(N.corners4(m)[0], [20, 15]) && near(Math.abs(m.p[1][0] - m.p[0][0]), 100), 'the center dot moves the whole rectangle freely');
+    const q = ok({ k: 'q', p: [[0, 0], [60, 80], [-40, 110]] }), Cq = N.corners4(q); H = N.pushHandles(q); const sq = side(H, 0), mq = ok(sq.set(add2(sq.p, sq.n, 25)));
+    check(mq && mq.k === 'q' && pn(N.corners4(mq)[0], add2(Cq[0], sq.n, 25)) && pn(N.corners4(mq)[1], add2(Cq[1], sq.n, 25)) && pn(N.corners4(mq)[2], Cq[2]) && pn(N.corners4(mq)[3], Cq[3]), 'a turned rectangle: one side moves along its normal, the other 2 corners stay');
+    for (const k of [1, 2, 3]) { const sk = side(H, k), mk = ok(sk.set(add2(sk.p, sk.n, -15))), C2 = mk && N.corners4(mk);
+      check(mk && mk.k === 'q' && [0, 1, 2, 3].every(j => pn(C2[j], j === k || j === (k + 1) % 4 ? add2(Cq[j], sk.n, -15) : Cq[j])), 'turned rectangle side ' + k + ': only its 2 corners move, along the normal'); }
+    const tri = ok({ k: 'P', p: [[0, 0], [100, 0], [50, 80]], z: 1 }); H = N.pushHandles(tri); m = ok(side(H, 0).set([50, -20]));
+    check(H.filter(h => h.mid === 'side').length === 3 && m && pn(m.p[0], [0, -20]) && pn(m.p[1], [100, -20]) && pn(m.p[2], [50, 80]) && m.z, 'a closed triangle: push its base out, the 2 sides next to it stretch');
+    check(ctr(H) && pn(ctr(H).p, [50, 80 / 3]), 'a closed shape has a center dot in its middle');
+    const g = ok({ k: 'g', p: [[0, 0], [50, 0]], n: 6 }); H = N.pushHandles(g); m = ok(side(H, 0).set(add2(side(H, 0).p, side(H, 0).n, 10)));
+    check(H.filter(h => h.mid === 'side').length === 6 && !ctr(H) && m && m.k === 'P' && m.z && m.p.length === 6, 'a polygon: 6 side dots (its center handle already moves it); a pushed side makes a closed polyline');
+    check(!ctr(N.pushHandles(ok({ k: 'P', p: [[0, 0], [100, 0], [100, 60], [0, 60]] }))), 'an open polyline (a trimmed rectangle) has no center dot');
+    const ex = N.explodeShape(ok({ k: 'r', p: [[0, 0], [100, 60]] })); check(Array.isArray(ex) && ex.length === 4 && ex.every(x => { const h = N.pushHandles(ok(x)); return h.length === 1 && h[0].mid === 'side'; }), 'an exploded rectangle: 4 plain lines, each with its own middle dot, no center');
+    check(N.pushHandles(ok({ k: 'c', p: [[0, 0], [40, 0]] })).length === 0 && N.handles(ok({ k: 'c', p: [[0, 0], [40, 0]] })).length === 5, 'a circle keeps its own center handle (no extra dots)'); }
   console.log(`${pass} PASS, ${bad.length} FAIL`); console.log(bad.length ? 'FAILED ' + bad.length : 'ALL PASSED'); console.log('DONE'); process.exit(bad.length ? 1 : 0);
 })();

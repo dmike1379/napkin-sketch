@@ -1309,6 +1309,7 @@ function paintDimDraft() {
 // the keypad types the size of one dimension (OK saves it; Close leaves it as it is)
 function openDimEdit(id) {
   if (!room || !room.canDraw() || !room.dims[id]) return;
+  if (optEdit) closeOptEdit(true);
   if (dimEdit && dimEdit !== id && typed.trim() && room.dims[dimEdit]) { try { room.setDimValue(dimEdit, typed, unit); } catch (err) { /* lost the pen */ } }   // keep a value typed but not yet OK'd
   dimEdit = id; typed = room.dims[id].v || '';
   { const d = room.dims[id], L = N.parseLength(typed, d.u);   // typed in the other unit: shown converted
@@ -1388,10 +1389,29 @@ function holeTap(p) {
 // depth: the keypad types it (empty = THRU)
 function openHoleDepth() {
   if (!room || !room.canDraw()) return;
+  if (optEdit) closeOptEdit(true);
   holeDepth = true; typed = holeSet.d || ''; showTyped(); keyset = NUM; buildKeys();
   $('keys').hidden = false; $('kok').hidden = false;
   $('khint').textContent = 'Type the hole depth in mm, then OK. Empty = THRU.';
   status('Type the hole depth in mm (holes are metric), then OK. Leave it empty for THRU.'); refreshHoleBar();
+}
+// N-93: a number in the tool options strip (Fillet radius, Offset, Text height ...), typed on this keypad, so a finger never
+// opens the device's own keyboard over the drawing. Each key sets the option at once (the preview follows); OK keeps it,
+// Close puts back what was there. A length is typed in the in | mm unit shown (or with its own " or mm).
+let optEdit = null;   // {label, len, value, type(v), cancel(), keep: what the keypad held before} while it types a tool option
+function openOptEdit(o) {   // keep: only the Text tool's words come back afterwards
+  if (optEdit) closeOptEdit(true);
+  if (dimEdit) closeDimEdit();
+  if (holeDepth) closeHoleDepth(false);
+  if (labelEdit) closeLabelEdit();
+  optEdit = Object.assign({ keep: typing ? typed : '', set: keyset }, o); typed = String(o.value || ''); showTyped(); keyset = NUM; buildKeys();
+  $('keys').hidden = false; $('kok').hidden = false; $('keys').classList.add('top');
+  $('khint').textContent = o.label + (o.len ? ' (' + N.unitName(unit) + ')' : '') + ': type it, then OK.';
+}
+function closeOptEdit(save) {
+  const o = optEdit; optEdit = null; $('keys').classList.remove('top');
+  if (o && !save) o.cancel();
+  typed = o ? o.keep : ''; keyset = o ? o.set : keyset; buildKeys(); showTyped(); closeKeysFor();
 }
 function closeKeysFor() {
   if (!typing) $('keys').hidden = true;
@@ -1408,6 +1428,7 @@ function openLabelEdit(id) {
   if (!room || !room.canDraw()) return;
   const L = room.labelList(layer()).find(x => x.id === id);
   if (!L) return;
+  if (optEdit) closeOptEdit(true);
   if (dimEdit) closeDimEdit();
   labelEdit = { id, layer: layer() }; typed = L.text; showTyped(); keyset = ABC; buildKeys();
   $('keys').hidden = false; $('kok').hidden = false; $('kdel').hidden = false;
@@ -1443,14 +1464,15 @@ function buildKeys() {
     return `<button data-k="${t.replace(/"/g, '&quot;')}" style="grid-column: span ${n}"${t === 'ABC' || t === '123' ? ' class="kswitch"' : ''}>${t}</button>`; }).join('');
   kbFit();
 }
-function showTyped() { $('kshow').textContent = (typed || ' ') + (holeDepth && /^\d*\.?\d+$/.test(typed) ? ' mm' : ''); }   // hole depth: a bare number is mm
+function showTyped() { $('kshow').textContent = (typed || ' ') + (holeDepth && /^\d*\.?\d+$/.test(typed) ? ' mm' : optEdit && optEdit.len && /^\d*\.?\d+$/.test(typed) ? ' ' + N.unitName(unit) : ''); }   // hole depth: a bare number is mm; a tool length: the unit shown
 function key(k) {
-  if (k === 'close') return labelEdit ? closeLabelEdit() : holeDepth ? closeHoleDepth(false) : dimEdit ? closeDimEdit() : setMode('draw');
-  if (k === 'ok') return labelEdit ? applyLabelEdit() : holeDepth ? closeHoleDepth(true) : dimEdit ? applyDimValue() : applyScale();
+  if (k === 'close') return optEdit ? closeOptEdit(false) : labelEdit ? closeLabelEdit() : holeDepth ? closeHoleDepth(false) : dimEdit ? closeDimEdit() : setMode('draw');
+  if (k === 'ok') return optEdit ? closeOptEdit(true) : labelEdit ? applyLabelEdit() : holeDepth ? closeHoleDepth(true) : dimEdit ? applyDimValue() : applyScale();
   if (k === 'ABC') { keyset = ABC; return buildKeys(); }
   if (k === '123') { keyset = NUM; return buildKeys(); }
   if (k === '⌫') typed = typed.slice(0, -1); else if (typed.length < 40) typed += k === 'space' ? ' ' : k;
   showTyped();
+  if (optEdit) optEdit.type(typed);   // the tool option follows each key
   if (labelEdit) redraw();   // the label shows the new text as it is typed
 }
 $('keys').addEventListener('click', e => { const b = e.target.closest('button'); if (b && b.dataset.k) key(b.dataset.k); });
@@ -1517,10 +1539,10 @@ kbApply();
 addEventListener('keydown', e => {
   const scaleKeys = scaling && scaling.pts.length === 2;
   const ae = document.activeElement;
-  if (!(typing || scaleKeys || dimEdit || labelEdit || holeDepth) || (ae && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName))) return;
+  if (!(typing || scaleKeys || dimEdit || labelEdit || holeDepth || optEdit) || (ae && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName))) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;   // Ctrl+V and other shortcuts are not typing
-  if (e.key === 'Enter' && (labelEdit || holeDepth)) { key('ok'); e.preventDefault(); }
-  else if (e.key === 'Escape' && (labelEdit || holeDepth)) key('close');
+  if (e.key === 'Enter' && (optEdit || labelEdit || holeDepth)) { key('ok'); e.preventDefault(); }
+  else if (e.key === 'Escape' && (optEdit || labelEdit || holeDepth)) key('close');
   else if (e.key === 'Enter' && dimEdit) { applyDimValue(); e.preventDefault(); }
   else if (e.key === 'Enter' && scaleKeys) { applyScale(); e.preventDefault(); }
   else if (e.key === 'Backspace') { key('⌫'); e.preventDefault(); }
@@ -2561,7 +2583,7 @@ function histThumb(cv, data) {
 // the 2D drafting tools (draft.js) and the toolbox around them (toolbox.js)
 // =====================================================================
 draft = N.makeDraft({ room: () => room, v, opts, unit: () => unit, snapOn: () => snapOn, look, free, status, redraw, shapes, strokes, labels, dims, holes, gridSnap: gridAt, snapData, drawShape, drawLine, askText: o => tb.askText(o), options: () => { if (tb) tb.options(true); } });
-tb = N.makeToolbox({ kid: KID, host: $('left'), store: store || { getItem: () => null, setItem: () => {} }, opts, saveOpts, draft, status, redraw, run: runTool, on: toolNow, allowed: toolAllowed, access: () => { refreshPenButtons(); }, canDraw: () => !!(room && room.canDraw()), hasRoom: () => !!features.room, unit: () => unit, setUnit: u => setUnit(u), snapOn: () => snapOn,
+tb = N.makeToolbox({ numPad: o => openOptEdit(o), numPadDone: () => { if (optEdit) closeOptEdit(true); }, kid: KID, host: $('left'), store: store || { getItem: () => null, setItem: () => {} }, opts, saveOpts, draft, status, redraw, run: runTool, on: toolNow, allowed: toolAllowed, access: () => { refreshPenButtons(); }, canDraw: () => !!(room && room.canDraw()), hasRoom: () => !!features.room, unit: () => unit, setUnit: u => setUnit(u), snapOn: () => snapOn,
   color: () => penColor, penInk: () => penInk, setColor, frozen: () => !!(room && room.frozen), clearOf: barClear,
   layers, curLayer: () => curLayer, useLayer: L => { curLayer = L; const y = layerOf(L); refreshPens(); tb.options(true); status('New lines go on "' + (y ? y.nm : 'Main') + '".'); },
   setLayer: (L, ch) => { const y = layers().find(x => x.L === L); if (!y || !y.id || !room.canDraw()) return; room.putShapes([Object.assign({ k: 'Y', p: [], L, nm: y.nm, c: y.c, h: y.h, lk: y.lk, id: y.id }, ch)], null, 'Layer'); if (curLayer === L && (ch.h || ch.lk)) curLayer = 0; redraw(); tb.options(true); },

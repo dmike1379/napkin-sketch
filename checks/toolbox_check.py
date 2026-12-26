@@ -74,6 +74,11 @@ TOOLS = [
     ('patC', {'count': 6, 'total': 360}, [{'k': 'c', 'p': [[260, 160], [270, 160]]}, {'k': 'p', 'p': [[200, 160]]}], ['270,160', '200,160'], "S.length==7 && S.filter(s=>s.k=='c').every(s=>n(d(s.p[0],[200,160]),60,0.01))"),
     ('grab', {}, [{'k': 'l', 'p': [[80, 160], [200, 160]]}, V2], ['200,160>238,82'], "S.some(s=>n(s.p[1][0],240,0.01)&&n(s.p[1][1],80,0.01)&&n(s.p[0][0],80))"),
     ('grab', {}, [{'k': 'l', 'p': [[80, 100], [200, 160]]}, {'k': 'l', 'p': [[200, 160], [300, 100]]}], ['200,160>200,220'], "S.every(s=>s.p.some(q=>n(q[0],200)&&n(q[1],220)))"),
+    # N-94: the middle dot of a line pushes it across (one axis), the joined line stretches; a rectangle side; a center dot
+    ('grab', {}, [{'k': 'l', 'p': [[80, 160], [240, 160]]}, {'k': 'l', 'p': [[240, 160], [240, 260]]}], ['160,160>178,100'], "S.some(s=>s.k=='l'&&n(s.p[0][1],100)&&n(s.p[1][1],100)&&n(s.p[0][0],80)&&n(s.p[1][0],240)) && S.some(s=>n(s.p[0][0],240)&&n(s.p[1][0],240)&&n(Math.min(s.p[0][1],s.p[1][1]),100)&&n(Math.max(s.p[0][1],s.p[1][1]),260))"),
+    ('grab', {}, [R1], ['260,160>300,172'], "S.length==1&&S[0].k=='r'&&n(Math.max(S[0].p[0][0],S[0].p[1][0]),300)&&n(Math.min(S[0].p[0][0],S[0].p[1][0]),100)&&n(Math.abs(S[0].p[1][1]-S[0].p[0][1]),120)"),
+    ('grab', {}, [R1, {'k': 'l', 'p': [[260, 220], [320, 280]]}], ['180,160>220,200'], "S.some(s=>s.k=='r'&&n(Math.min(s.p[0][0],s.p[1][0]),140)) && S.some(s=>s.k=='l'&&s.p.some(q=>n(q[0],300)&&n(q[1],260))&&s.p.some(q=>n(q[0],320)&&n(q[1],280)))"),
+    ('grab', {}, [R1], ['180,160>220,200'], "S.length==1&&S[0].k=='r'&&n(Math.min(S[0].p[0][0],S[0].p[1][0]),140)&&n(Math.min(S[0].p[0][1],S[0].p[1][1]),140)&&n(Math.abs(S[0].p[1][0]-S[0].p[0][0]),160)"),
     ('select', {}, [L1, C1], ['60,60>320,260', '200,160>220,200'], "S.length==2 && n(S[0].p[0][1],200) && n(S[1].p[0][1],200)"),
     ('del', {}, [L1, C1], ['100,160'], "S.length==1 && S[0].k=='c'"),
     ('rel', {'rel': 'h'}, [{'k': 'l', 'p': [[80, 160], [280, 190]]}], ['180,175'], "S.some(s=>s.k=='R'&&s.r=='h') && n(S.find(s=>s.k=='l').p[0][1],S.find(s=>s.k=='l').p[1][1],0.01)"),
@@ -259,12 +264,42 @@ def panels(d):
     g.click('#viewBtn'); g.click('#three'); d.check(ev('NAPKIN_DEBUG.stage()') is None and g.is_visible('#divider') and vis('#left') and vis('#right'), 'View: Split view is still there'); d.shot('24_split'); g.click('#viewBtn'); g.click('#three'); d.check(st() == '3d', 'and 3 panels again'); d.tap_el('#stagebar [data-st="2d"]')
 
 
+def optkeys(d):
+    g, ev = d.g, d.ev; ev("NAPKIN_DEBUG.tb().setLayout('mm', true)"); ev("NAPKIN_DEBUG.opts().fillet = ''")
+    d.pick('fillet'); i = '#toptGen input[data-o="fillet"]'
+    if not ev('document.getElementById("topt").hidden === false'): ev('NAPKIN_DEBUG.tb().options(true)')
+    d.check(ev('document.querySelector(\'%s\').inputMode' % i) == 'none', 'option numbers never ask for the device keyboard (inputmode none)')
+    if d.touch:
+        d.tap_el(i); g.wait_for_timeout(150); d.shot('opt_keypad')
+        r = ev("(() => { const b = document.querySelector('#kpad [data-k=\"5\"]').getBoundingClientRect(), e = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2); return !!(e && e.closest('#keys')); })()")
+        d.check(r, 'the keypad is on top (not under the Tools window)')
+        d.check(g.is_visible('#keys') and g.is_visible('#kok') and ev('document.activeElement.tagName') != 'INPUT', 'a finger on Fillet radius opens Napkin\'s keypad, not the device keyboard')
+        for k in ('2', '.', '5'): d.tap_el('#kpad [data-k="%s"]' % k)
+        d.check(abs((ev('NAPKIN_DEBUG.opts().fillet') or 0) - 2.5) < 1e-6 and g.input_value(i) == '2.5', 'each key sets the radius at once (2.5 mm) [%r %r %r]' % (ev('NAPKIN_DEBUG.opts().fillet'), g.input_value(i), ev("document.getElementById('kshow').textContent")))
+        d.tap_el('#kok'); d.check(g.is_hidden('#keys') and abs(ev('NAPKIN_DEBUG.opts().fillet') - 2.5) < 1e-6, 'OK keeps it and closes the keypad')
+        d.tap_el(i); d.tap_el('#kpad [data-k="9"]'); d.check(abs(ev('NAPKIN_DEBUG.opts().fillet') - 2.59) < 1e-6, 'it opens with the value there, and adds to it [%r %r %r]' % (ev('NAPKIN_DEBUG.opts().fillet'), g.is_visible('#keys'), ev("document.getElementById('kshow').textContent"))); ev("document.querySelector('#keys [data-k=\"close\"]').click()")
+        d.check(abs(ev('NAPKIN_DEBUG.opts().fillet') - 2.5) < 1e-6 and g.is_hidden('#keys'), 'Close puts back what was there')
+        d.tap_el(i); d.tap_el('#kpad [data-k="7"]'); ev("document.getElementById('unit').click()"); g.wait_for_timeout(100)
+        d.check(g.is_hidden('#keys') and abs(ev('NAPKIN_DEBUG.opts().fillet') - 2.57) < 1e-6, 'changing the unit while typing closes the keypad and keeps what was typed (2.57 mm)')
+        ev('NAPKIN_DEBUG.tb().options(true)'); g.wait_for_timeout(100)
+        d.check(ev("document.querySelector('#toptGen label.onum').textContent").strip().endswith('in'), 'the in | mm toggle switches the box to inches')
+        d.tap_el(i); d.check('(in)' in ev("document.getElementById('khint').textContent"), 'the keypad says the unit')
+        for _ in range(8): ev("[...document.querySelectorAll('#kpad button')].find(b => b.dataset.k === '\\u232b').click()")
+        d.tap_el('#kpad [data-k="1"]'); d.tap_el('#kok')
+        d.check(abs(ev('NAPKIN_DEBUG.opts().fillet') - 25.4) < 1e-6, 'in inches: 1 on the keypad = 1 in (25.4 mm kept)')
+        ev("document.getElementById('unit').click()")
+    else:
+        b = g.locator(i).bounding_box(); g.mouse.click(b['x'] + 8, b['y'] + b['height'] / 2); g.keyboard.press('Control+A'); g.keyboard.type('3')
+        d.check(abs(ev('NAPKIN_DEBUG.opts().fillet') - 3) < 1e-6 and g.is_hidden('#keys'), 'with a mouse the box takes typing as before (no keypad)')
+    ev("document.activeElement && document.activeElement.blur && document.activeElement.blur()"); g.keyboard.press('Escape')
+
+
 PART = sys.argv[sys.argv.index('--part') + 1] if '--part' in sys.argv else ''; TOOL = sys.argv[sys.argv.index('--tools') + 1] if '--tools' in sys.argv else ''
 with sync_playwright() as p:
     br = p.chromium.launch(args=['--mute-audio'])
     for name, w, h, touch in (('desk', 1180, 820, False), ('desktouch', 1180, 820, True), ('phone', 844, 390, False), ('phonetouch', 844, 390, True)):
         if ONLY and ONLY != name: continue
-        for part in (ui, panels, tools):
+        for part in (ui, panels, tools, optkeys):
             if PART and PART != part.__name__: continue
             d = Dev(p, br, name, w, h, touch)
             try: part(d)

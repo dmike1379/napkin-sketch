@@ -228,12 +228,18 @@
       if (key === shown && !force) return; const toolChanged = shown.split('|')[0] !== on; shown = key;
       const sec = $('toptGen'); if (!toolChanged && sec.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && !force) return;
       if (toolChanged) mustOpen = MUST.includes(on);
+      if (A.numPadDone) A.numPadDone();   // the strip is rebuilt (other tool, unit, picks ...): the keypad keeps what it typed and closes, never typing into an old box
       sec.innerHTML = ''; $('toptName').textContent = T[on] ? T[on][0] : 'Options';
       for (const f of OPT[on] || []) {
         if (f.t === 'rel') { for (const r in N.REL) { const b = el('button', (O.rel || 'h') === r ? 'go' : '', `<b>${N.REL_ICON[r]}</b> ${N.REL[r]}`); b.dataset.rel = r; b.onclick = () => { O.rel = r; A.saveOpts(); D.cancel(); options(true); A.status(N.REL[r] + ': tap ' + ('hvf'.includes(r) ? 'a line' + (r === 'f' ? ' or shape' : '') + '.' : '2 shapes. The first one stays put.')); }; sec.append(b); } continue; }
         if (f.t === 'tog') { const v = f.k === 'together' || f.k === 'relMarks' ? O[f.k] !== false : !!O[f.k], b = el('button', 'otog' + (v ? ' go' : ''), f.label); b.dataset.o = f.k; b.setAttribute('aria-pressed', v); b.onclick = () => { O[f.k] = !v; A.saveOpts(); options(true); A.redraw(); }; sec.append(b); continue; }
-        const l = el('label', 'onum'), i = el('input'), len = f.t === 'len'; i.type = 'text'; i.inputMode = 'decimal'; i.autocomplete = 'off'; i.dataset.o = f.k; i.placeholder = f.must || !len ? '' : 'drag'; const v = O[f.k]; i.value = v === '' || v === undefined ? '' : len ? N.toUnit(v, A.unit()) : v;
+        const l = el('label', 'onum'), i = el('input'), len = f.t === 'len'; i.type = 'text'; i.inputMode = A.numPad ? 'none' : 'decimal'; i.autocomplete = 'off'; i.dataset.o = f.k; i.placeholder = f.must || !len ? '' : 'drag'; const v = O[f.k]; i.value = v === '' || v === undefined ? '' : len ? N.toUnit(v, A.unit()) : v;
         const set = () => { const x = len ? N.parseLength(i.value, A.unit()).mm : parseFloat(String(i.value).replace(',', '.')); O[f.k] = isFinite(x) && (x > 0 || f.k === 'angle' || f.k === 'total') ? x : ''; A.saveOpts(); A.redraw(); }; i.oninput = set; i.onkeydown = e => { if (e.key === 'Enter' || e.key === 'Escape') { i.blur(); e.preventDefault(); } e.stopPropagation(); }; i.onfocus = () => i.select();
+        // N-93: inputmode none = never the device's own keyboard over the drawing. A finger or pen opens Napkin's own keypad
+        // (same as dimensions and holes); a mouse types in the box as before.
+        // The keypad opens on the click, after the finger lifts: opened on the press, the same tap would land on the key under it.
+        if (A.numPad) { i.addEventListener('pointerdown', e => { i.readOnly = e.pointerType !== 'mouse'; if (i.readOnly) e.preventDefault(); }); i.addEventListener('blur', () => { i.readOnly = false; });
+          i.addEventListener('click', () => { if (!i.readOnly) return; i.blur(); const old = i.value; A.numPad({ label: f.label, len, value: i.value, type: v => { i.value = v; set(); }, cancel: () => { i.value = old; set(); } }); }); }
         l.append(document.createTextNode(f.label + ' '), i); if (len) l.append(document.createTextNode(' ' + N.unitName(A.unit()))); sec.append(l);
       }
       const btn = (id, t, fn, cls) => { const b = el('button', cls || '', t); b.id = id; b.onclick = fn; sec.append(b); return b; };

@@ -58,7 +58,7 @@
       leader: 'Leader: drag from what it points at to where the words go.', notes: 'Notes: tap where the block goes. Tap a block to change it.',
       select: 'Select: tap things, or drag a box. Drag what is picked to move it.', copy: 'Copy: drag a thing (or what you picked) to where the copy goes.', rotate: 'Rotate: tap a thing, tap the center, then drag round.', scale: 'Scale: tap a thing, tap the fixed point, then drag.', mirror: 'Mirror: tap a thing, then tap the line to mirror across (or drag one).',
       patL: 'Pattern in a row: tap a thing, then drag to where the next one goes.', patC: 'Pattern round a center: tap a thing, then tap the center.', offset: 'Offset: tap a line or shape, then tap the side.', trim: 'Trim: tap a piece, or drag across several. It goes back to the nearest line that crosses it.', extend: 'Extend: tap near the end of a line. It runs on to the next line.',
-      brk: 'Break: tap a line where it should split.', join: 'Join: tap 2 lines that touch or run in line.', explode: 'Explode: tap a rectangle, polygon, slot or polyline to get single lines.', fillet: 'Fillet: tap a corner, or 2 lines.', chamfer: 'Chamfer: tap a corner, or 2 lines.', grab: 'Drag ends: grab the end of a line (or a corner, or a circle) and drag. It snaps to other ends.',
+      brk: 'Break: tap a line where it should split.', join: 'Join: tap 2 lines that touch or run in line.', explode: 'Explode: tap a rectangle, polygon, slot or polyline to get single lines.', fillet: 'Fillet: tap a corner, or 2 lines.', chamfer: 'Chamfer: tap a corner, or 2 lines.', grab: 'Drag ends: grab the end of a line (or a corner, or a circle) and drag. It snaps to other ends. The square in the middle of a side pushes that side; the diamond moves the whole shape.',
       rel: 'Relations: tap the shapes that belong together. Tap a mark to remove it.', del: 'Delete: tap a thing to remove it.'
     };
     const NEXT = { arc3: ['', 'Arc: now the other end.', 'Arc: tap where it bulges.'], arcC: ['', 'Arc: now where it starts.', 'Arc: now where it ends.'], circ3: ['', 'Circle: the second point.', 'Circle: the third point.'], ellipse: ['', 'Ellipse: now the long end.', 'Ellipse: tap how wide.'], rect3: ['', 'Rectangle: the end of that side.', 'Rectangle: tap how deep.'], slot: ['', 'Slot: the other end center.', 'Slot: tap how wide.'] };
@@ -225,6 +225,8 @@
     } });
     function trimAt(p) { const s = hitLine(p); if (!s) return false; swap(s, N.trimShape(s, p, others(s.id)), 'Trim'); return true; }
     let grabbed = null;
+    // where a joined end goes: with an end grab, where the finger is; with a side or center dot, its corner moved the same way
+    const follow = (g, w) => g.h.mid ? add(w.q, g.h.shift(g.to)) : g.to;
     const EDIT = {
       select: {
         down: p => { const h = hit(p); press.hit = h; if (h && sel.has(h)) held = { a: base(p), b: null }; else if (h) press.fresh = true; else box = [p, p, [p]]; },
@@ -263,14 +265,14 @@
       explode: { up: p => { const s = hitShape(p), x = s && N.explodeShape(s); if (!x) return say(s ? 'That is one piece already.' : 'Nothing there. ' + HINT.explode); swap(s, x, 'Explode'); say(x.length + ' single lines now. Undo takes it back.'); } },
       fillet: corner(false), chamfer: corner(true),
       grab: {
-        near: p => { let b = null, d = 22 / A.v.s; for (const s of S()) if (A.free(s) && N.isDrawn(s)) for (const h of N.handles(s)) { const x = dist(h.p, p) * (h.end ? 0.8 : 1); if (x < d) { d = x; b = { s, h }; } }
+        near: p => { let b = null, d = 22 / A.v.s; for (const s of S()) if (A.free(s) && N.isDrawn(s)) for (const h of N.handles(s).concat(N.pushHandles(s))) { const x = dist(h.p, p) * (h.end ? 0.8 : 1); if (x < d) { d = x; b = { s, h }; } }
           for (const s of A.strokes()) if (A.free(s)) for (const l of [0, 1]) { const q = l ? s.pts[s.pts.length - 1] : s.pts[0]; if (dist(q, p) < d) { d = dist(q, p); b = { s, h: { p: q, end: true }, pull: l }; } } return b; },
         hover: p => { const g = EDIT.grab.near(p); snap = g ? { p: g.h.p, k: 'end', guides: [] } : null; },
-        down: p => { grabbed = EDIT.grab.near(p); if (!grabbed) { const h = hitShape(p); if (h) say('Grab one of its ends or corners.'); return; } const g = grabbed; g.with = []; if (O.together !== false && g.h.end) for (const s of S()) if (s.id !== g.s.id && A.free(s)) for (const h of N.handles(s)) if (h.end && dist(h.p, g.h.p) < 0.6) g.with.push({ s, i: h.i }); },
-        move: (p, e, pr) => { const g = grabbed; if (!g || !pr.moved) return; const sk = { [g.s.id]: 1 }; g.with.forEach(w => { sk[w.s.id] = 1; }); const H = N.isLinear(g.s) ? g.s.p[g.h.i === 0 ? 1 : 0] : null; snap = find(p, H, sk); g.to = snap.p; if (!g.s.pts) { const o = N.shapeOk(g.h.set(g.to)); if (o) say(N.shapeText(o, A.unit())); } },
+        down: p => { grabbed = EDIT.grab.near(p); if (!grabbed) { const h = hitShape(p); if (h) say('Grab one of its ends or corners.'); return; } const g = grabbed; g.with = []; const at = g.h.mid ? g.h.moves : g.h.end ? [g.h.p] : []; if (O.together !== false) for (const q of at) for (const s of S()) if (s.id !== g.s.id && A.free(s)) for (const h of N.handles(s)) if (h.end && dist(h.p, q) < 0.6) g.with.push({ s, i: h.i, q }); },
+        move: (p, e, pr) => { const g = grabbed; if (!g || !pr.moved) return; const sk = { [g.s.id]: 1 }; g.with.forEach(w => { sk[w.s.id] = 1; }); const H = N.isLinear(g.s) && !g.h.mid ? g.s.p[g.h.i === 0 ? 1 : 0] : null; snap = find(p, H, sk); g.to = snap.p; if (!g.s.pts) { const o = N.shapeOk(g.h.set(g.to)); if (o) say(N.shapeText(o, A.unit())); } },
         up: (p, pr) => { const g = grabbed; grabbed = null; if (!g || !pr.moved || !g.to) return say(HINT.grab); if (g.s.pts) { A.room().moveStroke(g.s.id, N.pullStroke(g.s.pts, g.pull, g.to), 's'); return say('Moved the end. Undo takes it back.'); }
-          const M = { [g.s.id]: g.h.set(g.to) }; if (!N.shapeOk(M[g.s.id])) return say('Too small. Drag farther out.'); g.with.forEach(w => { const s = M[w.s.id] || w.s; M[w.s.id] = N.handles(s)[w.i].set(g.to); }); if (relax(M, 'Drag end')) say('Moved. Undo takes it back.'); },
-        shown: () => { const g = grabbed; if (!g || !g.to) return []; if (g.s.pts) return [{ pts: N.pullStroke(g.s.pts, g.pull, g.to), c: g.s.c }]; return [g.h.set(g.to)].concat(g.with.map(w => N.handles(w.s)[w.i].set(g.to))).map(s => N.shapeOk(s)).filter(Boolean); }
+          const M = { [g.s.id]: g.h.set(g.to) }; if (!N.shapeOk(M[g.s.id])) return say('Too small. Drag farther out.'); g.with.forEach(w => { const s = M[w.s.id] || w.s; M[w.s.id] = N.handles(s)[w.i].set(follow(g, w)); }); if (relax(M, g.h.mid ? (g.h.mid === 'side' ? 'Push side' : 'Move shape') : 'Drag end')) say('Moved. Undo takes it back.'); },
+        shown: () => { const g = grabbed; if (!g || !g.to) return []; if (g.s.pts) return [{ pts: N.pullStroke(g.s.pts, g.pull, g.to), c: g.s.c }]; const M = { [g.s.id]: g.h.set(g.to) }; g.with.forEach(w => { const s = M[w.s.id] || w.s; M[w.s.id] = N.handles(s)[w.i].set(follow(g, w)); }); return Object.values(M).map(s => N.shapeOk(s)).filter(Boolean); }
       },
       rel: { up: p => {
         const m = marks().find(x => dist(x.at, p) < 14 / A.v.s); if (m) { A.room().erase([], [], 's', [], [], [m.id], 'Remove relation'); held = null; return say(N.REL[m.r] + ' removed. The lines stay as they are. Undo brings it back.'); }
@@ -310,7 +312,8 @@
       if (E && E.ghost) for (const T of E.ghost()) for (const key of sel) { const x = thing(key), k = kindOf(key); if (!x) continue; if (k === 'sh') A.drawShape(c, N.mapShape(x, T), 0.55); else if (k === 's') A.drawLine(c, x.pts.map(T.fn), x, 0.55); else { const q = T.fn(ptsOf(key)[0]); c.strokeStyle = PICK; c.lineWidth = 2 * w; c.beginPath(); c.arc(q[0], q[1], 12 * w, 0, 7); c.stroke(); } }
       if (E && E.shown) for (const s of E.shown()) if (s.pts) A.drawLine(c, s.pts, s, 0.6); else A.drawShape(c, s, 0.6);
       if (tool === 'offset' && held && held.q && mm(O.offset)) { const s = N.offsetShape(held.s, mm(O.offset), held.q); if (s) A.drawShape(c, s, 0.55); }
-      if (tool === 'grab') { c.fillStyle = '#fff'; c.strokeStyle = PICK; c.lineWidth = 1.5 * w; for (const s of S()) if (A.free(s) && N.isDrawn(s) && !(grabbed && grabbed.s.id === s.id)) for (const h of N.handles(s)) { c.beginPath(); c.arc(h.p[0], h.p[1], 4.5 * w, 0, 7); c.fill(); c.stroke(); } }
+      if (tool === 'grab') { c.fillStyle = '#fff'; c.strokeStyle = PICK; c.lineWidth = 1.5 * w; for (const s of S()) if (A.free(s) && N.isDrawn(s) && !(grabbed && grabbed.s.id === s.id)) { for (const h of N.handles(s)) { c.beginPath(); c.arc(h.p[0], h.p[1], 4.5 * w, 0, 7); c.fill(); c.stroke(); }
+        c.fillStyle = PICK; for (const h of N.pushHandles(s)) { const r = (h.mid === 'center' ? 5.5 : 3.5) * w; c.beginPath(); if (h.mid === 'center') { c.moveTo(h.p[0], h.p[1] - r); c.lineTo(h.p[0] + r, h.p[1]); c.lineTo(h.p[0], h.p[1] + r); c.lineTo(h.p[0] - r, h.p[1]); c.closePath(); } else c.rect(h.p[0] - r, h.p[1] - r, 2 * r, 2 * r); c.fill(); } c.fillStyle = '#fff'; } }
       if (box && press && press.moved) { c.strokeStyle = '#2f7de1'; c.fillStyle = 'rgba(47,125,225,.10)'; c.lineWidth = 1.5 * w; c.beginPath(); if (O.lasso) box[2].forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); else c.rect(box[0][0], box[0][1], box[1][0] - box[0][0], box[1][1] - box[0][1]); c.fill(); c.stroke(); }
       if (DRAW() && pts.length) {
         const s = cand && SHAPES[tool].make(pts.concat([cand]), 0), k = s && N.shapeOk(Object.assign({}, A.look(), s)); if (k) A.drawShape(c, k, 0.55);
