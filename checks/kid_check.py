@@ -3,7 +3,8 @@ Served locally with the in-memory test database (?fake=1&fakekeep=1, kept across
 and speechSynthesis is a silent stand-in. Every request to the real database is stopped and counted (must be 0).
 Checks: her own room per account (same one every visit, a link's ?room= is ignored), first name only, the simple page (sketch +
 chat, no 3D or engineering tools), each visit looks fresh (older chat and sketch hidden, not deleted; "My older ideas" shows them),
-Clear takes only what she sees, the town flag on her chat requests, and the grown-up page unchanged.
+Clear takes only what she sees, the 4 shape tools draw, "where's my ..." brings older ideas back, the
+Yes / No / Change it buttons, the town flag on her chat requests, and the grown-up page unchanged.
 Prints PASS/FAIL lines and DONE.   Run from v2:  python checks/kid_check.py"""
 import json, os, subprocess, sys, time
 from playwright.sync_api import sync_playwright
@@ -164,6 +165,38 @@ try:
         no_visit = kid_url('')
         pg.goto(no_visit, wait_until='load'); in_room(pg)
         check(wait_until(pg, '%s && %s.code === %s' % (R, R, json.dumps(code)), 5) and counts(pg)[0] == 0, 'an old town link with no visit token: still her room, fresh look')
+
+        log('4b. the 4 shape tools draw with a real drag on the pad')
+        def drawn(): return pg.evaluate('%s.shapeList().length + %s.strokeList().length' % (R, R))
+        bb = pg.locator('#pad').bounding_box()
+        for i, t in enumerate(('shLine', 'shRect', 'shCircle', 'polygon')):
+            before = drawn()
+            pg.click('#pens [data-t="%s"]' % t)
+            x0, y0 = bb['x'] + bb['width'] * (0.25 + 0.15 * i), bb['y'] + bb['height'] * 0.35
+            pg.mouse.move(x0, y0); pg.mouse.down()
+            for k in range(1, 9): pg.mouse.move(x0 + 7 * k, y0 + 6 * k)
+            pg.mouse.up(); pg.keyboard.press('Escape')
+            check(wait_until(pg, '%s.shapeList().length + %s.strokeList().length > %d' % (R, R, before), 4), '%s: a drag draws it (%d -> %d)' % (t, before, drawn()))
+
+        log('4c. "where\'s my ...": her older ideas come back, and the request says so')
+        pg.goto(kid_url('v3'), wait_until='load'); in_room(pg)
+        check(wait_until(pg, '%s && %s.chatList().length === 0' % (R, R), 5) and not pg.evaluate('document.querySelector("#kidOld").getAttribute("aria-pressed") === "true"'), 'new visit: clean page, older ideas hidden')
+        n0 = pg.evaluate('Object.keys(window.__napkinFakeStore.get("napkin/rooms/%s/req") || {}).length' % code)
+        pg.fill('#cin', "Where's my pink bakery?"); pg.click('#csend')
+        check(wait_until(pg, '%s.chatList().length >= 3' % R, 5), 'asking "where\'s my ...": the older chat is shown again (%d lines)' % pg.evaluate('%s.chatList().length' % R))
+        check(wait_until(pg, 'Object.keys(window.__napkinFakeStore.get("napkin/rooms/%s/req") || {}).length > %d' % (code, n0), 5), 'the question still went to Claude')
+        jj = json.loads(pg.evaluate('(() => { const q = window.__napkinFakeStore.get("napkin/rooms/%s/req"); const k = Object.keys(q).sort((a, b) => +a - +b).pop(); return q[k].j; })()' % code))
+        check(jj.get('town', {}).get('old') is True, 'its request carries town.old = true: %s' % jj.get('town'))
+        pg.click('#kidOld'); check(counts(pg)[2] <= 2, 'tap: clean page again (%s)' % counts(pg))
+
+        log('4d. make it real: "Build it?" shows Yes / No / Change it')
+        pg.evaluate('window.__napkinFakeStore.write([["napkin/rooms/%s/chat/zc9", {who: "Claude", text: "This is what I\'m going to build: a pink bakery with cakes. Build it?", at: Date.now() + 50, uid: "claude", options: ["Yes", "No", "Change it"]}]])' % code)
+        check(wait_until(pg, '[...document.querySelectorAll("#clist li")].some(li => li.textContent.includes("Build it?"))', 5), 'the plan line shows')
+        opts = pg.evaluate('[...document.querySelectorAll("#clist li")].filter(li => li.textContent.includes("Build it?")).map(li => [...li.querySelectorAll(".copt")].map(b => b.textContent))[0] || []')
+        check(opts == ['Yes', 'No', 'Change it'], 'exactly 3 buttons: %s' % opts)
+        n1 = pg.evaluate('Object.keys(window.__napkinFakeStore.get("napkin/rooms/%s/req") || {}).length' % code)
+        pg.click('#clist .copt:has-text("Change it")')
+        check(wait_until(pg, 'Object.keys(window.__napkinFakeStore.get("napkin/rooms/%s/req") || {}).length > %d' % (code, n1), 5), 'tapping "Change it" sends her answer to Claude')
         ctx.close()
 
         log('5. a second account gets her own room')

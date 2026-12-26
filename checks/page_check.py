@@ -38,6 +38,7 @@ def wait_until(page, js, t=10):
 LIVE_HITS = []
 def no_live_db(ctx):
     # these checks were written for the 2-pane view (now View > Split view); checks/toolbox_check.py covers the 3 panels
+    ctx.add_init_script("try { if (window.SpeechSynthesis) SpeechSynthesis.prototype.speak = function (u) { setTimeout(() => { u.onend && u.onend(); }, 5); }; } catch (e) {}")   # silent: nothing may speak through the PC speakers
     ctx.add_init_script("try { if (!localStorage.getItem('napkin_layout')) localStorage.setItem('napkin_layout', JSON.stringify({ three: false })); } catch (e) {}")
     # the checks never talk to the real database: any request to it is stopped and counted
     import re as _re
@@ -253,7 +254,7 @@ time.sleep(1.2)
 R = 'window.__napkinRoom'
 try:
     with sync_playwright() as p:
-        br = p.chromium.launch(headless=True, args=['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'])
+        br = p.chromium.launch(headless=True, args=['--mute-audio', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'])
 
         log('1. start screen: an account is required (sign in to Start or Join)')
         ctx = no_live_db(br.new_context(viewport={'width': 1280, 'height': 800}))
@@ -1960,8 +1961,8 @@ try:
         c2 = no_live_db(br.new_context(viewport={'width': 1000, 'height': 700}))
         sp = c2.new_page(); watch(sp, 'sw')
         sp.goto('http://localhost:%d/index.html' % PORT, wait_until='load')
-        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v27")', 20)
-        check(ok, 'service worker cached the app as napkin-v27')
+        ok = wait_until(sp, 'navigator.serviceWorker && navigator.serviceWorker.controller !== undefined && caches.keys().then(k => window.__ck = k) && window.__ck && window.__ck.includes("napkin-v28")', 20)
+        check(ok, 'service worker cached the app as napkin-v28')
         check(sp.evaluate('fetch("manifest.webmanifest").then(r => r.json()).then(m => m.display)') == 'fullscreen', 'manifest asks for full screen')
         # stale page fix: our page and code come network first (past the browser's HTTP cache), the cache only offline
         sp.reload(wait_until='load')

@@ -92,6 +92,7 @@ class Dev:
     def __init__(self, p, br, name, w, h, touch):
         self.name, self.touch, self.w, self.h, self.problems = name, touch, w, h, []; self.moved = 0
         self.ctx = br.new_context(viewport={'width': w, 'height': h}, has_touch=touch)
+        self.ctx.add_init_script("try { if (window.SpeechSynthesis) SpeechSynthesis.prototype.speak = function (u) { setTimeout(() => { u.onend && u.onend(); }, 5); }; } catch (e) {}")   # silent: nothing may speak through the PC speakers
         self.ctx.route(re.compile(r'firebaseio\.com|firebasedatabase\.app|gstatic\.com'), lambda r: (LIVE.append(r.request.url[:80]), r.abort()))
         self.open()
 
@@ -260,7 +261,7 @@ def panels(d):
 
 PART = sys.argv[sys.argv.index('--part') + 1] if '--part' in sys.argv else ''; TOOL = sys.argv[sys.argv.index('--tools') + 1] if '--tools' in sys.argv else ''
 with sync_playwright() as p:
-    br = p.chromium.launch()
+    br = p.chromium.launch(args=['--mute-audio'])
     for name, w, h, touch in (('desk', 1180, 820, False), ('desktouch', 1180, 820, True), ('phone', 844, 390, False), ('phonetouch', 844, 390, True)):
         if ONLY and ONLY != name: continue
         for part in (ui, panels, tools):

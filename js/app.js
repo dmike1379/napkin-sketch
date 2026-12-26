@@ -55,6 +55,8 @@ if (FROM_TOWN) {
 // tools), and every visit LOOKS fresh: chat and sketch from before this visit are hidden, never deleted ("My older ideas" shows them).
 const KID = FROM_TOWN;
 const KID_VISIT_KEY = 'napkin_town_visit';
+// she asks for something from before this visit ("where's my bakery?", "my old idea", "show my older ideas"): show them again
+const KID_ASKS_OLD = /\bwhere(?:'|\u2019)?s? (?:is |are |did )?my\b|\bwhere(?:'|\u2019)?re my\b|\b(?:my )?old(?:er)? (?:ideas?|drawings?|chats?|stuff)\b/i;
 let kidCut = null, kidOld = false, kidErr = '';
 if (KID) {
   document.body.classList.add('kid');
@@ -2128,6 +2130,7 @@ async function sendReply(text, answers, fromBox) {
   if (!room.canDraw()) { status('Request the pen to reply.'); return; }
   text = String(text || '').trim();
   if (!text) { status('Type a reply for Claude first.'); $('cin').focus(); return; }
+  if (KID && !kidOld && KID_ASKS_OLD.test(text)) kidShowOld(true);   // "where's my ...": her older ideas come back on screen too
   try {
     const n = await room.featureRequest('ask', { feature: null, text, answers: answers || undefined, town: KID && kidCut ? { since: kidCut.s, old: kidOld } : undefined });
     if (fromBox) { $('cin').value = ''; replyAnswers = null; $('cin').placeholder = KID ? 'Tell Claude your idea...' : 'Reply to Claude...'; }
