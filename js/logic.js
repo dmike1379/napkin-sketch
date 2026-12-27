@@ -865,12 +865,13 @@
     if (typeof st.ftree === 'boolean') o.ftree = st.ftree;
     if (st.unit === 'in' || st.unit === 'mm') o.unit = st.unit;
     if (typeof st.snap === 'boolean') o.snap = st.snap;
+    if (typeof st.edges === 'boolean') o.edges = st.edges;
     return o;
   };
   // prefs (from the database; anything odd is ignored) -> {room, cam, split, pip, kb, chat, ftree}; null = not saved
   N.readPrefs = function (o) {
     o = o && typeof o === 'object' ? o : {};
-    var out = { room: null, cam: null, split: null, pip: null, kb: null, chat: null, ftree: null, unit: null, snap: null };
+    var out = { room: null, cam: null, split: null, pip: null, kb: null, chat: null, ftree: null, unit: null, snap: null, edges: null };
     if (typeof o.room === 'string' && N.validCode(o.room)) out.room = o.room;
     var nums = function (t, n) { if (typeof t !== 'string') return null; var a = t.split(','); if (a.length !== n) return null; a = a.map(Number); return a.every(isFinite) ? a : null; };
     var c = nums(o.cam, 6);
@@ -887,6 +888,7 @@
     if (typeof o.ftree === 'boolean') out.ftree = o.ftree;
     if (o.unit === 'in' || o.unit === 'mm') out.unit = o.unit;
     if (typeof o.snap === 'boolean') out.snap = o.snap;
+    if (typeof o.edges === 'boolean') out.edges = o.edges;
     return out;
   };
 

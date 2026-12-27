@@ -307,7 +307,7 @@ let prefsReady = false, prefsTimer = 0, pendingCam = null, myView = {};
 function viewNow() {
   const st = N.readPrefs(myView);
   // the saved camera belongs to the saved room: a new room without a model yet has none (no stale view)
-  const o = { room: room ? room.code : st.room, cam: room && room.code !== st.room ? null : st.cam, split: lay.split, pip: { on: !!lay.pip, big: lay.big, box: lay.pipBox }, kb, chat: chatOpen, ftree: ftOpen, unit, snap: snapOn };
+  const o = { room: room ? room.code : st.room, cam: room && room.code !== st.room ? null : st.cam, split: lay.split, pip: { on: !!lay.pip, big: lay.big, box: lay.pipBox }, kb, chat: chatOpen, ftree: ftOpen, unit, snap: snapOn, edges: edgesOn };
   if (room && model.children.length) o.cam = { p: cam.position.toArray(), t: controls.target.toArray() };
   return N.viewPrefs(o);
 }
@@ -336,6 +336,7 @@ function applyPrefs(prefs) {
   if (st.ftree !== null) { ftOpen = st.ftree; try { if (store) store.setItem(FT_KEY, ftOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } ftApply(); }
   if (st.unit) setUnit(st.unit, true);   // the in | mm toggle follows the account
   if (st.snap !== null) { snapOn = st.snap; try { if (store) store.setItem(SNAP_KEY, snapOn ? 'snap' : 'free'); } catch (e) { /* ignore */ } refreshPens(); }
+  if (st.edges !== null) setEdges(st.edges);
   pendingCam = st.room && st.cam ? { code: st.room, p: st.cam.p, t: st.cam.t } : null;
   const rb = $('reopen');
   rb.hidden = !st.room;
@@ -1817,7 +1818,39 @@ function show(spec, color, label, note) {
   }
   setModel(g, label, note, spec);
 }
+// N-95 edge lines: dark lines where two faces meet at a sharp angle (like a CAD view). Faces that turn less than EDGE_ANGLE
+// (cylinder and fillet facets) get none; 40 deg, not 25: 25 drew hatching on a coarse STL twist, and 45 deg chamfers still show.
+// Made once per model, freed with it, never picked (raycast off).
+// Very big meshes skip them (edgeMaxTris): the edge search takes ~5 ms per 1000 triangles on the PC, several times that on a phone. View > Edge lines turns them off.
+const EDGE_KEY = 'napkin_edges', EDGE_ANGLE = 40;
+let edgeMaxTris = 150000;   // (posted models stay under ~125k anyway: the 3 MB post limit; the checks lower it to test the skip)
+const EDGE_MAT = new THREE.LineBasicMaterial({ color: '#0b0e12' });
+let edgesOn = (() => { let v = null; try { v = store && store.getItem(EDGE_KEY); } catch (e) { /* ignore */ } return v !== 'off'; })();
+function addEdges(g) {
+  const meshes = [];
+  g.traverse(o => { if (o.isMesh && !o.userData.isHighlight) meshes.push(o); });
+  let tris = 0;
+  for (const o of meshes) { const geo = o.geometry; tris += (geo.index ? geo.index.count : geo.attributes.position.count) / 3; }
+  if (tris > edgeMaxTris) return;
+  for (const o of meshes) {
+    try {
+      // the faces sit a hair behind their edges, so the lines never flicker into the surface
+      for (const mat of Array.isArray(o.material) ? o.material : [o.material]) { mat.polygonOffset = true; mat.polygonOffsetFactor = 1; mat.polygonOffsetUnits = 1; }
+      const ls = new THREE.LineSegments(new THREE.EdgesGeometry(o.geometry, EDGE_ANGLE), EDGE_MAT);
+      ls.userData.isEdge = true; ls.raycast = () => {}; ls.visible = edgesOn;
+      o.add(ls);
+    } catch (e) { /* no lines on this one */ }
+  }
+}
+function freeEdges(g) { g.traverse(o => { if (o.userData.isEdge) o.geometry.dispose(); }); }
+function setEdges(on) {
+  edgesOn = !!on;
+  try { if (store) store.setItem(EDGE_KEY, edgesOn ? 'on' : 'off'); } catch (e) { /* ignore */ }
+  model.traverse(o => { if (o.userData.isEdge) o.visible = edgesOn; });
+  $('edgesBtn').textContent = 'Edge lines: ' + (edgesOn ? 'on' : 'off');
+}
 function setModel(g, label, note, m) {
+  freeEdges(model); addEdges(g);
   scene.remove(model); model = g; scene.add(model);
   viewAnim = null;
   showFeatures(N.hasModel(m) ? m : null);
@@ -2574,6 +2607,8 @@ tb = N.makeToolbox({ numPad: o => openOptEdit(o), numPadDone: () => { if (optEdi
   history: () => histList_(room.code), restore: h => { if (room && room.canDraw()) { room.restore(h.data, 'Restore'); status('Restored. Undo goes back to how it was.'); } }, thumb: histThumb,
   clear: () => { if (!room || !room.canDraw()) return; room.clear(layer()); draft.cancel(); status('Cleared. Undo brings it all back.'); } });
 function refreshPenButtons() { const mine = !!(room && room.canDraw()); for (const b of document.querySelectorAll('#pens [data-t]')) { b.disabled = !mine; b.hidden = !toolAllowed(b.dataset.t); } }
+$('edgesBtn').onclick = () => { setEdges(!edgesOn); savePrefsSoon(); status(edgesOn ? 'Edge lines on: dark lines where faces meet.' : 'Edge lines off.'); };
+setEdges(edgesOn);
 $('toolsBtn').onclick = () => tb.editor(); $('layersBtn').onclick = () => tb.layerSheet(); $('snapsBtn').onclick = () => tb.snapSheet(); $('histBtn2').onclick = () => tb.histSheet();
 refreshPens(); tb.layout();
 // keys: S = the toolbox at the pointer, Q = the next panel, a tool's own letter, Enter = done, Esc = cancel, Delete
@@ -2615,6 +2650,8 @@ window.NAPKIN_DEBUG = {
     apply: !$('fpapply').hidden && !$('fpapply').disabled, surface: $('fpsurf').hidden ? null : $('fpsurf').textContent, placeholder: $('fpask').placeholder,
     fields: [...$('fpfields').querySelectorAll('label:not(.thru)')].map(l => { const el = l.querySelector('[data-key]'), u = l.querySelector('.fu'), cb = l.querySelector('input[data-thru]');
       return { label: l.querySelector('.fl').textContent, key: el.dataset.key, value: el.value, unit: u ? u.textContent : '', disabled: el.disabled, thru: cb ? cb.checked : null }; }) },
+  edgeCap: n => { edgeMaxTris = +n; },
+  edges: () => { let n = 0, segs = 0, shown = 0; model.traverse(o => { if (o.userData.isEdge) { n++; segs += o.geometry.attributes.position.count / 2; if (o.visible) shown++; } }); return { lines: n, segs, shown, on: edgesOn, label: $('edgesBtn').textContent }; },
   highlight: () => hlMeshes.reduce((a, h) => a + h.geometry.attributes.position.count / 3, 0),
   faceCount: fid => { let n = 0; model.traverse(o => { if (o.isMesh && !o.userData.isHighlight) { const t = tagsOf(o); if (t) for (const x of t) if ('f' + x === fid) n++; } }); return n; },
   pickAt: (x, y) => pickAt(x, y),

@@ -564,6 +564,9 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   const pu = N.viewPrefs({ unit: 'in', snap: false });
   check(pu.unit === 'in' && pu.snap === false && N.prefsOk(pu) && N.readPrefs(pu).unit === 'in' && N.readPrefs(pu).snap === false && N.readPrefs({ unit: 'cm', snap: 'x' }).unit === null,
     'the in | mm toggle and Snap / Freeform are saved as prefs (unit "in" | "mm", snap true/false); odd values ignored');
+  const pe = N.viewPrefs({ edges: false });
+  check(pe.edges === false && N.prefsOk(pe) && N.readPrefs(pe).edges === false && N.readPrefs({ edges: true }).edges === true && N.readPrefs({ edges: 'off' }).edges === null && N.readPrefs(null).edges === null,
+    'View > Edge lines is saved as a pref (edges true/false); odd values ignored');
 
   console.log('8e. dimensions in the shared room');
   const f = new N.FakeStore();
