@@ -159,6 +159,15 @@ try:
     check(rc == 1 and 'ERROR mesh' in out and stub.hits == before, 'a mesh over 3 MB is refused before sending')
     rc, out = run(['post_model.py', 'TESTAB', '--mesh', spec_path, '--db', stub.url], inbox)
     check(rc == 1 and 'ERROR mesh' in out, 'a non-.glb/.stl file is refused')
+    stub.tree['napkin']['rooms']['TESTAB']['wait'] = {'n': 2, 'at': 1, 'by': 'Tester'}
+    pglb = os.path.join(tmp, 'TESTAB_parts.glb')
+    rc, out = run(['post_model.py', 'TESTAB', '--parts', 'Cube=%s:#ff0000,Puck=%s:#00ff00:0.5' % (stl, glb), '--out', pglb, '--db', stub.url], inbox)
+    room = stub.tree['napkin']['rooms']['TESTAB']; m = room.get('model') or {}
+    ok = rc == 0 and m.get('mesh', {}).get('format') == 'glb' and os.path.exists(pglb) and base64.b64decode(m['mesh']['data']) == open(pglb, 'rb').read()
+    check(ok and m.get('name') == 'Parts (2)' and 'wait' not in room and '2 parts: Cube, Puck' in out, '--parts (N-96): one GLB with both parts, posted like --mesh (name "Parts (2)", wait cleared)')
+    before = stub.hits
+    rc, out = run(['post_model.py', 'TESTAB', '--parts', 'Cube=%s:#ff0000,Gone=%s:#00ff00' % (stl, os.path.join(tmp, 'nope.stl')), '--out', os.path.join(tmp, 'gone.glb'), '--db', stub.url], inbox)
+    check(rc == 1 and 'ERROR parts' in out and stub.hits == before and not os.path.exists(os.path.join(tmp, 'gone.glb')), '--parts with a missing file: refused before sending, nothing written')
     rc, out = run(['post_model.py', 'AB', spec_path, '--db', stub.url], inbox)
     check(rc == 2 and 'ERROR not a room code' in out, 'bad room code refused')
     stub.mode = '500'

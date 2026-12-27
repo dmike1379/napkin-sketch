@@ -1785,6 +1785,7 @@ scene.add(new THREE.HemisphereLight('#ffffff', '#445', 1.2));
 const sun = new THREE.DirectionalLight('#fff', 1.6); sun.position.set(1, 2, 3); scene.add(sun);
 const grid = new THREE.GridHelper(400, 40, '#556', '#333a44'); grid.rotation.x = Math.PI / 2; scene.add(grid);
 let model = new THREE.Group(); scene.add(model);
+let parts = [], isolated = null;                   // N-96 Parts view (see showParts): [{obj, name, color, opacity, shown}]; isolated = {i, before}
 let viewAnim = null;                               // the view cube's camera swing in progress (see snapView)
 
 function sizeView() {
@@ -1853,6 +1854,7 @@ function setModel(g, label, note, m) {
   freeEdges(model); addEdges(g);
   scene.remove(model); model = g; scene.add(model);
   viewAnim = null;
+  showParts(m && m.mesh && m.mesh.format === 'glb' ? partsOf(g) : []);   // only a GLB lists parts; a parts spec or STL never does
   showFeatures(N.hasModel(m) ? m : null);
   $('viewtag').textContent = label;
   $('note').hidden = !note; $('note').textContent = note || '';
@@ -1890,6 +1892,92 @@ function showModel(m) {
 // hidden fallback (not used): the old instant gray extrude of the raw sketch
 function showRawFallback(spec) { show(spec, '#9aa3ad', 'Raw sketch (gray)', null); }
 window.__napkinRawFallback = showRawFallback;
+
+// N-96 Parts view: a GLB with 2 or more parts (post_model.py --parts writes one named node per part, extras.napkin_part;
+// a GLB from another tool: its top-level nodes) lists them in a see-through "Parts" panel at the right of the feature
+// dock: color swatch, name, eye. Each part keeps its own color. The eye shows or hides that part (its edge lines and
+// any orange highlight are its children, so they go with it); a tap on a name shows only that part, a second tap puts
+// back what showed before; Show all. Hidden parts are not picked and not in Save STL. Each device turns its own view
+// (nothing goes to the room); a new model shows every part. The fold is remembered on this device.
+const PARTS_KEY = 'napkin_parts';
+let partsOpen = (() => { let v = null; try { v = store && store.getItem(PARTS_KEY); } catch (e) { /* ignore */ } return v ? v === 'open' : innerWidth >= 600; })();
+const EYE_ON = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M10.6 5.1A10.7 10.7 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.2M6.6 6.6C3.8 8.4 2 12 2 12s3.6 7 10 7a10.5 10.5 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+const isSeen = o => { for (let p = o; p; p = p.parent) if (!p.visible) return false; return true; };   // it and every parent shown
+const hasMesh = o => { let f = false; o.traverse(c => { if (c.isMesh && !c.userData.isHighlight) f = true; }); return f; };
+const MAX_PART_ROWS = 64;               // more than this: shown as one model, no list
+function partsOf(g) {
+  const tagged = [];
+  g.traverse(o => { if (o.userData && o.userData.napkin_part && hasMesh(o)) tagged.push(o); });
+  let list = tagged;
+  if (!list.length) {                   // another tool's GLB: the scene's top-level nodes (as post_model.py lists them)
+    const sc = g.children.length === 1 ? g.children[0] : null;   // g wraps the loaded scene (showModel's place)
+    list = sc && !sc.isMesh ? sc.children.filter(hasMesh) : [];
+  }
+  return list.length > 1 && list.length <= MAX_PART_ROWS ? list : [];
+}
+function partOf(o) { return parts.find(p => { for (let q = o; q; q = q.parent) if (q === p.obj) return true; return false; }) || null; }
+function showParts(list) {
+  isolated = null;
+  parts = list.map((o, i) => {
+    let mat = null;
+    o.traverse(c => { if (!mat && c.isMesh && !c.userData.isHighlight) mat = Array.isArray(c.material) ? c.material[0] : c.material; });
+    const tag = o.userData.napkin_part || {};
+    const name = String(tag.name || o.userData.name || o.name || ('Part ' + (i + 1))).slice(0, 40);
+    o.visible = true;
+    return { obj: o, name, color: mat && mat.color ? '#' + mat.color.getHexString() : '#9aa3ad', opacity: mat && mat.transparent ? mat.opacity : 1, shown: true };
+  });
+  const ol = $('pvlist');
+  ol.textContent = '';
+  parts.forEach((p, i) => {
+    const li = document.createElement('li');
+    const sw = document.createElement('span'); sw.className = 'pvsw'; sw.style.background = p.color;
+    if (p.opacity < 1) sw.classList.add('see');      // see-through part: a lighter swatch with a dashed rim
+    const nm = document.createElement('button'); nm.type = 'button'; nm.className = 'pvname'; nm.textContent = p.name;
+    nm.title = 'Show only ' + p.name + ' (tap again to bring the others back)';
+    nm.onclick = () => isolatePart(i);
+    const eye = document.createElement('button'); eye.type = 'button'; eye.className = 'pveye';
+    eye.onclick = () => togglePart(i);
+    li.append(sw, nm, eye); ol.appendChild(li);
+  });
+  $('pvcount').textContent = parts.length ? String(parts.length) : '';
+  $('pview').hidden = !parts.length;
+  partsApply(); paintParts();
+}
+function partsApply() {
+  $('pview').classList.toggle('shut', !partsOpen);
+  $('pvtoggle').setAttribute('aria-expanded', partsOpen ? 'true' : 'false');
+  $('pvarrow').textContent = partsOpen ? '\u25BE' : '\u25B8';
+}
+function paintParts() {
+  [...$('pvlist').children].forEach((li, i) => {
+    const p = parts[i], eye = li.querySelector('.pveye');
+    li.classList.toggle('off', !p.shown); li.classList.toggle('iso', !!isolated && isolated.i === i);
+    eye.innerHTML = p.shown ? EYE_ON : EYE_OFF;        // fixed icons only; the name is text
+    eye.setAttribute('aria-pressed', p.shown ? 'true' : 'false');
+    eye.setAttribute('aria-label', (p.shown ? 'Hide ' : 'Show ') + p.name); eye.title = (p.shown ? 'Hide ' : 'Show ') + p.name;
+  });
+  $('pvall').disabled = parts.every(p => p.shown);
+}
+function applyParts() { for (const p of parts) p.obj.visible = p.shown; paintParts(); }
+function togglePart(i) {
+  isolated = null; parts[i].shown = !parts[i].shown; applyParts();
+  status((parts[i].shown ? 'Showing ' : 'Hid ') + parts[i].name + '.');
+}
+function isolatePart(i) {
+  if (isolated && isolated.i === i) {
+    const before = isolated.before; isolated = null;
+    parts.forEach((p, k) => { p.shown = before[k]; });
+    status('The other parts are back.');
+  } else {
+    const before = isolated ? isolated.before : parts.map(p => p.shown);   // from one isolate to another: "before" stays the first
+    parts.forEach((p, k) => { p.shown = k === i; });
+    isolated = { i, before };
+    status('Showing only ' + parts[i].name + '. Tap it again to bring the others back.');
+  }
+  applyParts();
+}
+function showAllParts() { isolated = null; for (const p of parts) p.shown = true; applyParts(); status('Showing all parts.'); }
 
 // feature tree: read-only, upper left of the 3D pane; the header folds it (remembered on this device)
 const FT_KEY = 'napkin_ftree';
@@ -2238,16 +2326,20 @@ function pickAt(cx, cy) {
   ndc.set((cx - r.left) / r.width * 2 - 1, -(cy - r.top) / r.height * 2 + 1);
   ray.setFromCamera(ndc, cam);
   model.updateMatrixWorld(true);
-  const h = ray.intersectObject(model, true).find(x => x.object.isMesh && !x.object.userData.isHighlight);
+  const h = ray.intersectObject(model, true).find(x => x.object.isMesh && !x.object.userData.isHighlight && isSeen(x.object));   // rays hit hidden parts too
   if (!h) return null;
   const o = h.object, p = o.worldToLocal(h.point.clone()), n = h.face ? h.face.normal : null;
   const r2 = v => Math.round(v * 100) / 100, r3 = v => Math.round(v * 1000) / 1000;
-  return { feature: featureOfFace(o, h.faceIndex), face: h.faceIndex, point: [r2(p.x), r2(p.y), r2(p.z)], normal: n ? [r3(n.x), r3(n.y), r3(n.z)] : null };
+  return { feature: featureOfFace(o, h.faceIndex), face: h.faceIndex, point: [r2(p.x), r2(p.y), r2(p.z)], normal: n ? [r3(n.x), r3(n.y), r3(n.z)] : null,
+    part: parts.length ? (partOf(o) || {}).name || null : null, obj: o };
 }
 function pickSurface(cx, cy) {
   const hit = pickAt(cx, cy);
   if (!hit) return;
-  if (!hit.feature || !featById(hit.feature)) { status('This model does not say which feature made that surface.'); return; }
+  if (!hit.feature || !featById(hit.feature)) {
+    const pt = parts.length && partOf(hit.obj);
+    status(pt ? 'That surface is on ' + pt.name + ' (no feature data for it).' : 'This model does not say which feature made that surface.'); return;
+  }
   selectFeature(hit.feature, { feature: hit.feature, point: hit.point, normal: hit.normal });
   status('Picked a surface of ' + featById(hit.feature).name + '. Ask Claude about it in the panel.');
 }
@@ -2274,6 +2366,8 @@ const dockBottom = () => { $('fdock').style.bottom = (Math.max($('bdock').offset
 new ResizeObserver(dockBottom).observe($('bdock'));
 dockBottom();
 $('chead').onclick = () => { if (chatBig()) return; chatOpen = !chatOpen; try { if (store) store.setItem(CHAT_KEY, chatOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } showChat(); savePrefsSoon(); };
+$('pvtoggle').onclick = () => { partsOpen = !partsOpen; try { if (store) store.setItem(PARTS_KEY, partsOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } partsApply(); };
+$('pvall').onclick = showAllParts;
 $('fthead').onclick = () => { ftOpen = !ftOpen; try { if (store) store.setItem(FT_KEY, ftOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } ftApply(); savePrefsSoon(); };
 ftApply();
 
@@ -2382,10 +2476,14 @@ $('send').onclick = async () => {
 $('unfreeze').onclick = () => { if (room && room.canDraw()) room.unfreeze(); };
 $('stl').onclick = () => {
   if (!model.children.length) { status('Make it 3D first.'); return; }
+  let shown = 0; model.traverseVisible(o => { if (o.isMesh && !o.userData.isHighlight) shown++; });
+  if (!shown) { status('Every part is hidden. Show a part first.'); return; }
   clearHighlight();                 // the orange pick overlay is not part of the model
   model.updateMatrixWorld(true);
-  const data = new STLExporter().parse(model, { binary: true });   // whatever is shown: parts spec or mesh
+  // whatever is shown: parts spec or mesh; hidden parts (Parts view) left out (the exporter itself takes every mesh)
+  const data = new STLExporter().parse({ traverse: cb => model.traverseVisible(cb) }, { binary: true });
   highlightFeature(selId);
+  if (parts.some(p => !p.shown)) status('Saved the ' + parts.filter(p => p.shown).length + ' of ' + parts.length + ' parts that show.');
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data])); a.download = 'sketch_part.stl'; a.click();
 };
 // full screen (Android, desktop, iPad). iPhone Safari has none: Add to Home Screen opens full screen instead.
@@ -2654,7 +2752,17 @@ window.NAPKIN_DEBUG = {
   edges: () => { let n = 0, segs = 0, shown = 0; model.traverse(o => { if (o.userData.isEdge) { n++; segs += o.geometry.attributes.position.count / 2; if (o.visible) shown++; } }); return { lines: n, segs, shown, on: edgesOn, label: $('edgesBtn').textContent }; },
   highlight: () => hlMeshes.reduce((a, h) => a + h.geometry.attributes.position.count / 3, 0),
   faceCount: fid => { let n = 0; model.traverse(o => { if (o.isMesh && !o.userData.isHighlight) { const t = tagsOf(o); if (t) for (const x of t) if ('f' + x === fid) n++; } }); return n; },
-  pickAt: (x, y) => pickAt(x, y),
+  pickAt: (x, y) => { const h = pickAt(x, y); if (h) delete h.obj; return h; },
+  parts: () => $('pview').hidden ? null : { open: !$('pview').classList.contains('shut'), isolated: isolated ? isolated.i : null, all: $('pvall').disabled,
+    rows: [...$('pvlist').children].map(li => ({ name: li.querySelector('.pvname').textContent, swatch: getComputedStyle(li.querySelector('.pvsw')).backgroundColor,
+      off: li.classList.contains('off'), iso: li.classList.contains('iso'), eye: li.querySelector('.pveye').getAttribute('aria-label') })),
+    parts: parts.map(p => { let edges = 0, edgesSeen = 0, tris = 0; const colors = [];
+      p.obj.traverse(o => { if (o.userData.isEdge) { edges++; if (isSeen(o)) edgesSeen++; }
+        if (o.isMesh && !o.userData.isHighlight) { const g = o.geometry; tris += (g.index ? g.index.count : g.attributes.position.count) / 3; colors.push('#' + o.material.color.getHexString()); } });
+      return { name: p.name, color: p.color, opacity: p.opacity, shown: p.shown, seen: isSeen(p.obj), colors, tris, edges, edgesSeen }; }) },
+  screenOfPart: name => { const p = parts.find(q => q.name === name); if (!p) return null; model.updateMatrixWorld(true);
+    const b = new THREE.Box3().setFromObject(p.obj), c = b.getCenter(new THREE.Vector3()).project(cam), r = renderer.domElement.getBoundingClientRect();
+    return { x: r.left + (c.x + 1) / 2 * r.width, y: r.top + (1 - c.y) / 2 * r.height }; },
   // a screen point (page px) where a click lands on a face made by fid (for the checks)
   screenOf: fid => {
     model.updateMatrixWorld(true);

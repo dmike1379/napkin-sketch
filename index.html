@@ -189,6 +189,8 @@
           <div id="fpsurf" hidden></div>
           <div id="fpaskrow"><input id="fpask" maxlength="1000" autocomplete="off" placeholder="Talk to Claude about this feature..."><button id="fpsend" type="button">Send</button></div>
         </div>
+        <!-- N-96: the parts of a multi-part model (color, name, eye); filled by showParts in js/app.js -->
+        <div id="pview" hidden><div id="pvhead"><button id="pvtoggle" type="button" aria-expanded="true">Parts <span id="pvcount"></span> <span id="pvarrow">&#9662;</span></button><button id="pvall" type="button" title="Show every part">Show all</button></div><ol id="pvlist"></ol></div>
       </div>
       <div id="vcube">
         <div id="vmenu" hidden>

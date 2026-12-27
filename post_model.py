@@ -2,6 +2,9 @@
 
     python post_model.py <CODE> <spec.json> [--db URL]
     python post_model.py <CODE> --mesh part.glb|part.stl [--name NAME] [--note TEXT] [--features F.json] [--db URL]
+    python post_model.py <CODE> --parts "Body=models/a.stl:#ffffff,Base=models/b.stl:#1f4fd8,Syringe=models/s.stl:#cfe8ff:0.4"
+                         [--out models/x.glb] [--name NAME] [--note TEXT]   (one model, a named colored part per file: N-96)
+    python post_model.py --parts "..." --out models/x.glb       (no room code: build the GLB only, nothing is sent)
     python post_model.py <CODE> --reply "text" [--feature f2] [--options "A text|B text"] [--keep-wait] [--db URL]
                                                                                       (a chat message, no model)
     python post_model.py --register <CODE> models/<code>_<n>.py [--name NAME] [--note TEXT]
@@ -12,6 +15,12 @@
 Writes the model to napkin/rooms/<CODE>/model (and clears the room's "Claude is building..." marker). Everyone in the room sees it, with its "note".
 Spec mode: the parts spec below, shown in blue. Mesh mode: {name, note, units: "mm", mesh: {format, data (base64)}};
 a GLB keeps its own colors, an STL shows blue.
+Parts (N-96): --parts "Name=file:#rrggbb[:opacity],..." (.stl or a single-part .glb each; opacity 0.05-1, under 1 = see-through)
+writes ONE GLB (parts_glb.py: one named node, mesh and material per part, extras.napkin_part) to --out (default
+models/<CODE>_parts.glb) and posts it like --mesh; the page lists the parts (swatch, name, eye; tap a name to show only it).
+Parts keep their own coordinates (one shared frame, mm, Z up). Over the size limit, closed parts are decimated; if that is not
+enough, it stops with an error and sends nothing. --parts needs numpy (and manifold3d for smooth shading and decimation).
+A multi-part GLB built elsewhere posts with --mesh as it is (its top-level nodes are the parts).
 Features (the feature tree + property panel in the page): --features F.json, a list of {id, type, name, detail, params}
 (type: revolve|extrude|cut|hole|fillet|chamfer|draft|pattern|boolean|other; params: flat {key: number|text|true/false}).
 --reply posts a message from Claude to the room's chat (napkin/rooms/<CODE>/chat/<key> = {who: "Claude", text, at, feature?})
@@ -26,7 +35,7 @@ Spec format (same as v1 model.json): {"name", "units": "mm", "note", "parts": [{
 Env NAPKIN_DB overrides the database address; posting needs the database secret
 (.secret/db_secret.txt or env NAPKIN_DB_AUTH; sent only to the project database, never printed).
 """
-import base64, json, os, re, sys, time, urllib.parse, urllib.request
+import base64, json, os, re, struct, sys, time, urllib.parse, urllib.request
 import safety
 
 DEFAULT_DB = safety.DEFAULT_DB
@@ -138,6 +147,40 @@ def mesh_model(path, name=None, note=None):
     return model, None
 
 
+def glb_part_names(data):
+    """The part names in GLB bytes (for the log): nodes with extras.napkin_part, else the scene's top-level nodes."""
+    try:
+        jl = struct.unpack_from('<I', data, 12)[0]
+        g = json.loads(data[20:20 + jl].decode('utf-8'))
+        nodes = g.get('nodes') or []
+        tagged = [str(n.get('name') or '') for n in nodes if isinstance((n.get('extras') or {}).get('napkin_part'), dict)]
+        if tagged:
+            return tagged
+        sc = (g.get('scenes') or [{}])[0]
+        return [str(nodes[i].get('name') or 'Part %d' % (k + 1)) for k, i in enumerate(sc.get('nodes') or []) if isinstance(i, int) and 0 <= i < len(nodes)]
+    except Exception:
+        return []
+
+
+def build_parts(text, out, log=log):
+    """--parts: write the one multi-part GLB (parts_glb.py). Returns (path, error)."""
+    try:
+        import parts_glb
+    except ImportError as e:
+        return None, '--parts needs numpy (pip install numpy manifold3d): %s' % e
+    try:
+        parts = parts_glb.parse_parts(text)
+        info = parts_glb.build(parts, out, MESH_MAX_BYTES, log=log)
+    except parts_glb.PartsError as e:
+        return None, str(e)
+    except Exception as e:
+        return None, 'could not build the parts GLB: %s' % e
+    log('    wrote %s: %d parts, %d KB%s' % (out, len(info['parts']), info['bytes'] // 1024,
+        (', decimated to %g %% of each part\'s size (%s)' % (info['decimated_pct'], ', '.join('%s %d -> %d triangles' % (p['name'], p['triangles_in'], p['triangles'])
+                                                                       for p in info['parts'] if p['triangles'] != p['triangles_in']))) if info['decimated_pct'] else ''))
+    return out, None
+
+
 def patch_room(db, code, patch, auth=None, timeout=20):
     """One PATCH on napkin/rooms/<CODE> (keys may be paths like chat/<key>). Quiet: returns None, or the error text
     (the auth value hidden). auth=None uses the database secret: the rules let only the secret post models and Claude's messages."""
@@ -212,9 +255,14 @@ def main(argv):
         return register_main(argv)
     db = os.environ.get('NAPKIN_DB', DEFAULT_DB)
     args, mesh, name, note, feats, reply, feature, keep_wait, options = [], None, None, None, None, None, None, False, None
+    parts, out = None, None
     i = 0
     while i < len(argv):
-        if argv[i] == '--reply':
+        if argv[i] == '--parts':
+            parts = argv[i + 1]; i += 1
+        elif argv[i] == '--out':
+            out = argv[i + 1]; i += 1
+        elif argv[i] == '--reply':
             reply = argv[i + 1]; i += 1
         elif argv[i] == '--options':
             options = argv[i + 1]; i += 1
@@ -235,6 +283,23 @@ def main(argv):
         else:
             args.append(argv[i])
         i += 1
+    if parts is not None:
+        if mesh:
+            log('ERROR use --parts or --mesh, not both'); log('DONE (nothing sent)'); return 2
+        if len(args) > 1 or (not args and not out):
+            log('ERROR --parts needs a room code, or --out FILE.glb to build only'); log('DONE (nothing sent)'); return 2
+        pcode = re.sub(r'[^A-Z0-9]', '', args[0].upper()) if args else None
+        if pcode is not None and not safety.valid_code(pcode):
+            log('ERROR not a room code: %s' % args[0]); log('DONE (nothing sent)'); return 2
+        out = out or os.path.join('models', '%s_parts.glb' % pcode)
+        if not out.lower().endswith('.glb'):
+            log('ERROR --out must be a .glb file'); log('DONE (nothing sent)'); return 2
+        log('0/3 building the parts GLB %s' % out)
+        mesh, bad = build_parts(parts, out)
+        if bad:
+            log('ERROR parts: %s' % bad); log('DONE (nothing sent)'); return 1
+        if pcode is None:
+            log('DONE (built %s; not sent: no room code)' % out); return 0
     reply_only = reply is not None and not mesh and len(args) == 1
     if reply is not None and not str(reply).strip():
         log('ERROR --reply needs some text'); log('DONE (nothing sent)'); return 2
@@ -262,6 +327,11 @@ def main(argv):
             log('ERROR could not read the mesh: %s' % e); log('DONE (nothing sent)'); return 1
         if bad:
             log('ERROR mesh: %s' % bad); log('DONE (nothing sent)'); return 1
+        names = glb_part_names(base64.b64decode(spec['mesh']['data'])) if spec['mesh']['format'] == 'glb' else []
+        if len(names) > 1:
+            log('    %d parts: %s' % (len(names), ', '.join(safety.one_line(n)[:40] for n in names[:12]) + (' ...' if len(names) > 12 else '')))
+        if parts is not None and not name:
+            spec['name'] = 'Parts (%d)' % len(names)
     else:
         try:
             with open(src, encoding='utf-8') as f:
