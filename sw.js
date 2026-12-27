@@ -5,7 +5,7 @@
    The logic is the shared one: shared/offline/sw_core.js (family-shared), way 'network-first': the page and our own code
    come from the network first, so an update shows on the next open. The PDF reader (shared/vendor/pdfjs-dist/) is not
    in the list: it is kept once it was used. */
-const VERSION = 'v32';
+const VERSION = 'v33';
 const PREFIX = 'napkin-';
 // shared-files: written by family-shared tools/sync.py from shared.json. Do not edit by hand.
 const SHARED_FILES = [
@@ -23,7 +23,7 @@ const SHARED_FILES = [
   'shared/vendor/three/0.160.0/examples/jsm/utils/BufferGeometryUtils.js',
   'shared/core/report.js',
 ];
-const SHARED_STAMP = '0b25c5876579';
+const SHARED_STAMP = '2d572f1cc1bf';
 // end shared-files
 const CORE = ['./', 'index.html', 'style.css', 'manifest.webmanifest',
   'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png',

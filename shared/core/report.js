@@ -31,7 +31,7 @@
     s = String(s == null ? '' : s);
     s = s.replace(/([\/\w.-])[?#][^\s'"]*/g, '$1');               // web address extras (?room=..., #...), full or relative
     s = s.replace(/ at \/[^\s:]+/g, ' at [path]');                   // database paths in Firebase errors (permission_denied at /rooms/...)
-    s = s.replace(/"[^"]*"/g, '"..."').replace(/'[^']{2,}'/g, "'...'");   // quoted data in parse and property errors ("Linnea's t", 'Lexi')
+    s = s.replace(/"[^"]*"/g, '"..."').replace(/'[^']{2,}'/g, "'...'");   // quoted data in parse and property errors ("Kid One's t", 'Kid Two')
     s = s.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]');
     s = s.replace(/[A-Za-z0-9_-]{24,}/g, '[id]');
     return s.length > MAX_LEN ? s.slice(0, MAX_LEN) : s;
