@@ -517,6 +517,18 @@
     s.p.forEach((c, i) => w(c, rep(i), i, isLin(s) || (s.k === 'P' && !s.z && (i === 0 || i === s.p.length - 1))));
     return H;
   };
+  // the dots Move shows (N-97): real ends and corners only, so a press anywhere else moves the whole shape. A circle, ellipse,
+  // slot, point or leader has none; a polygon keeps its corners (not its center), an arc its 2 ends (not the bulge), an open
+  // spline its 2 ends (not the control points). Each is one of N.handles(s), so it drags the same way.
+  N.cornerHandles = function (s) {
+    if (!isDraw(s)) return [];
+    const H = N.handles(s);
+    if (s.k === 'r' || s.k === 'q' || s.k === 'P' || isLin(s)) return H;
+    if (s.k === 'g') return H.slice(1);
+    if (s.k === 'a') return H.filter(h => h.end);
+    if (s.k === 's' && !N.isClosed(s) && H.length > 1) return [H[0], H[H.length - 1]];
+    return [];
+  };
   // ---------- push handles (Drag ends): a dot in the middle of each straight side, and one in the middle of a closed shape ----------
   // A side dot moves that side along ONE axis only, across the side (its normal), both of its ends together, length kept; the
   // sides next to it in the same shape stretch to follow. The center dot moves the whole shape freely. Only whole closed shapes
@@ -544,6 +556,27 @@
       H.push({ p: c, mid: 'center', moves: V.slice(), shift, set: q => { const d = shift(q); return N.mapShape(s, N.xfMove(d[0], d[1])); } });
     }
     return H;
+  };
+  // ---------- Move (N-97, N-100): a press inside a closed shape takes all of it; a closed shape turns about its own middle ----------
+  // the middle it turns about: where a rectangle's diagonals cross; a circle's, ellipse's or polygon's center; halfway along a slot;
+  // else the average of its points (the same middle as the center dot of Drag ends)
+  N.shapeCenter = function (s) {
+    if (s.k === 'r' || s.k === 'q') { const c = N.corners4(s); return mid(c[0], c[2]); }
+    if (s.k === 'c' || s.k === 'e' || s.k === 'g') return s.p[0].slice();
+    if (s.k === 'o') return mid(s.p[0], s.p[1]);
+    return s.p.reduce((o, v) => [o[0] + v[0] / s.p.length, o[1] + v[1] / s.p.length], [0, 0]);
+  };
+  // closed and worth a turn handle (a circle looks the same at every angle)
+  N.canTurn = s => isDraw(s) && N.isClosed(s) && s.k !== 'c' && Array.isArray(s.p) && s.p.length > 0;
+  // the closed shape p is inside, or null: the smallest one, so a circle drawn inside a plate is taken before the plate
+  N.insideShape = function (list, p) {
+    let best = null, ba = Infinity;
+    for (const s of list || []) {
+      if (!isDraw(s) || !N.isClosed(s)) continue;
+      const P = N.shapePts(s); if (P.length < 3 || !N.inside(p, P)) continue;
+      const a = Math.abs(N.area(P)); if (a < ba) { ba = a; best = s; }
+    }
+    return best;
   };
   // a freehand line pulled by one end: the far end stays, the rest follows
   N.pullStroke = function (pts, last, q) {
@@ -660,9 +693,9 @@
 
   // ---------- the toolbox: layouts and which tools are in the box (kept on this device) ----------
   N.LAYOUTS = {
-    mm: { name: 'Mechanical (mm)', unit: 'mm', tools: ['black', 'red', 'select', 'shLine', 'shRect', 'shCircle', 'arc3', 'cline', 'erase', 'trim', 'fillet', 'grab', 'dim', 'hole', 'type', 'move', 'hand', 'mirror'] },
-    in: { name: 'Mechanical (in)', unit: 'in', tools: ['black', 'red', 'select', 'shLine', 'shRect', 'shCircle', 'arc3', 'cline', 'erase', 'trim', 'fillet', 'grab', 'dim', 'hole', 'type', 'move', 'hand', 'mirror'] },
-    ft: { name: 'Room (ft)', unit: 'in', tools: ['black', 'red', 'select', 'shLine', 'pline', 'shRect', 'arcC', 'roomTool', 'erase', 'trim', 'extend', 'offset', 'grab', 'dim', 'type', 'notes', 'move', 'hand'] },
+    mm: { name: 'Mechanical (mm)', unit: 'mm', tools: ['black', 'red', 'select', 'shLine', 'shRect', 'shCircle', 'arc3', 'cline', 'erase', 'trim', 'fillet', 'dim', 'hole', 'type', 'move', 'hand', 'mirror'] },
+    in: { name: 'Mechanical (in)', unit: 'in', tools: ['black', 'red', 'select', 'shLine', 'shRect', 'shCircle', 'arc3', 'cline', 'erase', 'trim', 'fillet', 'dim', 'hole', 'type', 'move', 'hand', 'mirror'] },
+    ft: { name: 'Room (ft)', unit: 'in', tools: ['black', 'red', 'select', 'shLine', 'pline', 'shRect', 'arcC', 'roomTool', 'erase', 'trim', 'extend', 'offset', 'dim', 'type', 'notes', 'move', 'hand'] },
     my: { name: 'My layout', unit: '', tools: null }
   };
   // the saved text -> {cur, lists: {layout: [tool ids]}}; unknown and repeated ids go, a list never saved is the preset

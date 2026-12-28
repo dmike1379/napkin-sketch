@@ -265,10 +265,13 @@
       explode: { up: p => { const s = hitShape(p), x = s && N.explodeShape(s); if (!x) return say(s ? 'That is one piece already.' : 'Nothing there. ' + HINT.explode); swap(s, x, 'Explode'); say(x.length + ' single lines now. Undo takes it back.'); } },
       fillet: corner(false), chamfer: corner(true),
       grab: {
-        near: p => { let b = null, d = 22 / A.v.s; for (const s of S()) if (A.free(s) && N.isDrawn(s)) for (const h of N.handles(s).concat(N.pushHandles(s))) { const x = dist(h.p, p) * (h.end ? 0.8 : 1); if (x < d) { d = x; b = { s, h }; } }
-          for (const s of A.strokes()) if (A.free(s)) for (const l of [0, 1]) { const q = l ? s.pts[s.pts.length - 1] : s.pts[0]; if (dist(q, p) < d) { d = dist(q, p); b = { s, h: { p: q, end: true }, pull: l }; } } return b; },
+        // R = how near, in screen px (22 here); pointsOnly = Move's dots (N.cornerHandles: real ends and corners only; no side, center, width or control dots, no freehand ends)
+        // pointsOnly (Move): a small shape's dots reach less, at most 0.3 of its size on screen (never under 6 px), so a press on a
+        // small circle, box or short line still moves all of it and does not land on a dot every time
+        near: (p, R, pointsOnly) => { let b = null, d = (R || 22) / A.v.s; for (const s of S()) if (A.free(s) && N.isDrawn(s)) { const cap = pointsOnly ? dotReach(s, d) : d; for (const h of pointsOnly ? N.cornerHandles(s) : N.handles(s).concat(N.pushHandles(s))) { const x = dist(h.p, p) * (h.end ? 0.8 : 1); if (x < d && x < cap) { d = x; b = { s, h }; } } }
+          if (!pointsOnly) for (const s of A.strokes()) if (A.free(s)) for (const l of [0, 1]) { const q = l ? s.pts[s.pts.length - 1] : s.pts[0]; if (dist(q, p) < d) { d = dist(q, p); b = { s, h: { p: q, end: true }, pull: l }; } } return b; },
         hover: p => { const g = EDIT.grab.near(p); snap = g ? { p: g.h.p, k: 'end', guides: [] } : null; },
-        down: p => { grabbed = EDIT.grab.near(p); if (!grabbed) { const h = hitShape(p); if (h) say('Grab one of its ends or corners.'); return; } const g = grabbed; g.with = []; const at = g.h.mid ? g.h.moves : g.h.end ? [g.h.p] : []; if (O.together !== false) for (const q of at) for (const s of S()) if (s.id !== g.s.id && A.free(s)) for (const h of N.handles(s)) if (h.end && dist(h.p, q) < 0.6) g.with.push({ s, i: h.i, q }); },
+        down: (p, e, R, pointsOnly) => { grabbed = EDIT.grab.near(p, R, pointsOnly); if (!grabbed) { const h = hitShape(p); if (h) say('Grab one of its ends or corners.'); return; } const g = grabbed; g.with = []; const at = g.h.mid ? g.h.moves : g.h.end ? [g.h.p] : []; if (O.together !== false) for (const q of at) for (const s of S()) if (s.id !== g.s.id && A.free(s)) for (const h of N.handles(s)) if (h.end && dist(h.p, q) < 0.6) g.with.push({ s, i: h.i, q }); },
         move: (p, e, pr) => { const g = grabbed; if (!g || !pr.moved) return; const sk = { [g.s.id]: 1 }; g.with.forEach(w => { sk[w.s.id] = 1; }); const H = N.isLinear(g.s) && !g.h.mid ? g.s.p[g.h.i === 0 ? 1 : 0] : null; snap = find(p, H, sk); g.to = snap.p; if (!g.s.pts) { const o = N.shapeOk(g.h.set(g.to)); if (o) say(N.shapeText(o, A.unit())); } },
         up: (p, pr) => { const g = grabbed; grabbed = null; if (!g || !pr.moved || !g.to) return say(HINT.grab); if (g.s.pts) { A.room().moveStroke(g.s.id, N.pullStroke(g.s.pts, g.pull, g.to), 's'); return say('Moved the end. Undo takes it back.'); }
           const M = { [g.s.id]: g.h.set(g.to) }; if (!N.shapeOk(M[g.s.id])) return say('Too small. Drag farther out.'); g.with.forEach(w => { const s = M[w.s.id] || w.s; M[w.s.id] = N.handles(s)[w.i].set(follow(g, w)); }); if (relax(M, g.h.mid ? (g.h.mid === 'side' ? 'Push side' : 'Move shape') : 'Drag end')) say('Moved. Undo takes it back.'); },
@@ -295,6 +298,77 @@
       R.group(label, () => { if (sh.length) R.putShapes(sh, null, label); if (Object.keys(map).length) R.commit(label, map); }); A.redraw();
     }
 
+    // ---------- Move (N-97, N-100). app.js owns the Move tool and asks here first ----------
+    // While Move is on, every shape shows its end points and corners as dots. A press on a dot drags just that point, through the
+    // Drag ends code itself (same snaps, joined ends follow), so Ends is no longer needed for it. The closed shape Move last took
+    // shows a round turn handle above it: drag it round and the shape turns about its own middle (every 15 degrees with Snap on),
+    // one Undo step. A press anywhere else stays with app.js (the whole thing moves, as before).
+    let moveOn = false, mv = null, turnId = null;          // mv: 'grab' (a dot) or {turn, c, a0, x} while a press is Move's here
+    const MOVE_HINT = 'Move: drag a shape from inside or by its line, or any line or text. A dot moves just that point; the round handle turns the shape.';
+    const reach = e => (e && e.pointerType === 'mouse' ? 10 : 16);
+    function dotReach(s, R) {   // world units: R, or less for a small shape (see EDIT.grab.near)
+      const P = N.shapeExtent(s); if (!P || !P.length) return R;
+      const xs = P.map(q => q[0]), ys = P.map(q => q[1]), w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys);
+      return Math.min(R, Math.max(6 / A.v.s, 0.3 * (N.isClosed(s) ? Math.min(w, h) : Math.max(w, h))));
+    }   // screen px round a dot: a pen or a finger lands less exactly than a mouse
+    const turnShape = () => { const s = turnId && S().find(x => x.id === turnId); return s && A.free(s) && N.canTurn(s) ? s : null; };
+    function turnSpot(s) {   // the turn handle: a fixed screen distance above the top of the shape, on a stem from its middle
+      const P = N.shapeExtent(s), c = N.shapeCenter(s), top = Math.min(...P.map(q => q[1]));
+      return { c, at: [c[0], top - 34 / A.v.s], top: [c[0], top] };
+    }
+    const turnText = a => { const d = -a * 180 / Math.PI; return N.fmtNum(Math.abs(d) < 1e-9 ? 0 : d) + '\u00b0'; };
+    // what = 'turn' (only the turn handle) or 'point' (a shape's dot). true = this press is ours: send its moves and lift here
+    function moveDown(p, e, what) {
+      if (!moveOn || mv || !A.room() || !A.room().canDraw()) return false;
+      if (what === 'turn') {
+        const s = turnShape(); if (!s) return false; const T = turnSpot(s);
+        if (dist(T.at, p) * A.v.s > reach(e) + 4) return false;
+        press = { p, x: e.clientX, y: e.clientY, moved: false }; mv = { turn: s, c: T.c, a0: ang(T.c, p), x: 0 }; say('Turn: drag round. ' + (A.snapOn() ? 'It snaps every 15\u00b0.' : 'Freeform.')); return true;
+      }
+      if (!EDIT.grab.near(p, reach(e), true)) return false;
+      press = { p, x: e.clientX, y: e.clientY, moved: false }; EDIT.grab.down(p, e, reach(e), true);
+      if (!grabbed) { press = null; return false; }
+      mv = 'grab'; turnId = N.canTurn(grabbed.s) ? grabbed.s.id : null; return true;
+    }
+    function moveMove(p, e) {
+      if (!mv || !press) return;
+      if (!press.moved && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) press.moved = true;
+      if (mv === 'grab') EDIT.grab.move(p, e, press);
+      else if (press.moved) {
+        let a = ang(mv.c, p) - mv.a0; while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI;
+        const st = Math.PI / 12; mv.x = A.snapOn() ? Math.round(a / st) * st : a; say('Turn ' + turnText(mv.x) + (A.snapOn() ? '' : ' (freeform)'));
+      }
+      A.redraw();
+    }
+    function moveUp(p, e, ok) {
+      const m = mv, pr = press; mv = null; press = null; if (!m) return;
+      if (m === 'grab') { if (ok && pr && pr.moved) EDIT.grab.up(p, pr); else if (ok) say(MOVE_HINT); grabbed = null; snap = null; A.redraw(); return; }
+      if (ok && pr && pr.moved && Math.abs(m.x) > 1e-9) { const c = m.c, a = m.x; if (apply(['sh:' + m.turn.id], 'Rotate', () => N.xfRotate(c, a))) say('Turned ' + turnText(a) + '. Undo takes it back.'); }
+      else if (ok) say('Turn: drag the round handle around the shape.');
+      A.redraw();
+    }
+    // a mouse with no button down: '' over nothing of ours, 'point' over a dot, 'turn' over the turn handle (app.js sets the cursor)
+    function moveHover(p) {
+      if (!moveOn || mv) return '';
+      const s = turnShape(), T = s && turnSpot(s), g = EDIT.grab.near(p, 10, true), was = snap;
+      snap = g ? { p: g.h.p, k: 'end', guides: [] } : null; if (snap !== was && (snap || was)) A.redraw();
+      return T && dist(T.at, p) * A.v.s <= 14 ? 'turn' : g ? 'point' : '';
+    }
+    function paintMove(c, w) {
+      c.fillStyle = '#fff'; c.strokeStyle = PICK; c.lineWidth = 1.5 * w;
+      for (const s of S()) if (A.free(s) && N.isDrawn(s) && !(grabbed && grabbed.s.id === s.id)) for (const h of N.cornerHandles(s)) { c.beginPath(); c.arc(h.p[0], h.p[1], 4.5 * w, 0, 7); c.fill(); c.stroke(); }
+      if (mv === 'grab') for (const s of EDIT.grab.shown()) if (s.pts) A.drawLine(c, s.pts, s, 0.6); else A.drawShape(c, s, 0.6);
+      const s = turnShape(); if (!s || mv === 'grab') return;
+      if (mv && mv.turn && mv.x) A.drawShape(c, N.mapShape(mv.turn, N.xfRotate(mv.c, mv.x)), 0.55);
+      const T = turnSpot(s), r = 9 * w, q = mv && mv.turn ? T.c : null;
+      c.strokeStyle = PICK; c.lineWidth = 1.5 * w; c.beginPath(); c.moveTo(T.top[0], T.top[1]); c.lineTo(T.at[0], T.at[1] + r); c.stroke();
+      c.fillStyle = '#fff'; c.lineWidth = 2 * w; c.beginPath(); c.arc(T.at[0], T.at[1], r, 0, 7); c.fill(); c.stroke();
+      c.beginPath(); c.arc(T.at[0], T.at[1], r * 0.52, -Math.PI * 0.95, Math.PI * 0.45); c.stroke();   // the turning arrow inside
+      const e = [T.at[0] + r * 0.52 * Math.cos(Math.PI * 0.45), T.at[1] + r * 0.52 * Math.sin(Math.PI * 0.45)];
+      c.fillStyle = PICK; c.beginPath(); c.moveTo(e[0] - 3.2 * w, e[1] - 1.5 * w); c.lineTo(e[0] + 2.2 * w, e[1] + 3 * w); c.lineTo(e[0] - 2.6 * w, e[1] + 3.6 * w); c.closePath(); c.fill();
+      if (q) { c.strokeStyle = MARK; c.lineWidth = 2 * w; c.beginPath(); c.moveTo(q[0] - 9 * w, q[1]); c.lineTo(q[0] + 9 * w, q[1]); c.moveTo(q[0], q[1] - 9 * w); c.lineTo(q[0], q[1] + 9 * w); c.stroke(); }
+    }
+
     // ---------- relation marks ----------
     function marks() { const n = {}, o = []; for (const R of S()) if (R.k === 'R') for (const id of [R.a, R.b]) { const s = id && S().find(x => x.id === id); if (!s) continue; const k = n[id] = (n[id] || 0) + 1; o.push({ id: R.id, r: R.r, at: N.relSpot(id === R.b ? Object.assign({}, R, { i: R.j }) : R, s, k - 1, A.v.s) }); } return o; }
 
@@ -303,7 +377,8 @@
       const z = A.v.s, w = 1 / z;
       c.save(); c.lineJoin = c.lineCap = 'round';
       if (O.relMarks !== false) { c.font = `700 ${11 * w}px system-ui, sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; for (const m of marks()) { c.fillStyle = tool === 'rel' ? '#1a8f3c' : 'rgba(26,143,60,.75)'; c.beginPath(); c.rect(m.at[0] - 9 * w, m.at[1] - 8 * w, 18 * w, 16 * w); c.fill(); c.fillStyle = '#fff'; c.fillText(N.REL_ICON[m.r], m.at[0], m.at[1]); } }
-      if (!tool || !A.room() || !A.room().canDraw()) return c.restore();
+      if ((!tool && !moveOn) || !A.room() || !A.room().canDraw()) return c.restore();
+      if (moveOn) paintMove(c, w);
       prune();
       const glow = (x, k, col, lw) => { c.strokeStyle = col; c.lineWidth = lw * w; c.beginPath(); const P = k === 'sh' ? N.shapePts(x) : k === 's' ? x.pts : null; if (P && P.length > 1) P.forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); else { const q = ptsOf(k + ':' + x.id)[0] || [0, 0]; c.arc(q[0], q[1], 12 * w, 0, 7); } c.stroke(); if (k === 'sh' && (x.k === 'n' || x.k === 'N')) { const b = N.noteBox(x); c.strokeRect(b.x, b.y, b.w, b.h); } };
       for (const key of sel) { const x = thing(key); if (x) glow(x, kindOf(key), 'rgba(255,138,0,.55)', 8); }
@@ -321,7 +396,7 @@
       }
       if (held && held.c) { c.strokeStyle = MARK; c.lineWidth = 2 * w; c.beginPath(); c.arc(held.c[0], held.c[1], 7 * w, 0, 7); c.moveTo(held.c[0] - 11 * w, held.c[1]); c.lineTo(held.c[0] + 11 * w, held.c[1]); c.moveTo(held.c[0], held.c[1] - 11 * w); c.lineTo(held.c[0], held.c[1] + 11 * w); c.stroke(); }
       if (held && held.a && held.b && tool === 'mirror') { c.strokeStyle = MARK; c.setLineDash([8 * w, 5 * w]); c.lineWidth = 2 * w; c.beginPath(); c.moveTo(held.a[0], held.a[1]); c.lineTo(held.b[0], held.b[1]); c.stroke(); c.setLineDash([]); }
-      if (snap && (press || cand || (DRAW() && snap.k && snap.k !== 'grid') || tool === 'grab')) {
+      if (snap && (press || cand || (DRAW() && snap.k && snap.k !== 'grid') || tool === 'grab' || moveOn)) {
         c.strokeStyle = '#12a150'; c.lineWidth = 1.2 * w; c.setLineDash([6 * w, 5 * w]); for (const g of snap.guides) { c.beginPath(); c.moveTo(g[0][0], g[0][1]); c.lineTo(g[1][0], g[1][1]); c.stroke(); } c.setLineDash([]);
         const q = snap.p, r = 7 * w; c.strokeStyle = MARK; c.lineWidth = 2 * w; c.beginPath();
         if (snap.k === 'end') c.rect(q[0] - r, q[1] - r, 2 * r, 2 * r); else if (snap.k === 'mid') { c.moveTo(q[0], q[1] - r); c.lineTo(q[0] + r, q[1] + r); c.lineTo(q[0] - r, q[1] + r); c.closePath(); } else if (snap.k === 'center' || snap.k === 'tan') c.arc(q[0], q[1], r, 0, 7); else if (snap.k === 'quad') { c.moveTo(q[0], q[1] - r); c.lineTo(q[0] + r, q[1]); c.lineTo(q[0], q[1] + r); c.lineTo(q[0] - r, q[1]); c.closePath(); }
@@ -332,8 +407,12 @@
     }
     const D = {
       has: id => !!SHAPES[id] || !!EDIT[id], hint: id => HINT[id], tool: () => tool, busy: () => pts.length > 0 || !!held, points: () => pts.length, picked: () => [...sel],
-      set: id => { const keep = id && EDIT[id] && ['select', 'copy', 'rotate', 'scale', 'mirror', 'patL', 'patC', 'del'].includes(id); tool = id || null; pts = []; cand = null; snap = null; press = null; held = null; box = null; grabbed = null; if (!keep) sel.clear(); if (id === 'del' && sel.size) removeSel(); },
+      set: id => { const keep = id && EDIT[id] && ['select', 'copy', 'rotate', 'scale', 'mirror', 'patL', 'patC', 'del'].includes(id); tool = id || null; pts = []; cand = null; snap = null; press = null; held = null; box = null; grabbed = null; mv = null; if (!keep) sel.clear(); if (id === 'del' && sel.size) removeSel(); },
       down, move, up, hover, finish, cancel, paint, removeSel, restyle, trimAt, hit, marks, multi: () => DRAW() && !need(SHAPES[tool]),
+      // Move (app.js): on / off; a press, its moves and its lift; hover; the shape whose turn handle shows (took: a whole-shape grab)
+      setMove: on => { moveOn = !!on; mv = null; grabbed = null; snap = null; if (!moveOn) turnId = null; }, moveOn: () => moveOn, moveDown, moveMove, moveUp, moveHover,
+      took: id => { const s = id && S().find(x => x.id === id); turnId = s && N.canTurn(s) ? id : null; }, turning: () => turnId, moveHint: () => MOVE_HINT,
+      turnAt: () => { const s = turnShape(); return s ? turnSpot(s).at : null; },
       pickAll: () => { all().forEach(k => sel.add(k)); say(sel.size + ' picked.'); A.options(); A.redraw(); }, pickNone: () => { sel.clear(); A.options(); A.redraw(); }, pickLast: () => { if (last && byId(last)) sel.add('sh:' + last); }
     };
     return D;

@@ -204,6 +204,15 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 #pvcount { color: #b9c4d0; font-weight: 400; }
 #pvall { background: transparent; color: #8fc1ff; border: 0; font-size: 12px; padding: 5px 10px; min-height: 0; }
 #pview.shut #pvlist, #pview.shut #pvall { display: none; }
+/* N-101 section view bar: bottom of the 3D pane, above the chat; gone in the small window and behind a big chat */
+#sect { order: -1; align-self: flex-start; pointer-events: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; max-width: 100%;
+  background: rgba(10,14,20,.72); color: #e8eef5; border: 1px solid rgba(255,255,255,.18); border-radius: 8px; padding: 4px 6px; font-size: 13px; }
+#sect[hidden], #right.small #sect, :is(#right, #chatpane).chatbig #sect { display: none; }
+#sect button { min-height: 34px; min-width: 34px; padding: 2px 8px; font-size: 13px; background: rgba(255,255,255,.08); color: #fff;
+  border: 1px solid rgba(255,255,255,.3); border-radius: 6px; touch-action: manipulation; }
+#sect button[aria-pressed="true"] { background: #2f7de1; border-color: #8fc1ff; }
+#sectAt { width: min(220px, 30vw); min-height: 30px; margin: 0 4px; accent-color: #ffd76b; touch-action: none; }
+#sectVal { min-width: 72px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #pvlist { list-style: none; margin: 0; padding: 0 4px 5px 8px; }
 #pvlist li { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 0 0 4px; border-radius: 4px; }
 #pvlist li.iso { background: rgba(47,125,225,.55); }
@@ -424,13 +433,24 @@ button.pen.go { border: 3px solid #2f7de1; background: #dcebff; box-shadow: 0 0 
 .fonts { display: inline-flex; flex-wrap: wrap; gap: 5px; } .fonts button { min-height: 40px; padding: 3px 8px; font-size: 11px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
 /* the toolbox at the pointer */
 #sbox { position: fixed; z-index: 32; background: #2a2f36f7; border: 2px solid #2f7de1; border-radius: 14px; padding: 8px; box-shadow: 0 8px 26px rgba(0,0,0,.6); max-height: calc(100dvh - 8px); display: flex; flex-direction: column; gap: 8px; animation: sboxin .1s ease-out; }
-@keyframes sboxin { from { transform: scale(.85); opacity: .3; } } .sgrid { display: grid; gap: 6px; overflow-y: auto; min-height: 0; justify-content: center; } .shead { grid-column: 1 / -1; font-size: 13px; font-weight: 700; color: #9fd3ff; margin-top: 2px; }
+@keyframes sboxin { from { transform: scale(.85); opacity: .3; } } .sgrid { display: grid; gap: 6px; overflow-y: auto; overflow-x: hidden; min-height: 0; justify-content: center; padding: 6px 6px 0 0; } .shead { grid-column: 1 / -1; font-size: 13px; font-weight: 700; color: #9fd3ff; margin-top: 2px; }
 .sfoot { flex: none; display: flex; gap: 6px; } .sfoot button { flex: 1; font-size: 15px; min-height: 42px; padding: 6px 8px; } .sundo { background: #2f7de1; }
 @media (prefers-reduced-motion: reduce) { #sbox { animation: none; } }
 /* the side sheet: the toolbox editor, layers, snaps, history, notes */
 #sheet { position: fixed; inset: 0; z-index: 25; background: rgba(0,0,0,.28); display: flex; justify-content: flex-start; padding: 10px; } .scard { width: min(430px, 100%); max-height: 100%; background: #2a2f36; border: 1px solid #5a6572; border-radius: 14px; box-shadow: 0 8px 30px rgba(0,0,0,.6); display: flex; flex-direction: column; align-self: flex-start; }
 .shd { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; font-size: 19px; border-bottom: 1px solid #48505b; } #sheetBody { overflow-y: auto; padding: 10px 12px 14px; display: flex; flex-direction: column; gap: 9px; } .ehelp { margin: 0; color: #b9c4d0; font-size: 14px; line-height: 1.35; }
 .etabs, .erow { display: flex; flex-wrap: wrap; gap: 6px; } .etabs button, .erow button { font-size: 15px; min-height: 42px; padding: 6px 12px; } .emine { display: flex; flex-wrap: wrap; gap: 6px; background: #1d2126; padding: 8px; border-radius: 10px; } .emine .pen { touch-action: none; } .emine .chosen { border-color: #ff8a00; box-shadow: 0 0 0 3px rgba(255,138,0,.5); }
+/* N-99: the floating Layers window (app.js places it; drawing goes on underneath) */
+#lwin { position: fixed; z-index: 24; left: 10px; top: 60px; width: min(380px, calc(100vw - 16px)); max-height: min(72vh, 560px); background: #2a2f36f2; border: 1px solid #5a6572; border-radius: 14px; box-shadow: 0 8px 26px rgba(0,0,0,.55); display: flex; flex-direction: column; }
+/* a confirm, people, pages or history box, or the keypad typing a value (it has OK), above the page: Layers steps out of the way until it
+   closes. The Text tool's keypad (no OK; up the whole time the tool is in hand) leaves it be */
+body:has(#confirm:not([hidden]), #people:not([hidden]), #pages:not([hidden]), #history:not([hidden]), #keys:not([hidden]) #kok:not([hidden])) #lwin { visibility: hidden; }
+.lwhd { flex: none; display: flex; align-items: center; gap: 6px; padding: 5px 6px; border-bottom: 1px solid #48505b; font-size: 17px; } #lwinTitle { flex: 1; } #lgrip { min-width: 46px; min-height: 40px; padding: 0; font-size: 20px; cursor: grab; touch-action: none; background: #3a424d; } #lwinClose { min-width: 46px; min-height: 40px; padding: 0; font-size: 18px; }
+#lwinBody { overflow-y: auto; padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 8px; }
+/* N-98: + on a tool that is not in your toolbox yet (All tools, and the list in Your toolbox) */
+.scell { position: relative; } .sadd { position: absolute; right: -5px; top: -5px; width: 28px; height: 28px; min-height: 0; padding: 0; border-radius: 50%; background: #1a8f3c; color: #fff; border: 2px solid #fff; font: 700 18px/1 system-ui, sans-serif; display: flex; align-items: center; justify-content: center; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+.sadd::before { content: ''; position: absolute; inset: -5px; border-radius: 50%; }   /* a 38 px finger target round the 28 px dot */
+.ebadge { margin-left: auto; flex: none; width: 22px; height: 22px; border-radius: 50%; background: #1a8f3c; color: #fff; font: 700 16px/22px system-ui, sans-serif; text-align: center; font-style: normal; } .eadd.in .ebadge { background: #fff; color: #2f7de1; }
 .eall { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 5px; } .eadd { display: flex; align-items: center; gap: 7px; font-size: 14px; min-height: 42px; padding: 4px 8px; background: #353b44; text-align: left; white-space: normal; line-height: 1.1; } .eadd svg { width: 22px; height: 22px; flex: none; } .eadd.in { background: #2f7de1; }
 .chk { font-size: 17px; display: flex; gap: 10px; align-items: center; min-height: 38px; } .chk input { width: 24px; height: 24px; flex: none; }
 .lrow { display: flex; gap: 5px; align-items: center; background: #353b44; border-radius: 10px; padding: 5px; } .lrow.cur { outline: 2px solid #2f7de1; } .lrow input { flex: 1; min-width: 60px; font-size: 16px; } .lrow button { font-size: 13px; min-height: 40px; padding: 4px 8px; } .lrow .off { background: #8a5a1f; } .lcol { width: 44px; }

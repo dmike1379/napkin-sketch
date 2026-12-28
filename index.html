@@ -119,6 +119,7 @@
     <button id="three">Split view</button>
     <button id="fs">Full screen</button>
     <button id="edgesBtn">Edge lines: on</button>
+    <button id="sectBtn" aria-pressed="false">Section view: off</button>
     <button id="toolsBtn" class="tool">Your toolbox...</button>
     <button id="layersBtn">Layers...</button>
     <button id="snapsBtn" class="tool">Snap settings...</button>
@@ -202,6 +203,8 @@
       </div>
       <div id="building" hidden><div id="bspin"></div><div id="btext">Claude is building...</div><div id="btime"></div></div>
       <div id="bdock">
+        <!-- N-101 section view: the cut's axis, where it is, which half shows (js/app.js setSection) -->
+        <div id="sect" hidden role="group" aria-label="Section view"><button type="button" data-axis="x" aria-pressed="true" title="Cut across X">X</button><button type="button" data-axis="y" aria-pressed="false" title="Cut across Y">Y</button><button type="button" data-axis="z" aria-pressed="false" title="Cut across Z">Z</button><input id="sectAt" type="range" min="0" max="1000" step="1" value="500" aria-label="Where the cut is"><span id="sectVal" aria-live="polite"></span><button type="button" id="sectFlip" title="Show the other half">Flip</button><button type="button" id="sectOff" title="Section view off" aria-label="Section view off">&#10005;</button></div>
         <div id="chat" hidden><button id="chead" type="button" aria-expanded="true">Chat with Claude <span id="ccount"></span> <span id="carrow">&#9662;</span></button><button id="cread" type="button" aria-pressed="false" hidden>Read to me</button><ol id="clist"></ol>
           <div id="creply" hidden><input id="cin" maxlength="1000" autocomplete="off" placeholder="Reply to Claude..."><button id="csend" type="button">Send</button></div>
           <div id="chint" hidden>Request the pen to reply</div></div>
@@ -216,6 +219,8 @@
   </div>
   <div id="sbox" hidden role="dialog" aria-label="Toolbox"></div>
   <div id="sheet" hidden><div class="scard" role="dialog" aria-labelledby="sheetTitle"><div class="shd"><b id="sheetTitle"></b><button id="sheetClose" type="button" class="go">Done</button></div><div id="sheetBody"></div></div></div>
+  <!-- N-99: the Layers window floats over the sketch (drag the grip), and drawing goes on while it is open -->
+  <div id="lwin" hidden role="dialog" aria-labelledby="lwinTitle"><div class="lwhd"><button id="lgrip" type="button" title="Drag to move the Layers window anywhere" aria-label="Move the Layers window">&#10303;</button><b id="lwinTitle">Layers</b><button id="lwinClose" type="button" title="Close Layers" aria-label="Close Layers">&#10005;</button></div><div id="lwinBody"></div></div>
   <div id="keys" hidden>
     <div id="kresize" title="Drag to make the keyboard bigger or smaller"></div>
     <div id="ktop"><button id="kgrip" type="button" title="Drag to move the keyboard anywhere">&#10303;</button><div id="kshow">&nbsp;</div><button data-k="ok" id="kok" class="go" hidden>OK</button><button id="kdel" type="button" hidden title="Remove this text">Delete</button><button id="kdock" type="button" hidden title="Put the keyboard back in its place">Dock</button><button data-k="close">Close</button></div>

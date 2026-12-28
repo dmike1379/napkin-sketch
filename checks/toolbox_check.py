@@ -1,8 +1,10 @@
 """Napkin Sketch - browser check of the toolbox, every 2D drafting tool and the 3 panels, served locally with the in-memory test database (?fake=1).
 Every tool is picked in the page (S and All tools; press and hold on touch), used with a real mouse or real touch events, and taken back and
 put back with Undo and Redo, at 1180 x 820 (mouse, touch) and 844 x 390 (mouse, touch).
-Prints PASS/FAIL lines and DONE.   Run from the repo:  python checks/toolbox_check.py [--only desk|desktouch|phone|phonetouch] [--shots DIR]"""
-import time, functools, http.server, json, os, re, sys, threading
+Also: Move (N-97: inside a shape, a wider reach for a finger, the dots move one point; N-100: the turn handle, 15 degree steps, one Undo),
+the + that puts a tool on your toolbox and Done after a drag in the editor (N-98), and the floating Layers window (N-99).
+Prints PASS/FAIL lines and DONE.   Run from the repo:  python checks/toolbox_check.py [--only desk|desktouch|phone|phonetouch] [--part ui|panels|tools|optkeys|moves|boxes] [--shots DIR]"""
+import time, functools, http.server, json, math, os, re, sys, threading
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -117,6 +119,11 @@ class Dev:
     def ev(self, js, *a): return self.g.evaluate(js, *a)
     def at(self, x, y): s = self.ev('NAPKIN_DEBUG.toScreen(%f, %f)' % (x, y)); return s['x'], s['y']
 
+    def px(self, x, y):   # the screen color at a page point (r, g, b)
+        import io
+        from PIL import Image
+        return Image.open(io.BytesIO(self.g.screenshot(clip={'x': x - 1, 'y': y - 1, 'width': 3, 'height': 3}))).convert('RGB').getpixel((1, 1))
+
     def finger(self, kind, pts): self.cdp.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': [{'x': x, 'y': y, 'id': i} for i, (x, y) in enumerate(pts)]})
 
     def press(self, x, y, x2=None, y2=None, hold=0, steps=6):
@@ -159,15 +166,19 @@ class Dev:
 def cond(js): return '() => { const D = NAPKIN_DEBUG, r = D.room(), S = r.shapeList(), ST = r.strokeList(), DM = D.dims(), HO = r.holeList(); ' + near + ' try { return !!(' + js + '); } catch (e) { return false; } }'
 
 
-def tools(d):
+def clear_room(d):
+    """room for the drawing: the toolbox folded, the windows folded to tabs at the bottom right, a set zoom"""
     ev = d.ev; ev("NAPKIN_DEBUG.tb().setLayout('mm', true)")
-    # room for the drawing: the toolbox folded, the windows folded to tabs at the bottom right
     if not ev('document.getElementById("tbx").hidden'): d.tap_el('#tbxMin')
     for k in ('left', 'right', 'chatpane'):
         if ev('(k => { const e = document.getElementById(k); return e.classList.contains("win") && e.style.display !== "none"; })("%s")' % k): d.tap_el('#%s .pipmin' % k)
     ev("(() => { const l = NAPKIN_DEBUG.layout(); ['3d','chat'].forEach((k, i) => { l.win[k].e = 'r'; l.win[k].at = 0.7 + 0.3 * i; }); })()"); d.g.set_viewport_size({'width': d.w, 'height': d.h - 1}); d.g.wait_for_timeout(60); d.g.set_viewport_size({'width': d.w, 'height': d.h}); d.g.wait_for_timeout(80)
     if d.h < 460: ev("NAPKIN_DEBUG.setView && NAPKIN_DEBUG.setView(0.95, 60, 10)")
     else: ev("NAPKIN_DEBUG.setView(1.6, 40, 40)")
+
+
+def tools(d):
+    ev = d.ev; clear_room(d)
     for tool, opt, first, moves, want in TOOLS:
         if TOOL and tool not in TOOL.split(','): continue
         ev("NAPKIN_DEBUG.room().clear('s')"); ev("o => { Object.assign(NAPKIN_DEBUG.opts(), {len:'',w:'',h:'',dia:'',rad:'',across:'',slotW:'',space:'',angle:'',factor:'',flats:false}, o); }", opt)
@@ -238,8 +249,8 @@ def ui(d):
     if d.h < 460 and g.is_visible('#topt'): d.tap_el('#toptMin')
     d.tap_el('#clearHold'); d.check(ev('NAPKIN_DEBUG.room().shapeList().length') == 1, 'a tap on Clear does nothing'); r = g.locator('#clearHold').bounding_box(); d.press(r['x'] + 20, r['y'] + 15, hold=1100); d.check(ev('NAPKIN_DEBUG.room().shapeList().length') == 0, 'holding it clears'); d.tap_el('#undo'); d.check(ev('NAPKIN_DEBUG.room().shapeList().length') == 1, 'one Undo brings it all back')
     # layers
-    d.box(); d.tap_el('#sAll'); d.tap_el('#sbox [data-t="layers"]'); d.tap_el('#layerAdd'); d.check(ev('NAPKIN_DEBUG.curLayer()') == 1, 'a new layer, in use'); d.tap_el('#sheetClose'); d.box(); d.tap_el('#sbox [data-t="shLine"]'); d.press(*d.at(X0, 200), *d.at(X0 + 120, 240)); d.check(ev('NAPKIN_DEBUG.room().shapeList().filter(s => s.k == "l").pop().L') == 1, 'a line lands on it')
-    ev("NAPKIN_DEBUG.tb().layerSheet()"); d.tap_el('[data-l="0"] .luse'); d.tap_el('[data-l="1"] .lcol'); d.tap_el('[data-l="1"] .leye'); d.shot('11_layers'); d.check(ev('NAPKIN_DEBUG.shapes().length') == 1 and ev('NAPKIN_DEBUG.pay().length') == 1, 'hidden: not shown, not sent to the PC'); d.tap_el('[data-l="1"] .leye'); d.tap_el('[data-l="1"] .llock'); d.tap_el('#sheetClose'); d.pick('del'); d.press(*d.at(X0 + 60, 220)); d.check(ev('NAPKIN_DEBUG.shapes().length') == 2, 'locked: it cannot be deleted'); g.keyboard.press('Escape')
+    d.box(); d.tap_el('#sAll'); d.tap_el('#sbox [data-t="layers"]'); d.tap_el('#layerAdd'); d.check(ev('NAPKIN_DEBUG.curLayer()') == 1, 'a new layer, in use'); d.tap_el('#lwinClose'); d.box(); d.tap_el('#sbox [data-t="shLine"]'); d.press(*d.at(X0, 200), *d.at(X0 + 120, 240)); d.check(ev('NAPKIN_DEBUG.room().shapeList().filter(s => s.k == "l").pop().L') == 1, 'a line lands on it')
+    ev("NAPKIN_DEBUG.tb().layerSheet()"); d.tap_el('[data-l="0"] .luse'); d.tap_el('[data-l="1"] .lcol'); d.tap_el('[data-l="1"] .leye'); d.shot('11_layers'); d.check(ev('NAPKIN_DEBUG.shapes().length') == 1 and ev('NAPKIN_DEBUG.pay().length') == 1, 'hidden: not shown, not sent to the PC'); d.tap_el('[data-l="1"] .leye'); d.tap_el('[data-l="1"] .llock'); d.tap_el('#lwinClose'); d.pick('del'); d.press(*d.at(X0 + 60, 220)); d.check(ev('NAPKIN_DEBUG.shapes().length') == 2, 'locked: it cannot be deleted'); g.keyboard.press('Escape')
     # history
     n = ev('NAPKIN_DEBUG.room().shapeList().length'); g.click('#moreBtn'); g.click('#clear'); g.click('#cyes'); g.wait_for_timeout(250); d.check(ev('NAPKIN_DEBUG.shapes().length') == 0, 'Clear from the menu'); ev('NAPKIN_DEBUG.tb().histSheet()'); g.wait_for_selector('#sheetBody [data-h="1"]'); g.wait_for_timeout(150); d.shot('12_history'); d.tap_el('#sheetBody [data-h="1"]'); g.wait_for_timeout(300); d.check(ev('NAPKIN_DEBUG.room().shapeList().length') == n, 'History: Restore puts the sketch back'); d.tap_el('#sheetClose')
     # snaps
@@ -294,12 +305,137 @@ def optkeys(d):
     ev("document.activeElement && document.activeElement.blur && document.activeElement.blur()"); g.keyboard.press('Escape')
 
 
+CORNERS = 'const C = NAPKIN.corners4(s), m = [(C[0][0] + C[2][0]) / 2, (C[0][1] + C[2][1]) / 2]'
+
+
+def moves(d):
+    """N-97 easy Move and N-100 the turn handle, with this device's mouse or finger"""
+    g, ev = d.g, d.ev; clear_room(d); s = ev('NAPKIN_DEBUG.view().s'); mouse = not d.touch
+    S = lambda: ev('NAPKIN_DEBUG.room().shapeList()'); steps = lambda: ev('NAPKIN_DEBUG.room().steps()')
+
+    def fresh(*L):
+        ev("NAPKIN_DEBUG.room().clear('s')"); ev("L => NAPKIN_DEBUG.room().group('setup', () => L.forEach(s => NAPKIN_DEBUG.room().addShape(s)))", list(L)); g.wait_for_timeout(30); return steps()
+
+    def drag(a, b): d.press(*d.at(*a), *d.at(*b))
+
+    def undo_redo(n, before, after, what):
+        for _ in range(n): ev("document.getElementById('undo').click()")
+        back = S() == before
+        for _ in range(n): ev("document.getElementById('redo').click()")
+        d.check(back and S() == after, what + ': Undo puts it back exactly, Redo again')
+    fresh(R1); d.pick('shLine'); g.wait_for_timeout(80); cx_, cy_ = d.at(260, 220); px_a = d.px(cx_, cy_)
+    d.pick('move'); d.check(ev('NAPKIN_DEBUG.tool()') == 'move' and 'inside' in ev('NAPKIN_DEBUG.status()'), 'Move: picked, and its hint says a press inside a shape takes it')
+    g.wait_for_timeout(80); px_b = d.px(cx_, cy_)
+    d.check(min(px_b) > 200 and sum(abs(a - b) for a, b in zip(px_a, px_b)) > 60, 'N-97: picking Move shows the corner dots at once, before any touch (%s -> %s)' % (px_a, px_b))
+    # 1. inside a rectangle (its middle has no dot in Move: the side and center dots are Drag ends only)
+    n0 = fresh(R1); b0 = S(); drag((180, 160), (220, 200)); x = S()[0]; n = steps() - n0
+    d.check(x['k'] == 'r' and abs(min(x['p'][0][0], x['p'][1][0]) - 140) < 1 and abs(min(x['p'][0][1], x['p'][1][1]) - 140) < 1 and abs(abs(x['p'][1][0] - x['p'][0][0]) - 160) < 0.01 and n == 1,
+            'N-97: a drag from inside a rectangle moves all of it (%d step)' % n)
+    undo_redo(n, b0, S(), 'inside move'); d.check(ev('NAPKIN_DEBUG.turning()') == x['id'] and ev('NAPKIN_DEBUG.turnAt()') is not None, 'N-100: the rectangle Move took shows its turn handle')
+    # 2. inside a circle, away from its center and quadrant dots: no turn handle (a circle looks the same turned)
+    fresh(C1); drag((210, 180), (250, 180)); x = S()[0]
+    d.check(abs(x['p'][0][0] - 220) < 1 and abs(x['p'][0][1] - 160) < 1 and abs(math.hypot(x['p'][1][0] - x['p'][0][0], x['p'][1][1] - x['p'][0][1]) - 60) < 0.01, 'N-97: a drag from inside a circle moves it, same size')
+    d.check(ev('NAPKIN_DEBUG.turning()') is None, 'N-100: a circle gets no turn handle')
+    # 2b. no dot at a circle's or a polygon's center: a press there moves all of it exactly as dragged (no snapping), same size
+    fresh(C1); drag((180, 160), (213, 171)); x = S()[0]
+    d.check(abs(x['p'][0][0] - 213) < 0.01 and abs(x['p'][0][1] - 171) < 0.01 and abs(math.hypot(x['p'][1][0] - x['p'][0][0], x['p'][1][1] - x['p'][0][1]) - 60) < 0.01, 'N-97: a press on a circle\'s center moves all of it, as dragged (%s)' % x['p'][0])
+    G6 = {'k': 'g', 'p': [[180, 160], [230, 160]], 'n': 6}; fresh(G6); drag((180, 160), (213, 171)); x = S()[0]
+    d.check(x['k'] == 'g' and abs(x['p'][0][0] - 213) < 0.01 and abs(x['p'][0][1] - 171) < 0.01 and abs(x['p'][1][0] - 263) < 0.01, 'N-97: a press on a polygon\'s center moves all of it, as dragged')
+    # 3. inside a closed outline (a triangle)
+    T3 = {'k': 'P', 'p': [[100, 100], [260, 100], [260, 220]], 'z': 1}; fresh(T3); drag((220, 150), (260, 150)); x = S()[0]
+    d.check(x['k'] == 'P' and x.get('z') and all(abs(q[0] - p0[0] - 40) < 1 and abs(q[1] - p0[1]) < 1 for q, p0 in zip(x['p'], T3['p'])), 'N-97: a drag from inside a closed outline moves every corner the same')
+    # 4. a circle inside a plate: the smaller one is taken, the plate stays
+    fresh(R1, {'k': 'c', 'p': [[150, 140], [180, 140]]}); drag((165, 150), (185, 150)); A_ = S(); r = [q for q in A_ if q['k'] == 'r'][0]; c = [q for q in A_ if q['k'] == 'c'][0]
+    d.check(r['p'] == R1['p'] and abs(c['p'][0][0] - 170) < 1, 'N-97: a press inside a circle inside a plate takes the circle, the plate stays')
+    # 5. a dot: just that corner moves, snapped to the grid (the Drag ends code)
+    n0 = fresh(R1); b0 = S(); drag((260, 220), (299, 241)); x = S()[0]; n = steps() - n0
+    d.check(x['k'] == 'r' and sorted([x['p'][0][0], x['p'][1][0]]) == [100, 300] and sorted([x['p'][0][1], x['p'][1][1]]) == [100, 240] and n == 1, 'N-97: dragging a corner dot moves just that corner, snapped (%s)' % x['p'])
+    undo_redo(n, b0, S(), 'corner dot')
+    # 6. the reach beside a line: 20 screen px off the top side (outside the shape) takes it with a finger, not with a mouse; 10 px takes it with both
+    fresh(R1); y20 = 100 - 20 / s; drag((180, y20), (220, y20)); x = S()[0]; moved = abs(min(x['p'][0][0], x['p'][1][0]) - 140) < 1
+    d.check(moved == (not mouse), 'N-97: 20 screen px beside a line: %s' % ('a mouse misses (tight)' if mouse else 'a finger still takes the shape'))
+    fresh(R1); y10 = 100 - 10 / s; drag((180, y10), (220, y10)); x = S()[0]
+    d.check(abs(min(x['p'][0][0], x['p'][1][0]) - 140) < 1, 'N-97: 10 screen px beside a line takes it with a %s' % ('mouse' if mouse else 'finger'))
+    # 6b. small shapes: their dots reach less (0.3 of the shape on screen), so a press on a 20 px box, a 30 px line or a 40 px circle moves all of it
+    k = 1 / s; fresh({'k': 'r', 'p': [[170, 150], [170 + 20 * k, 150 + 20 * k]]}); drag((170 + 10 * k, 150 + 10 * k), (170 + 50 * k, 150 + 10 * k)); x = S()[0]
+    d.check(abs(min(x['p'][0][0], x['p'][1][0]) - (170 + 40 * k)) < 0.5 and abs(abs(x['p'][1][0] - x['p'][0][0]) - 20 * k) < 0.01 and abs(abs(x['p'][1][1] - x['p'][0][1]) - 20 * k) < 0.01, 'N-97: a press in the middle of a 20 px box moves all of it, same size')
+    fresh({'k': 'l', 'p': [[170, 150], [170 + 30 * k, 150]]}); drag((170 + 15 * k, 150), (170 + 15 * k, 150 + 40 * k)); x = S()[0]
+    d.check(abs(x['p'][0][1] - (150 + 40 * k)) < 0.5 and abs(x['p'][1][1] - (150 + 40 * k)) < 0.5 and abs(abs(x['p'][1][0] - x['p'][0][0]) - 30 * k) < 0.01, 'N-97: a press in the middle of a 30 px line moves all of it, same length')
+    fresh({'k': 'c', 'p': [[180, 160], [180 + 20 * k, 160]]}); drag((180 + 7 * k, 160 + 7 * k), (180 + 47 * k, 160 + 7 * k)); x = S()[0]
+    d.check(abs(math.hypot(x['p'][1][0] - x['p'][0][0], x['p'][1][1] - x['p'][0][1]) - 20 * k) < 0.01 and x['p'][0][0] - 180 > 20 * k, 'N-97: a press inside a 40 px circle moves it, same size')
+    # 7. the turn handle: take the rectangle with a tap inside (no step), drag the handle about 47 degrees round its middle: 45, one step
+    n0 = fresh(R1); b0 = S(); d.press(*d.at(180, 160)); d.check(steps() == n0 and ev('NAPKIN_DEBUG.turning()') == b0[0]['id'], 'N-100: a tap inside takes the shape (turn handle on), changes nothing')
+    h = ev('NAPKIN_DEBUG.turnAt()'); R = math.hypot(h[0] - 180, h[1] - 160); A0 = math.atan2(h[1] - 160, h[0] - 180); A1 = A0 + math.radians(47)
+    d.shot('30_turn_handle'); d.press(*d.at(*h), *d.at(180 + R * math.cos(A1), 160 + R * math.sin(A1)), steps=10); x = S()[0]; n = steps() - n0
+    ok = ev("s => { " + CORNERS + ", L1 = Math.hypot(C[1][0]-C[0][0], C[1][1]-C[0][1]), L2 = Math.hypot(C[2][0]-C[1][0], C[2][1]-C[1][1]), a = Math.atan2(C[1][1]-C[0][1], C[1][0]-C[0][0]) * 180 / Math.PI; "
+            "return Math.abs(m[0]-180) < 0.01 && Math.abs(m[1]-160) < 0.01 && Math.abs(L1*L2 - 160*120) < 0.5 && Math.abs(((a % 90) + 90) % 90 - 45) < 0.01; }", x)
+    d.check(x['k'] == 'q' and ok and n == 1 and '45' in ev('NAPKIN_DEBUG.status()'), 'N-100: the turn handle turns it 45 degrees (snapped from 47) about its own middle, one step [%s]' % ev('NAPKIN_DEBUG.status()'))
+    undo_redo(n, b0, S(), 'turn')
+    # 8. Freeform: no 15 degree steps
+    ev("document.getElementById('snap').click()"); fresh(R1); d.press(*d.at(180, 160)); h = ev('NAPKIN_DEBUG.turnAt()'); d.press(*d.at(*h), *d.at(180 + R * math.cos(A1), 160 + R * math.sin(A1)), steps=10); x = S()[0]
+    a = ev("s => { const C = NAPKIN.corners4(s); return Math.atan2(C[1][1]-C[0][1], C[1][0]-C[0][0]) * 180 / Math.PI; }", x); ev("document.getElementById('snap').click()")
+    d.check(abs(abs(a) - 45) > 0.5 and abs(abs(a) - 47) < 2.5, 'N-100: with Freeform it turns as dragged (%.1f degrees, no 15 degree steps)' % abs(a))
+    # 9. a tap on empty paper puts the turn handle away
+    d.press(*d.at(420 if d.h > 460 else 330, 60)); d.check(ev('NAPKIN_DEBUG.turning()') is None, 'N-100: a tap on empty paper puts the turn handle away')
+    g.keyboard.press('Escape')
+
+
+def boxes(d):
+    """N-98 the + that puts a tool on your toolbox, and Done after a drag in the editor; N-99 the floating Layers window"""
+    g, ev = d.g, d.ev; ev("NAPKIN_DEBUG.tb().setLayout('mm', true)")
+    dock = lambda: ev("[...document.querySelectorAll('#pens [data-t]')].map(b => b.dataset.t)"); a0 = dock()
+    has = lambda sel: ev("s => !!document.querySelector(s)", sel)
+    d.box(); d.tap_el('#sAll')
+    d.check(has('#sbox [data-addt="slot"]') and not has('#sbox [data-addt="shLine"]') and ev("document.querySelectorAll('#sbox [data-t]').length") >= 44,
+            'N-98: All tools shows a + on a tool not in your toolbox (Slot), none on one that is (Line)')
+    d.shot('31_all_tools_plus'); d.tap_el('#sbox [data-addt="slot"]')
+    d.check(dock() == a0 + ['slot'] and g.is_visible('#sbox') and not has('#sbox [data-addt="slot"]') and 'toolbox' in ev('NAPKIN_DEBUG.status()'), 'N-98: one tap on + puts Slot at the end of the toolbox; All tools stays open')
+    d.tap_el('#sbox [data-t="slot"]'); d.check(ev('NAPKIN_DEBUG.tool()') == 'slot' and g.is_hidden('#sbox'), 'N-98: the tool itself still picks it')
+    d.box(); d.tap_el('#sEdit'); badge = lambda t: ev("t => document.querySelector('[data-add=\"' + t + '\"] .ebadge').textContent", t)
+    d.check(badge('slot') == '\u2713' and badge('polygon') == '+', 'N-98: in Your toolbox the list marks what is in it (check) and what can go in (+)')
+    d.tap_el('[data-add="polygon"]'); ids = lambda: ev("[...document.querySelectorAll('#eMine [data-t]')].map(b => b.dataset.t)")
+    d.check(ids()[-1] == 'polygon' and badge('polygon') == '\u2713', 'N-98: a tap on + puts Polygon on the toolbox')
+    for i in range(3):   # drag a tool to the front, then Done, three times over: the sheet must close every time
+        if i: d.box(); d.tap_el('#sEdit')
+        g.locator('#eMine').scroll_into_view_if_needed(); last = ids()[-1]; r0, r1 = g.locator('#eMine [data-t="%s"]' % last).bounding_box(), g.locator('#eMine [data-t]').first.bounding_box()
+        d.press(r0['x'] + 15, r0['y'] + 15, r1['x'] + 10, r1['y'] + 15); front = ids()[0] == last; st0 = ev('NAPKIN_DEBUG.status()'); d.tap_el('#sheetClose'); g.wait_for_timeout(450)
+        under = ev('NAPKIN_DEBUG.status()') == st0 and not ev('NAPKIN_DEBUG.working().go') and g.is_hidden('#sbox') and ev("[...document.querySelectorAll('.menu')].every(m => m.hidden)")
+        d.check(front and g.is_hidden('#sheet') and under, 'N-98: a drag in the editor, then Done closes it and touches nothing under it (%d of 3)' % (i + 1))
+    d.box(); d.tap_el('#sEdit'); d.tap_el('#eReset'); d.tap_el('#sheetClose'); d.check(dock() == a0, 'Reset: the preset again')
+    # N-99: Layers floats
+    if not ev('document.getElementById("tbx").hidden'): d.tap_el('#tbxMin')
+    d.box(); d.tap_el('#sAll'); d.tap_el('#sbox [data-t="layers"]')
+    d.check(g.is_visible('#lwin') and g.is_hidden('#sheet') and ev("document.querySelectorAll('#lwinBody .lrow').length") == 1, 'N-99: Layers opens as a floating window, no dimmed page behind it'); d.shot('32_layers_float')
+    L = g.locator('#left').bounding_box(); W = g.locator('#lwin').bounding_box()
+    gx, gy = (L['x'] + L['width'] * 0.8, L['y'] + L['height'] * 0.55) if W['x'] < L['x'] + L['width'] * 0.5 else (L['x'] + L['width'] * 0.2, L['y'] + L['height'] * 0.55)
+    if d.touch: d.press(gx, gy, hold=700)   # the toolbox at a spot clear of the window (on a phone the usual spot is under it)
+    else: g.mouse.move(gx, gy); g.keyboard.press('s')
+    d.tap_el('#sbox [data-t="shLine"]'); n0 = len(ev('NAPKIN_DEBUG.room().shapeList()')); ev("document.querySelector('#lwinBody .lrow').dataset.mark = '1'"); d.press(gx - 40, gy, gx + 40, gy + 20)
+    d.check(len(ev('NAPKIN_DEBUG.room().shapeList()')) == n0 + 1 and g.is_visible('#lwin'), 'N-99: a line drawn with Layers open; it stays open')
+    d.check(ev("!!document.querySelector('#lwinBody .lrow[data-mark]')"), 'N-99: a new line does not rebuild the window (its rows, scroll and focus stay)')
+    gr = g.locator('#lgrip').bounding_box(); x0, y0 = W['x'], W['y']; dx, dy = (120, 40) if d.h > 460 else (90, 20)
+    d.press(gr['x'] + gr['width'] / 2, gr['y'] + gr['height'] / 2, gr['x'] + gr['width'] / 2 + dx, gr['y'] + gr['height'] / 2 + dy, steps=8); W2 = g.locator('#lwin').bounding_box()
+    d.check(abs(W2['x'] - x0 - dx) < 2 and abs(W2['y'] - y0 - dy) < 2, 'N-99: its grip drags it (%d, %d) -> (%d, %d)' % (x0, y0, W2['x'], W2['y']))
+    kept = json.loads(ev("localStorage.getItem('napkin_lwin') || 'null'") or 'null')
+    d.check(bool(kept) and abs(kept['x'] - W2['x']) < 2 and abs(kept['y'] - W2['y']) < 2, 'N-99: where it sits is kept on this device')
+    d.tap_el('#layerAdd'); d.check(ev("document.querySelectorAll('#lwinBody .lrow').length") == 2, 'N-99: Add a layer works in the floating window')
+    d.tap_el('#lwinBody .lrow:nth-child(3) input'); d.tap_el('#layerAdd'); n3 = ev("document.querySelectorAll('#lwinBody .lrow').length")
+    d.check(n3 == 3, 'N-99: with a name box tapped first, Add a layer still shows the new layer (%d rows)' % n3)
+    ev("document.activeElement && document.activeElement.blur && document.activeElement.blur()")
+    L2 = g.locator('#lwin').bounding_box(); d.check(L2['y'] + L2['height'] <= d.h + 1, 'N-99: with 3 layers it still fits on the screen (bottom %d of %d)' % (L2['y'] + L2['height'], d.h))
+    d.tap_el('#lwinClose'); d.check(g.is_hidden('#lwin'), 'N-99: the X closes it')
+    ev("NAPKIN_DEBUG.tb().layerSheet()"); W3 = g.locator('#lwin').bounding_box(); d.check(abs(W3['x'] - L2['x']) < 2 and abs(W3['y'] - L2['y']) < 2, 'N-99: it opens again where it was left (kept on the screen whole)')
+    d.tap_el('#lwinClose'); d.tap_el('#viewBtn'); d.tap_el('#layersBtn'); d.check(g.is_visible('#lwin'), 'N-99: View > Layers... opens the same window')
+    ev("document.activeElement && document.activeElement.blur && document.activeElement.blur()"); g.keyboard.press('Escape'); d.check(g.is_hidden('#lwin'), 'N-99: Esc closes it')
+    g.keyboard.press('Escape')
+
+
 PART = sys.argv[sys.argv.index('--part') + 1] if '--part' in sys.argv else ''; TOOL = sys.argv[sys.argv.index('--tools') + 1] if '--tools' in sys.argv else ''
 with sync_playwright() as p:
     br = p.chromium.launch(args=['--mute-audio'])
     for name, w, h, touch in (('desk', 1180, 820, False), ('desktouch', 1180, 820, True), ('phone', 844, 390, False), ('phonetouch', 844, 390, True)):
         if ONLY and ONLY != name: continue
-        for part in (ui, panels, tools, optkeys):
+        for part in (ui, panels, tools, optkeys, moves, boxes):
             if PART and PART != part.__name__: continue
             d = Dev(p, br, name, w, h, touch)
             try: part(d)

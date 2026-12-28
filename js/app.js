@@ -488,7 +488,7 @@ $('leave').onclick = async () => {
   flushPrefs();   // signed in: the last room and its view are saved now (not 2 s later)
   const r = room; room = null; setRead(false); setHalf('3d');
   if (window.NapkinRoomTool) window.NapkinRoomTool.close();
-  tb.closeSheet(); tb.closeBox();
+  tb.closeSheet(); tb.closeBox(); tb.closeLayers(); setSection(false);
   try { await r.leave(); } catch (e) { /* ignore */ }
   setMode('draw');
   shownInitial = false; lastPen = null; declinedSeen = false; clearTimeout(declineTimer); $('asks').hidden = true; wasFrozen = false; sketchView = null; stillSrc = null; bgSrc = null; bgImg = null; pdfDoc = null; $('pages').hidden = true; v.s = 1; v.x = 0; v.y = 0; show({ parts: [] }, '#9aa3ad', '3D', null); waitDone = 0; showBuilding(null); selId = null; showProp(); chatForce = false; $('cin').value = ''; replyAnswers = null; $('vmenu').hidden = true; showChat();
@@ -517,7 +517,7 @@ function onChange(kind, extra) {
   if (kind === 'strokes' || kind === 'labels' || kind === 'dims' || kind === 'shapes' || kind === 'holes') redraw();
   else if (kind === 'frozen') frozenChanged();
   else if (kind === 'bg') { refreshPen(); redraw(); }
-  else if (kind === 'people' || kind === 'pen' || kind === 'requests') { refreshPen(); if (kind === 'pen') { propAccess(); showChat(); } }
+  else if (kind === 'people' || kind === 'pen' || kind === 'requests') { refreshPen(); if (kind === 'pen') { propAccess(); showChat(); if (tb) tb.tick(); } }
   else if (kind === 'reclaimed') status('Welcome back: the pen is yours again.');
   else if (kind === 'chat') { showChat(); markNew('chat'); }
   else if (kind === 'depth') showDepth();
@@ -926,6 +926,13 @@ const hitStroke = p => strokes().filter(free).reverse().find(s => N.strokeHit(s.
 const hitDim = (p, textOnly) => dims().filter(free).reverse().find(d => { const h = N.dimHit(d, p, v.s); return textOnly ? h === 'text' : !!h; });
 const hitHole = p => holes().filter(free).reverse().find(h => N.holeHit(h, p, v.s));
 const hitShape = p => shapes().filter(x => free(x) && N.shapeHit(x, p, v.s)).reverse().sort((a, b) => N.shapeDist(a, p) - N.shapeDist(b, p))[0];   // the nearest one
+// N-97 Move: the whole shape a press takes: the nearest line within 14 screen px (26 with a pen or a finger, which land less exactly
+// than a mouse), else the smallest closed shape (rectangle, circle, closed outline...) the press is inside
+function grabShape(p, e) {
+  const L = shapes().filter(x => free(x) && N.isDrawn(x)), tol = (e.pointerType === 'mouse' ? 14 : 26) / v.s;
+  let best = null, bd = tol; for (const x of L) { const d = N.shapeDist(x, p); if (d < bd) { bd = d; best = x; } }
+  return best || N.insideShape(L, p);
+}
 // a straight line under p for the Angle dim: a freehand stroke, or a shape's line or rectangle edge
 const hitLine = p => { const S = hitStroke(p); if (S) return S; const X = hitShape(p); return X && 'lCxrqgP'.includes(X.k) ? { pts: N.shapePts(X) } : null; };
 function eraseAt(p) {
@@ -988,7 +995,9 @@ function eraseOne(p, single) {
 // one finger / pen / mouse = draw or erase (pen holder) or look around (others); two fingers = pinch zoom + pan; wheel = zoom
 const ptrs = new Map(); let pinch = null, pan = null, lpTimer = 0, lastAt = null;
 // the touch in progress makes nothing (a press and hold opened the toolbox)
-function dropTouch() { ptrs.clear(); cur = null; drag = null; pan = null; pinch = null; dimDraft = null; holeDraft = null; rub = null; if (drafting) draft.up(null, null, false); redraw(); }
+let untake = null;                                 // Move: the pointer whose lift puts the turn handle away (a press on empty paper)
+const dropMove = () => { untake = null; if (drag && drag.kind === 'draft') draft.moveUp(null, null, false); };
+function dropTouch() { dropMove(); ptrs.clear(); cur = null; drag = null; pan = null; pinch = null; dimDraft = null; holeDraft = null; rub = null; if (drafting) draft.up(null, null, false); redraw(); }
 function layerBlocked() {
   const y = layerOf(curLayer); if (y && !y.h && !y.lk) return false;
   if (!y) { curLayer = 0; return false; }
@@ -1000,7 +1009,7 @@ pad.addEventListener('pointerdown', e => {
   if (!room) return;
   try { pad.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ }
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (ptrs.size === 2) { cur = null; drag = null; pan = null; dimDraft = null; holeDraft = null; if (drafting) draft.up(null, null, false); rub = null; clearTimeout(lpTimer); if (scaling) scaling.down = null; pinch = pinchState(); redraw(); return; }
+  if (ptrs.size === 2) { dropMove(); cur = null; drag = null; pan = null; dimDraft = null; holeDraft = null; if (drafting) draft.up(null, null, false); rub = null; clearTimeout(lpTimer); if (scaling) scaling.down = null; pinch = pinchState(); redraw(); return; }
   if (ptrs.size > 2 || e.button === 2) return;
   lastAt = { x: e.clientX, y: e.clientY };
   if (e.pointerType !== 'mouse' && room.canDraw() && !scaling && !$('left').classList.contains('small')) {   // press and hold: the toolbox comes to the finger
@@ -1014,15 +1023,21 @@ pad.addEventListener('pointerdown', e => {
   if (holing) { holeDraft = { id: e.pointerId, p0: toWorld(e), sx: e.clientX, sy: e.clientY }; return; }
   if (drafting) { if (layerBlocked()) return; draft.down(toWorld(e), e); return; }
   if (dimming) { const p = toWorld(e); dimDraft = { id: e.pointerId, p0: p, sx: e.clientX, sy: e.clientY, moved: false, a: snapAt(p), b: null, hit: hitDim(p, true) }; redraw(); return; }
-  { const p = toWorld(e), HH = moving && hitHole(p);
+  { const p = toWorld(e), sk = moving && layer() === 's';
+    untake = null;
+    const HH = moving && hitHole(p), DT = !HH && moving && hitDim(p, true), L = !HH && !DT && (typing || moving) && hitLabel(p);
+    if (sk && !HH && !DT && !L && draft.moveDown(p, e, 'turn')) { drag = { kind: 'draft' }; return; }   // N-100: the turn handle of the shape Move took last
+    if (sk && (HH || DT || L)) draft.took(null);
     if (HH) { drag = { kind: 'h', id: HH.id, x: HH.x, y: HH.y, last: p, layer: layer() }; return; }
-    const DT = moving && hitDim(p, true), L = !DT && (typing || moving) && hitLabel(p), S = moving && !DT && !L && hitStroke(p);
-    const DL = moving && !DT && !L && !S && hitDim(p);
+    if (sk && !DT && !L && draft.moveDown(p, e, 'point')) { drag = { kind: 'draft' }; return; }   // N-97: a dot moves just that end or corner
+    const S = moving && !DT && !L && hitStroke(p), DL = moving && !DT && !L && !S && hitDim(p);
+    if (sk && (S || DL)) draft.took(null);
     if (DT || DL) { const d = DT || DL; drag = { kind: 'd', id: d.id, q: d.q.slice(), last: p, sx: e.clientX, sy: e.clientY, moved: false, text: !!DT, layer: layer() }; return; }
     if (L) { drag = { kind: 'l', id: L.id, x: L.x, y: L.y, last: p, sx: e.clientX, sy: e.clientY, moved: false, layer: layer() }; return; }
     if (S) { drag = { kind: 's', id: S.id, pts: S.pts.map(q => [q[0], q[1]]), last: p, layer: layer() }; return; }
-    const X = moving && !DT && !L && !DL && hitShape(p);
-    if (X) { drag = { kind: 'sh', id: X.id, p: X.p.map(q => [q[0], q[1]]), last: p, layer: layer() }; return; } }
+    const X = moving && !DT && !L && !DL && grabShape(p, e);
+    if (X) { drag = { kind: 'sh', id: X.id, p: X.p.map(q => [q[0], q[1]]), last: p, layer: layer() }; if (sk) draft.took(X.id); return; }
+    if (sk) untake = e.pointerId; }                  // empty paper: the turn handle goes when this finger lifts (not if it becomes a pinch)
   if (moving) return;
   if (typing) {
     if (labelEdit) { applyLabelEdit(); return; }   // a tap off the label being changed: keep the change
@@ -1033,7 +1048,8 @@ pad.addEventListener('pointerdown', e => {
   if (cur) cur.sx = e.clientX, cur.sy = e.clientY;
 });
 pad.addEventListener('pointermove', e => {
-  if (!ptrs.has(e.pointerId)) { if (e.pointerType === 'mouse') { lastAt = { x: e.clientX, y: e.clientY }; if (drafting && room && room.canDraw() && !$('left').classList.contains('small')) draft.move(toWorld(e), e); } return; }
+  if (!ptrs.has(e.pointerId)) { if (e.pointerType === 'mouse') { lastAt = { x: e.clientX, y: e.clientY }; const live = room && room.canDraw() && !$('left').classList.contains('small');
+    if (drafting && live) draft.move(toWorld(e), e); else if (moving && live && layer() === 's') pad.style.cursor = draft.moveHover(toWorld(e)) ? 'grab' : 'move'; } return; }
   if (lastAt && Math.hypot(e.clientX - lastAt.x, e.clientY - lastAt.y) > 8) clearTimeout(lpTimer);
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (ptrs.size === 2 && pinch) { const n = pinchState();
@@ -1041,6 +1057,7 @@ pad.addEventListener('pointermove', e => {
   if (ptrs.size === 1 && pan) { v.x += e.clientX - pan.x; v.y += e.clientY - pan.y; pan = { x: e.clientX, y: e.clientY }; redraw(); return; }
   if (ptrs.size === 1 && dimDraft && dimDraft.id === e.pointerId) { dimMove(e); return; }
   if (ptrs.size === 1 && drafting) { draft.move(toWorld(e), e); return; }
+  if (ptrs.size === 1 && drag && drag.kind === 'draft') { draft.moveMove(toWorld(e), e); return; }
   if (ptrs.size === 1 && drag) { const p = toWorld(e), dx = p[0] - drag.last[0], dy = p[1] - drag.last[1]; drag.last = p;
     if (drag.kind === 'l' || drag.kind === 'h') { drag.x += dx; drag.y += dy; if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 6) drag.moved = true; }
     else if (drag.kind === 'd') { drag.q[0] += dx; drag.q[1] += dy; if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 6) drag.moved = true; }
@@ -1067,6 +1084,8 @@ const end = e => {
     if (e.type === 'pointerup' && room && room.canDraw() && Math.hypot(e.clientX - hd.sx, e.clientY - hd.sy) < 12) holeTap(hd.p0); }
   if (dimDraft && dimDraft.id === e.pointerId) { const dd = dimDraft; dimDraft = null; if (e.type === 'pointerup' && room && room.canDraw()) dimUp(dd, toWorld(e)); }
   if (drafting && mineNow && alone) { try { draft.up(toWorld(e), e, e.type === 'pointerup' && !!room && room.canDraw()); } catch (err) { if (String(err && err.message) !== 'nopen') throw err; } }
+  if (untake !== null && untake === e.pointerId) { untake = null; if (e.type === 'pointerup') { draft.took(null); redraw(); } }
+  if (drag && drag.kind === 'draft') { const ok = e.type === 'pointerup' && !!room && room.canDraw(); drag = null; draft.moveUp(toWorld(e), e, ok); }
   if (drag && room && room.canDraw()) {
     const d = drag; drag = null;
     try {
@@ -1091,7 +1110,7 @@ pad.addEventListener('contextmenu', e => { e.preventDefault(); if (e.pointerType
 
 function setMode(m, quiet, id) {
   erasing = m === 'erase'; rub = null; $('erasebar').hidden = !erasing; typing = m === 'type'; moving = m === 'move';
-  drafting = m === 'draft' ? id : null; handing = m === 'hand'; draft.set(drafting);
+  drafting = m === 'draft' ? id : null; handing = m === 'hand'; draft.set(drafting); const wasMoving = draft.moveOn(); draft.setMove(moving); if (wasMoving !== moving) redraw();   // Move's dots show or go at once
   dimming = m === 'dim'; dimDraft = null; dimPick = null; dimEdit = null;
   $('dimbar').hidden = !dimming;
   if (labelEdit || holeDepth) { typed = ''; showTyped(); }   // an abandoned text or depth edit leaves nothing to place
@@ -1111,7 +1130,7 @@ function setMode(m, quiet, id) {
   if (handing) { if (!quiet) status('Hand: one finger moves the sketch, two fingers zoom. No ink. Tap a pencil or a shape to draw again.'); return; }
   if (dimming) { refreshDimBar(); if (!quiet) status(DIM_HINT[dimKind]); return; }
   if (holing) { if (!quiet) status(holeHint()); return; }
-  if (!quiet) status(scaling ? 'Set scale: tap 2 points on the drawing whose real distance you know.' : erasing ? ERASE_HINT[eraseKind] : typing ? 'Type: enter text, tap the sketch to place it. Drag any text to move it.' : moving ? 'Move: drag any line, shape or text.' : 'Draw mode.');
+  if (!quiet) status(scaling ? 'Set scale: tap 2 points on the drawing whose real distance you know.' : erasing ? ERASE_HINT[eraseKind] : typing ? 'Type: enter text, tap the sketch to place it. Drag any text to move it.' : moving ? draft.moveHint() : 'Draw mode.');
 }
 const ERASE_HINT = { r: 'Rub out: only what is under the pen goes. Zoom in for a finer eraser.', t: 'Trim: tap a piece of a line. It goes back to the nearest line that crosses it.', w: 'Whole line: touch a line and all of it goes.' };
 const padCursor = () => room && !room.canDraw() ? 'grab' : handing ? 'grab' : erasing ? 'cell' : typing ? 'text' : moving ? 'move' : 'crosshair';
@@ -1515,6 +1534,23 @@ const kbPanel = {
   done: () => kbSave()
 };
 floatDrag($('kgrip'), 'move', kbPanel); floatDrag($('kresize'), 'size', kbPanel);
+// N-99: the Layers window floats the same way (its grip moves it; it is not resized). Drawing goes on while it is open; the X
+// closes it (toolbox.js fills it). Where it sits is kept on this device; the first time it opens at the upper left of the sketch.
+const LWIN_KEY = 'napkin_lwin';
+let lwinAt = (() => { try { const o = JSON.parse((store && store.getItem(LWIN_KEY)) || 'null'); return o && isFinite(o.x) && isFinite(o.y) ? { x: +o.x, y: +o.y } : null; } catch (e) { return null; } })();
+function lwinClamp(at) { const el = $('lwin'), w = el.offsetWidth, h = el.offsetHeight; return { x: Math.max(0, Math.min(innerWidth - w, at.x)), y: Math.max(0, Math.min(innerHeight - h, at.y)) }; }
+function lwinPlace() {
+  const el = $('lwin'); if (el.hidden) return;
+  const L = $('left').getBoundingClientRect(), b = lwinClamp(lwinAt || { x: L.left + 10, y: L.top + 56 });
+  el.style.left = Math.round(b.x) + 'px'; el.style.top = Math.round(b.y) + 'px';
+}
+const lwinPanel = {
+  box: () => { const r = $('lwin').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; },
+  set: b => { lwinAt = lwinClamp(b); lwinPlace(); },
+  done: () => { if (!lwinAt) return; try { if (store) store.setItem(LWIN_KEY, JSON.stringify({ x: Math.round(lwinAt.x), y: Math.round(lwinAt.y) })); } catch (e) { /* ignore */ } }
+};
+floatDrag($('lgrip'), 'move', lwinPanel);
+addEventListener('resize', lwinPlace);
 $('kdock').onclick = () => { kb.float = false; kbSave(); kbApply(); };
 addEventListener('resize', () => { if (kb.float) kbApply(); });
 new MutationObserver(() => kbFit()).observe($('keys'), { attributes: true, attributeFilter: ['hidden'] });
@@ -1850,9 +1886,109 @@ function setEdges(on) {
   model.traverse(o => { if (o.userData.isEdge) o.visible = edgesOn; });
   $('edgesBtn').textContent = 'Edge lines: ' + (edgesOn ? 'on' : 'off');
 }
+// N-101 section view: View > Section view cuts the model with one flat plane across X, Y or Z, so you can see inside. A bar at
+// the bottom of the 3D pane picks the axis, slides the cut through the model and flips which half shows; a thin yellow frame
+// marks the cut. Cut faces show in a flat neutral gray: each mesh gets a back-face twin in that gray (the inside of a closed
+// part is all back faces, so through the cut it reads as a solid cap). The twins live outside the model, in their own group,
+// so picking, Parts, Save STL and the feature tree never count them; each follows its part's show/hide every frame, so hidden
+// parts stay hidden. Edge lines and the orange pick glow are cut too. A pick on a cut face or on the cut-away half finds
+// nothing there. Save STL still saves whole parts (the cut is only a view). Off puts every material back exactly as it was.
+// Each device cuts its own view (nothing goes to the room); it starts off on every load, and a new model keeps the cut (same
+// axis, same place along it, the new model's own size).
+renderer.localClippingEnabled = true;               // a material with no clipping planes draws exactly as before
+const SECT_PLANE = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0), SECT_I = { x: 0, y: 1, z: 2 }, SECT_STEPS = 1000;
+const sect = { on: false, axis: 'x', t: SECT_STEPS / 2, flip: false, min: 0, max: 0, box: null };
+const capGroup = new THREE.Group(); scene.add(capGroup);
+const capMats = new Map(), FRAME_MAT = new THREE.LineBasicMaterial({ color: '#ffd76b', transparent: true, opacity: 0.85 });
+let caps = [], sectFrame = null;                    // caps: [{src (a model mesh), mesh (its gray back-face twin)}]
+const matsOf = o => (Array.isArray(o.material) ? o.material : [o.material]).filter(Boolean);
+function capMat(opacity) {                          // one gray per see-through level (a glass part's cut stays see-through)
+  const k = opacity < 1 ? Math.round(opacity * 100) / 100 : 1;
+  // pulled a hair toward the camera: the part's inner edge lines lie on these same back faces and would draw across the cut
+  // (only a hair: more lets the gray show through thin walls when zoomed out; and only parts the plane crosses get a twin)
+  if (!capMats.has(k)) capMats.set(k, new THREE.MeshBasicMaterial({ color: '#b4bcc6', side: THREE.BackSide, clippingPlanes: [SECT_PLANE], transparent: k < 1, opacity: k,
+    polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -2 }));
+  return capMats.get(k);
+}
+function sectMeshes() { const L = []; model.traverse(o => { if (o.isMesh && !o.userData.isHighlight) L.push(o); }); return L; }
+const sectAt = () => sect.min + (sect.max - sect.min) * sect.t / SECT_STEPS;
+function sectRange() {                              // the model's size along the cut axis (the slider spans it)
+  model.updateMatrixWorld(true);
+  const b = new THREE.Box3(); for (const o of sectMeshes()) b.expandByObject(o);
+  sect.box = b.isEmpty() ? null : b;
+  const i = SECT_I[sect.axis]; sect.min = sect.box ? b.min.getComponent(i) : 0; sect.max = sect.box ? b.max.getComponent(i) : 0;
+}
+function sectPlace() {                              // the plane, its frame and the bar from axis, slider and flip
+  const i = SECT_I[sect.axis], at = sectAt(), n = new THREE.Vector3(); n.setComponent(i, sect.flip ? 1 : -1);
+  SECT_PLANE.normal.copy(n); SECT_PLANE.constant = -n.getComponent(i) * at;     // keeps the side where normal . p + constant >= 0
+  if (sectFrame) { capGroup.remove(sectFrame); sectFrame.geometry.dispose(); sectFrame = null; }
+  if (sect.box) {                                   // a rectangle a little bigger than the model, in the cut
+    const b = sect.box, j = (i + 1) % 3, k = (i + 2) % 3, pad = 0.06 * b.getSize(new THREE.Vector3()).length() + 0.5;
+    const lo = [b.min.getComponent(j) - pad, b.min.getComponent(k) - pad], hi = [b.max.getComponent(j) + pad, b.max.getComponent(k) + pad];
+    const P = [[lo[0], lo[1]], [hi[0], lo[1]], [hi[0], hi[1]], [lo[0], hi[1]]].map(([u, v]) => { const q = new THREE.Vector3(); q.setComponent(i, at); q.setComponent(j, u); q.setComponent(k, v); return q; });
+    sectFrame = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(P), FRAME_MAT); sectFrame.raycast = () => {}; capGroup.add(sectFrame);
+  }
+  for (const c of caps) c.cut = SECT_PLANE.intersectsBox(c.box);   // a part wholly on one side has no cut face (and no gray at its rim)
+  $('sectAt').value = String(sect.t);
+  $('sectVal').textContent = sect.axis.toUpperCase() + ' ' + (Math.round(at * 10) / 10) + ' mm';
+  for (const b of $('sect').querySelectorAll('[data-axis]')) b.setAttribute('aria-pressed', b.dataset.axis === sect.axis ? 'true' : 'false');
+}
+function sectDrop() {                               // the twins and frame away (the model's own materials are not touched here)
+  for (const c of caps) capGroup.remove(c.mesh);
+  caps = [];
+  if (sectFrame) { capGroup.remove(sectFrame); sectFrame.geometry.dispose(); sectFrame = null; }
+}
+function sectApply() {                              // cut the model now in the view: its materials, edge lines, glow, twins
+  sectDrop();
+  const planes = [SECT_PLANE];
+  for (const o of sectMeshes()) {
+    for (const m of matsOf(o)) {
+      if (!('sectSide' in m.userData)) { m.userData.sectSide = m.side; m.userData.sectClip = m.clippingPlanes; }
+      m.side = THREE.FrontSide; m.clippingPlanes = planes; m.needsUpdate = true;     // the gray twin draws the inside
+    }
+    const m0 = matsOf(o)[0], c = new THREE.Mesh(o.geometry, capMat(m0 && m0.transparent ? m0.opacity : 1));
+    c.matrixAutoUpdate = false; c.matrix.copy(o.matrixWorld); c.matrixWorldNeedsUpdate = true; c.userData.isCap = true;
+    capGroup.add(c); caps.push({ src: o, mesh: c, box: new THREE.Box3().setFromObject(o), cut: true });
+  }
+  for (const m of [EDGE_MAT, HL_MAT]) { m.clippingPlanes = planes; m.needsUpdate = true; }
+  sectPlace();
+}
+function sectRestore() {                            // every material back exactly as it was
+  for (const o of sectMeshes()) for (const m of matsOf(o)) {
+    if (!('sectSide' in m.userData)) continue;
+    m.side = m.userData.sectSide; m.clippingPlanes = m.userData.sectClip; delete m.userData.sectSide; delete m.userData.sectClip; m.needsUpdate = true;
+  }
+  for (const m of [EDGE_MAT, HL_MAT]) { m.clippingPlanes = null; m.needsUpdate = true; }
+  sectDrop();
+}
+function sectFacing() {                             // cut away the half nearer the camera, so the cut faces you
+  sect.flip = cam.position.getComponent(SECT_I[sect.axis]) < sectAt();
+}
+function setSection(on) {
+  if (on && !model.children.length) { status('Make it 3D first, then cut it with Section view.'); on = false; }
+  if (!!on === sect.on) return;
+  sect.on = !!on;
+  if (sect.on) { sect.t = SECT_STEPS / 2; sectRange(); sectFacing(); sectApply(); }
+  else sectRestore();
+  $('sect').hidden = !sect.on;
+  $('sectBtn').textContent = 'Section view: ' + (sect.on ? 'on' : 'off');
+  $('sectBtn').setAttribute('aria-pressed', sect.on ? 'true' : 'false');
+}
+function sectAxis(a) {
+  if (!sect.on || !(a in SECT_I)) return;
+  sect.axis = a; sect.t = SECT_STEPS / 2; sectRange(); sectFacing(); sectPlace();
+  status('Cut across ' + a.toUpperCase() + ', through the middle. Slide to move it; Flip shows the other half.');
+}
+// each frame while cut: a twin shows only while its part shows (Parts view eye, show only)
+function sectSync() { if (sect.on) for (const c of caps) c.mesh.visible = c.cut && isSeen(c.src); }
+// a pick ray: true when this hit is on the cut-away half
+const sectGone = h => sect.on && SECT_PLANE.distanceToPoint(h.point) < -1e-6;
+
 function setModel(g, label, note, m) {
   freeEdges(model); addEdges(g);
+  if (sect.on) sectDrop();
   scene.remove(model); model = g; scene.add(model);
+  if (sect.on) { sectRange(); sectApply(); }        // a new model keeps the cut: same axis, same place along it
   viewAnim = null;
   showParts(m && m.mesh && m.mesh.format === 'glb' ? partsOf(g) : []);   // only a GLB lists parts; a parts spec or STL never does
   showFeatures(N.hasModel(m) ? m : null);
@@ -1863,6 +1999,7 @@ function setModel(g, label, note, m) {
   const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3()).length();
   controls.target.copy(c); cam.position.set(c.x + s * .6, c.y - s * .9, c.z + s * .9); cam.up.set(0, 0, 1); controls.update();
   camBack();   // signed in and back in the last room: the saved view instead
+  if (sect.on) { sectFacing(); sectPlace(); }       // the cut stays; the half nearer the new view is the one cut away
 }
 // the posted model: a parts spec (blue) or a mesh (GLB keeps its colors; STL blue). Z is up, in mm.
 function showModel(m) {
@@ -2326,7 +2463,11 @@ function pickAt(cx, cy) {
   ndc.set((cx - r.left) / r.width * 2 - 1, -(cy - r.top) / r.height * 2 + 1);
   ray.setFromCamera(ndc, cam);
   model.updateMatrixWorld(true);
-  const h = ray.intersectObject(model, true).find(x => x.object.isMesh && !x.object.userData.isHighlight && isSeen(x.object));   // rays hit hidden parts too
+  const h = ray.intersectObject(model, true).find(x => x.object.isMesh && !x.object.userData.isHighlight && isSeen(x.object) && !sectGone(x));   // rays hit hidden parts and the cut-away half too
+  if (sect.on) {                                     // N-101: a cut face (a gray twin) in front of it: nothing to pick there
+    const cf = ray.intersectObjects(caps.filter(c => c.mesh.visible).map(c => c.mesh), false).find(x => !sectGone(x));
+    if (cf && (!h || cf.distance < h.distance - 1e-6)) return null;
+  }
   if (!h) return null;
   const o = h.object, p = o.worldToLocal(h.point.clone()), n = h.face ? h.face.normal : null;
   const r2 = v => Math.round(v * 100) / 100, r3 = v => Math.round(v * 1000) / 1000;
@@ -2422,7 +2563,7 @@ $('vbtn').onclick = () => { const m = $('vmenu'); m.hidden = !m.hidden; $('vbtn'
   if (!m.hidden) { m.classList.remove('side'); if (m.getBoundingClientRect().top < right.getBoundingClientRect().top + 4) m.classList.add('side'); } };
 for (const b of $('vmenu').querySelectorAll('button[data-view]')) b.onclick = () => { snapView(b.dataset.view); $('vmenu').hidden = true; $('vbtn').setAttribute('aria-expanded', 'false'); };
 
-renderer.setAnimationLoop(() => { stepView(performance.now()); controls.update(); drawTriad(); renderer.render(scene, cam); });
+renderer.setAnimationLoop(() => { stepView(performance.now()); controls.update(); drawTriad(); sectSync(); renderer.render(scene, cam); });
 
 // =====================================================================
 // buttons
@@ -2701,12 +2842,17 @@ tb = N.makeToolbox({ numPad: o => openOptEdit(o), numPadDone: () => { if (optEdi
   color: () => penColor, penInk: () => penInk, setColor, frozen: () => !!(room && room.frozen), clearOf: barClear,
   layers, curLayer: () => curLayer, useLayer: L => { curLayer = L; const y = layerOf(L); refreshPens(); tb.options(true); status('New lines go on "' + (y ? y.nm : 'Main') + '".'); },
   setLayer: (L, ch) => { const y = layers().find(x => x.L === L); if (!y || !y.id || !room.canDraw()) return; room.putShapes([Object.assign({ k: 'Y', p: [], L, nm: y.nm, c: y.c, h: y.h, lk: y.lk, id: y.id }, ch)], null, 'Layer'); if (curLayer === L && (ch.h || ch.lk)) curLayer = 0; redraw(); tb.options(true); },
-  addLayer: () => { let L = 1; while (layers().some(y => y.L === L)) L++; room.addShape({ k: 'Y', p: [], L, nm: 'Layer ' + L }); curLayer = L; tb.options(true); },
-  history: () => histList_(room.code), restore: h => { if (room && room.canDraw()) { room.restore(h.data, 'Restore'); status('Restored. Undo goes back to how it was.'); } }, thumb: histThumb,
+  addLayer: () => { if (!room || !room.canDraw()) return; let L = 1; while (layers().some(y => y.L === L)) L++; room.addShape({ k: 'Y', p: [], L, nm: 'Layer ' + L }); curLayer = L; tb.options(true); },
+  placeLayers: () => lwinPlace(), history: () => histList_(room.code), restore: h => { if (room && room.canDraw()) { room.restore(h.data, 'Restore'); status('Restored. Undo goes back to how it was.'); } }, thumb: histThumb,
   clear: () => { if (!room || !room.canDraw()) return; room.clear(layer()); draft.cancel(); status('Cleared. Undo brings it all back.'); } });
 function refreshPenButtons() { const mine = !!(room && room.canDraw()); for (const b of document.querySelectorAll('#pens [data-t]')) { b.disabled = !mine; b.hidden = !toolAllowed(b.dataset.t); } }
 $('edgesBtn').onclick = () => { setEdges(!edgesOn); savePrefsSoon(); status(edgesOn ? 'Edge lines on: dark lines where faces meet.' : 'Edge lines off.'); };
 setEdges(edgesOn);
+$('sectBtn').onclick = () => { setSection(!sect.on); if (sect.on) status('Section view on: cut across ' + sect.axis.toUpperCase() + '. Slide to move the cut, Flip for the other half, X to stop.'); else if (model.children.length) status('Section view off: the whole model again.'); };
+for (const b of $('sect').querySelectorAll('[data-axis]')) b.onclick = () => sectAxis(b.dataset.axis);
+$('sectAt').addEventListener('input', () => { if (!sect.on) return; sect.t = Math.max(0, Math.min(SECT_STEPS, +$('sectAt').value || 0)); sectPlace(); });
+$('sectFlip').onclick = () => { if (!sect.on) return; sect.flip = !sect.flip; sectPlace(); status('Showing the other half.'); };
+$('sectOff').onclick = () => { setSection(false); status('Section view off: the whole model again.'); };
 $('toolsBtn').onclick = () => tb.editor(); $('layersBtn').onclick = () => tb.layerSheet(); $('snapsBtn').onclick = () => tb.snapSheet(); $('histBtn2').onclick = () => tb.histSheet();
 refreshPens(); tb.layout();
 // keys: S = the toolbox at the pointer, Q = the next panel, a tool's own letter, Enter = done, Esc = cancel, Delete
@@ -2715,7 +2861,7 @@ addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || !room || $('app').hidden || (ae && (/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName) || ae.isContentEditable))) return;
   if (typing || dimEdit || labelEdit || holeDepth || scaling || (window.NapkinRoomTool && window.NapkinRoomTool.isOpen()) || !$('confirm').hidden) return;
   const k = e.key.toLowerCase();
-  if (e.key === 'Escape') { if (tb.closeBox() || tb.closeSheet()) return; if (drafting && draft.cancel()) return; if (room.canDraw()) setMode('draw'); return; }
+  if (e.key === 'Escape') { if (tb.closeBox() || tb.closeSheet() || tb.closeLayers()) return; if (drafting && draft.cancel()) return; if (room.canDraw()) setMode('draw'); return; }
   if (k === 'q' && lay.three) { e.preventDefault(); nextStage(e.shiftKey ? -1 : 1); return; }
   if (!room.canDraw() || $('left').classList.contains('small') || tb.sheet()) return;
   if (k === 's') { e.preventDefault(); if (tb.isOpen()) tb.closeBox(); else { const r = pad.getBoundingClientRect(), a = lastAt && lastAt.x >= r.left && lastAt.x <= r.right && lastAt.y >= r.top && lastAt.y <= r.bottom ? lastAt : { x: r.left + r.width / 2, y: r.top + r.height / 2 }; tb.openBox(a.x, a.y); } }
@@ -2749,6 +2895,16 @@ window.NAPKIN_DEBUG = {
     fields: [...$('fpfields').querySelectorAll('label:not(.thru)')].map(l => { const el = l.querySelector('[data-key]'), u = l.querySelector('.fu'), cb = l.querySelector('input[data-thru]');
       return { label: l.querySelector('.fl').textContent, key: el.dataset.key, value: el.value, unit: u ? u.textContent : '', disabled: el.disabled, thru: cb ? cb.checked : null }; }) },
   edgeCap: n => { edgeMaxTris = +n; },
+  section: () => {                                  // N-101: the cut, what it touched, and what still shows
+    const mats = []; for (const o of sectMeshes()) for (const m of matsOf(o)) if (!mats.includes(m)) mats.push(m);
+    const n = SECT_PLANE.normal;
+    return { on: sect.on, axis: sect.axis, t: sect.t, flip: sect.flip, at: sectAt(), min: sect.min, max: sect.max, normal: [n.x, n.y, n.z], constant: SECT_PLANE.constant,
+      caps: caps.length, capsSeen: caps.filter(c => c.mesh.visible).length, inScene: capGroup.children.length, frame: !!sectFrame,
+      clipped: mats.filter(m => m.clippingPlanes && m.clippingPlanes.length).length, mats: mats.length, sides: mats.map(m => m.side), saved: mats.filter(m => 'sectSide' in m.userData).length,
+      edgeClip: !!(EDGE_MAT.clippingPlanes && EDGE_MAT.clippingPlanes.length), hlClip: !!(HL_MAT.clippingPlanes && HL_MAT.clippingPlanes.length),
+      bar: !$('sect').hidden, label: $('sectBtn').textContent, val: $('sectVal').textContent, camSide: SECT_PLANE.distanceToPoint(cam.position) };
+  },
+  screenOfPoint: (x, y, z) => { const r = renderer.domElement.getBoundingClientRect(), v = new THREE.Vector3(x, y, z).project(cam); return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height }; },
   edges: () => { let n = 0, segs = 0, shown = 0; model.traverse(o => { if (o.userData.isEdge) { n++; segs += o.geometry.attributes.position.count / 2; if (o.visible) shown++; } }); return { lines: n, segs, shown, on: edgesOn, label: $('edgesBtn').textContent }; },
   highlight: () => hlMeshes.reduce((a, h) => a + h.geometry.attributes.position.count / 3, 0),
   faceCount: fid => { let n = 0; model.traverse(o => { if (o.isMesh && !o.userData.isHighlight) { const t = tagsOf(o); if (t) for (const x of t) if ('f' + x === fid) n++; } }); return n; },
@@ -2800,6 +2956,7 @@ window.NAPKIN_DEBUG = {
       const mat = Array.isArray(o.material) ? o.material[0] : o.material; colors.push(mat && mat.color ? '#' + mat.color.getHexString() : null); } });
     const b = new THREE.Box3().setFromObject(model); return { meshes, tris, colors, min: b.min.toArray(), max: b.max.toArray() }; }, viewTag: () => $('viewtag').textContent, note: () => $('note').textContent,
   keyboard: () => ({ float: kb.float, x: kb.x, y: kb.y, w: kb.w, h: kb.h, fs: $('kpad').style.getPropertyValue('--kfs') }),
+  turnAt: () => draft.turnAt(), turning: () => draft.turning(),
   status: () => $('status').textContent, setStatus: t => status(t), layout: () => Object.assign({}, lay),
   prefs: () => viewNow(), flushPrefs: () => flushPrefs(), pendingCam: () => pendingCam,
   pip: () => ({ box: lay.pipBox && Object.assign({}, lay.pipBox), pad: [pad.width, pad.height], dpr: devicePixelRatio || 1,

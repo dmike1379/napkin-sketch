@@ -3,7 +3,9 @@
      1. The dock (#tbx): floats, snaps to any edge of the sketch, or folds to one button.
      2. The pop-up (#sbox): the same tools in a small grid at the pointer. S on a keyboard, press and hold on a touch screen, or the Tools button.
      3. The editor (in #sheet): add, remove, put in order, pick a layout.
-   Plus the Tool options panel (#topt: what the tool in hand can change; docks the same way), and the Layers, Snaps and History lists.
+   Plus the Tool options panel (#topt: what the tool in hand can change; docks the same way), the Snaps and History lists, and the
+   Layers list in its own floating window (#lwin, N-99: app.js moves it; drawing goes on while it is open).
+   A tool that is not in your toolbox shows a + in All tools and in the editor's list: one tap puts it on your toolbox (N-98).
    N.makeToolbox(A): A is what app.js lends. What is in the box and where things sit is kept on this device only. */
 (function (G) {
   'use strict';
@@ -49,6 +51,43 @@
     const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; if (tag === 'button') e.type = 'button'; return e; };
     const tip = id => T[id][0] + (T[id][4] ? ': ' + T[id][4] : A.draft.hint(id) ? ': ' + A.draft.hint(id).replace(/^[^:]*: /, '') : '') + (T[id][2] ? ' (' + T[id][2].toUpperCase() + ')' : '');
     const run = id => { closeBox(); A.run(id); refresh(); };
+    // a tap that always lands (N-98): on a touch screen the click after a finger drag elsewhere sometimes never comes (the checks saw
+    // pointerdown and pointerup reach Done, then no click, so the sheet stayed open). So a finger or pen lifting on the button does it
+    // at once, and the click that tap may still make (same spot, just after) is swallowed: the sheet is gone by then, and it must not
+    // land on what was under it (Make it 3D sits there). A mouse and the keyboard keep the plain click.
+    let ghost = null;                     // where a finger or pen just lifted on one of these buttons: {x, y, t}
+    addEventListener('click', e => {
+      const g = ghost; if (!g) return;
+      if (performance.now() - g.t > 700) { ghost = null; return; }
+      if (Math.hypot(e.clientX - g.x, e.clientY - g.y) > 14) return;
+      ghost = null; e.stopPropagation(); e.preventDefault();
+    }, true);
+    function sureTap(b, fn) {
+      let down = null;
+      b.addEventListener('pointerdown', e => { down = e.pointerType === 'mouse' ? null : e.pointerId; });
+      b.addEventListener('pointercancel', () => { down = null; });
+      b.addEventListener('pointerup', e => {
+        if (down === null || e.pointerId !== down) return; down = null;
+        const r = b.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
+        ghost = { x: e.clientX, y: e.clientY, t: performance.now() }; fn();
+      });
+      b.addEventListener('click', () => fn());
+    }
+    // the same for every button (and name box) in a window used right after dragging it: the floating Layers window. A finger
+    // or pen lift on the button it went down on presses it (or puts the cursor in the box); the click that may follow is swallowed.
+    function liftTaps(box) {
+      let down = null;
+      box.addEventListener('pointerdown', e => { const t = e.target.closest('button, input'); down = e.pointerType !== 'mouse' && t && box.contains(t) ? { t, id: e.pointerId } : null; });
+      box.addEventListener('pointercancel', () => { down = null; });
+      box.addEventListener('pointerup', e => {
+        const d = down; down = null; if (!d || d.id !== e.pointerId || d.t.disabled || !d.t.isConnected) return;
+        const r = d.t.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
+        const f = document.activeElement;      // a name box tapped before still has focus here: let it go first (saves its rename), or the window will not refresh
+        if (f && f !== d.t && f.tagName === 'INPUT' && box.contains(f)) f.blur();
+        if (d.t.tagName === 'INPUT') { if (document.activeElement !== d.t) d.t.focus(); } else d.t.click();
+        ghost = { x: e.clientX, y: e.clientY, t: performance.now() };
+      });
+    }
 
     // ---------- the buttons in the dock ----------
     const grid = $('pens'), WORDS = { erase: 'Erase', type: 'Text', move: 'Move', dim: 'Dim', hole: 'Hole', trim: 'Trim', extend: 'Extend', fillet: 'Fillet', mirror: 'Mirror', grab: 'Ends', select: 'Select', offset: 'Offset', roomTool: 'Room', notes: 'Notes', rotate: 'Rotate', copy: 'Copy', scale: 'Scale', cline: 'Center', join: 'Join', brk: 'Break', del: 'Delete', layers: 'Layers', snaps: 'Snaps', hist: 'History', rel: 'Relate', patL: 'Row', patC: 'Ring', chamfer: 'Chamf', explode: 'Explode', fitAll: 'Fit', leader: 'Leader', dimAng: 'Angle', dimRad: 'Radius', dimDia: 'Dia', conline: 'Constr', slot: 'Slot', point: 'Point', spline: 'Spline', pline: 'Poly', ellipse: 'Ellipse', polygon: 'Polygon' };
@@ -145,13 +184,20 @@
       if (!A.canDraw()) return; if (hold) held = true; full = !!whole; spot = { x, y }; sbox.innerHTML = '';
       const g = el('div', 'sgrid');
       if (!full) list().filter(A.allowed).forEach(id => g.append(pick(id)));
-      else for (const grp of ['Draw', 'Change', 'Label', 'View']) { g.append(el('div', 'shead', grp)); ALL.filter(id => T[id][1] === grp && A.allowed(id) && (id !== 'roomTool' || A.hasRoom())).forEach(id => g.append(pick(id))); }
+      else { const mine = list(); for (const grp of ['Draw', 'Change', 'Label', 'View']) { g.append(el('div', 'shead', grp)); ALL.filter(id => T[id][1] === grp && A.allowed(id) && (id !== 'roomTool' || A.hasRoom())).forEach(id => g.append(mine.includes(id) ? pick(id) : withAdd(id))); } }
       const foot = el('div', 'sfoot'), b1 = el('button', '', full ? 'My tools' : 'All tools'), b2 = el('button', '', 'Edit'), u = el('button', 'sundo', 'Undo'); b1.id = 'sAll'; b2.id = 'sEdit';
       b1.onclick = () => openBox(spot.x, spot.y, !full); b2.onclick = () => { closeBox(); editor(); }; u.onclick = () => { closeBox(); $('undo').click(); }; foot.append(u, b1, b2); sbox.append(g, foot);
       sbox.classList.toggle('full', full); sbox.hidden = false; const n = list().length, c = full ? Math.min(6, Math.floor((innerWidth - 24) / 52)) : Math.min(innerHeight < 460 ? 8 : 5, Math.ceil(Math.sqrt(n * 1.3))); g.style.gridTemplateColumns = `repeat(${c}, 46px)`;
       const w = sbox.offsetWidth, h = sbox.offsetHeight; sbox.style.left = Math.max(4, Math.min(innerWidth - w - 4, x - w / 2)) + 'px'; sbox.style.top = Math.max(4, Math.min(innerHeight - h - 4, y - h / 2)) + 'px'; refresh();
     }
     function pick(id) { const b = toolButton(id); b.onclick = () => run(id); return b; }
+    // N-98: a tool of All tools that is not in your toolbox: the tool itself (tap = use it now) and a + that puts it on your toolbox
+    function withAdd(id) {
+      const c = el('div', 'scell'), a = el('button', 'sadd', '+'); a.dataset.addt = id; a.title = 'Put ' + T[id][0] + ' on your toolbox'; a.setAttribute('aria-label', a.title);
+      a.onclick = () => { addTool(id); openBox(spot.x, spot.y, true); }; c.append(pick(id), a); return c;
+    }
+    // at the end of the toolbox in use (Your toolbox > Edit puts it in order); it shows on the dock at once
+    function addTool(id) { const L = list(); if (L.includes(id)) return; box.lists[box.cur] = L.concat(id); if (!touched.includes(box.cur)) touched.push(box.cur); keepBox(); fill(); A.status(T[id][0] + ' is on your toolbox now, at the end. Your toolbox > Edit puts it in order.'); }
     function closeBox() { if (sbox.hidden) return false; sbox.hidden = true; return true; }
     document.addEventListener('pointerdown', e => { if (!sbox.hidden && !e.target.closest('#sbox')) { closeBox(); if (e.target.id === 'pad') { e.stopPropagation(); e.preventDefault(); } } }, true);   // a tap beside the box only closes it
     $('boxBtn').onclick = () => { const r = $('boxBtn').getBoundingClientRect(); if (!sbox.hidden) closeBox(); else openBox(r.left, r.top); };
@@ -160,20 +206,20 @@
     const sheet = $('sheet'), body = $('sheetBody'); let sheetKind = '';
     function openSheet(kind, title) { closeBox(); sheetKind = kind; $('sheetTitle').textContent = title; body.innerHTML = ''; body.dataset.kind = kind; sheet.hidden = false; return body; }
     const closeSheet = () => { if (sheet.hidden) return false; sheet.hidden = true; sheetKind = ''; return true; };
-    $('sheetClose').onclick = closeSheet; sheet.addEventListener('pointerdown', e => { if (e.target === sheet && sheetKind !== 'text') closeSheet(); });
+    sureTap($('sheetClose'), closeSheet); sheet.addEventListener('pointerdown', e => { if (e.target === sheet && sheetKind !== 'text') closeSheet(); });
     let chosen = null;
     function setList(L) { box.lists[box.cur] = L; if (!touched.includes(box.cur)) touched.push(box.cur); keepBox(); fill(); editor(true); }
     function editor(again) {
       if (A.kid) return;
       const at = again ? body.scrollTop : 0, B = openSheet('edit', 'Your toolbox'), L = list();
       const tabs = el('div', 'etabs'); Object.keys(N.LAYOUTS).forEach(k => { const b = el('button', k === box.cur ? 'go' : '', N.LAYOUTS[k].name); b.dataset.lay = k; b.onclick = () => { chosen = null; setLayout(k); editor(); }; tabs.append(b); }); B.append(tabs);
-      B.append(el('p', 'ehelp', 'Tap a tool in your box, then move or remove it. Drag works too. Tap a tool below to add it.'));
+      B.append(el('p', 'ehelp', 'Your toolbox is the row below: tap a tool there, then move or remove it (dragging works too). Every other tool is further down: tap one with a + to put it on your toolbox.'));
       const mine = el('div', 'emine'); mine.id = 'eMine';
       L.forEach((id, i) => { const b = toolButton(id); b.classList.toggle('chosen', id === chosen); b.dataset.i = i; mine.append(b); reorder(b, id, mine); }); B.append(mine);
       const row = el('div', 'erow'), i = L.indexOf(chosen), mk = (id, t, f, off) => { const b = el('button', '', t); b.id = id; b.disabled = off; b.onclick = f; row.append(b); };
       mk('eLeft', '\u25C0 Earlier', () => setList(N.moveTool(L, chosen, i - 1)), i < 1); mk('eRight', 'Later \u25B6', () => setList(N.moveTool(L, chosen, i + 1)), i < 0 || i === L.length - 1); mk('eRemove', 'Remove', () => { const c = chosen; chosen = null; setList(L.filter(x => x !== c)); }, i < 0 || L.length < 2);
       mk('eReset', 'Reset', () => { chosen = null; touched = touched.filter(k => k !== box.cur); box.lists[box.cur] = N.readBox(null, ALL).lists[box.cur]; keepBox(); fill(); editor(); }, false); B.append(row);
-      for (const grp of ['Draw', 'Change', 'Label', 'View']) { B.append(el('div', 'shead', grp)); const g = el('div', 'eall'); ALL.filter(id => T[id][1] === grp && (id !== 'roomTool' || A.hasRoom())).forEach(id => { const b = el('button', 'eadd' + (L.includes(id) ? ' in' : ''), svg(T[id][3]) + `<span>${T[id][0]}</span>`); b.dataset.add = id; b.title = tip(id); b.setAttribute('aria-pressed', L.includes(id)); b.onclick = () => { if (L.includes(id)) { if (L.length > 1) { if (chosen === id) chosen = null; setList(L.filter(x => x !== id)); } } else { chosen = id; setList(L.concat(id)); } }; g.append(b); }); B.append(g); }
+      for (const grp of ['Draw', 'Change', 'Label', 'View']) { B.append(el('div', 'shead', grp)); const g = el('div', 'eall'); ALL.filter(id => T[id][1] === grp && (id !== 'roomTool' || A.hasRoom())).forEach(id => { const on = L.includes(id), b = el('button', 'eadd' + (on ? ' in' : ''), svg(T[id][3]) + `<span>${T[id][0]}</span><i class="ebadge" aria-hidden="true">${on ? '\u2713' : '+'}</i>`); b.dataset.add = id; b.title = (on ? T[id][0] + ' is in your toolbox (tap to take it out). ' : 'Tap to put it on your toolbox. ') + tip(id); b.setAttribute('aria-pressed', on); b.onclick = () => { if (on) { if (L.length > 1) { if (chosen === id) chosen = null; setList(L.filter(x => x !== id)); } } else { chosen = id; setList(L.concat(id)); A.status(T[id][0] + ' is on your toolbox now, at the end. Move it with Earlier or by dragging it.'); } }; g.append(b); }); B.append(g); }
       if (again) body.scrollTop = at;
     }
     function reorder(b, id, mine) {
@@ -192,10 +238,20 @@
       B.append(el('div', 'shead', 'Directions')); const o = check('Ortho: only straight across or up and down', O.snaps.ortho, v => { O.snaps.ortho = v; A.saveOpts(); }); o.dataset.snap = 'ortho'; B.append(o, check('Guide lines from other shapes', O.snaps.infer, v => { O.snaps.infer = v; A.saveOpts(); }));
       const r = el('div', 'erow'); [[0, 'No angles'], [15, '15\u00b0'], [30, '30\u00b0'], [45, '45\u00b0']].forEach(([a, t]) => { const b = el('button', (O.snaps.polar || 0) === a ? 'go' : '', t); b.dataset.polar = a; b.onclick = () => { O.snaps.polar = a; A.saveOpts(); snapSheet(); }; r.append(b); }); B.append(r);
     }
-    function layerSheet() {
-      if (sheetKind === 'layers' && body.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
-      const B = openSheet('layers', 'Layers'); B.append(el('p', 'ehelp', 'New lines go on the lit layer. A hidden layer is not sent with Make it 3D. A layer color colors everything on it.'));
-      const mine = A.canDraw();
+    // N-99: Layers floats (app.js places it and moves it by its grip): no dimmed page behind it, so drawing goes on while it is open
+    const lwin = $('lwin'), lbody = $('lwinBody');
+    const closeLayers = () => { if (lwin.hidden) return false; lwin.hidden = true; return true; };
+    sureTap($('lwinClose'), closeLayers); liftTaps(lbody);
+    // quiet = a change in the room while it is open (tick): rebuilt only if the layers, the lit one or the pen changed, the list
+    // keeps its scroll, and the toolbox pop-up stays open
+    let lkey = '';
+    function layerSheet(quiet) {
+      if (!lwin.hidden && lbody.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
+      const mine = A.canDraw(), key = JSON.stringify([mine, A.curLayer(), A.layers()]);
+      if (quiet === true && !lwin.hidden && key === lkey) return;
+      if (quiet !== true) closeBox();
+      const was = lwin.hidden, B = lbody, top = B.scrollTop; lkey = key; B.innerHTML = ''; lwin.hidden = false;
+      B.append(el('p', 'ehelp', 'New lines go on the lit layer. A hidden layer is not sent with Make it 3D. A layer color colors everything on it. Drag the grip to move this window; drawing goes on while it is open.'));
       A.layers().forEach(y => {
         const r = el('div', 'lrow' + (y.L === A.curLayer() ? ' cur' : '')); r.dataset.l = y.L;
         const use = el('button', 'luse' + (y.L === A.curLayer() ? ' go' : ''), y.L === A.curLayer() ? 'In use' : 'Use'); use.disabled = !mine || !!y.h || !!y.lk; use.onclick = () => { A.useLayer(y.L); layerSheet(); };
@@ -205,6 +261,8 @@
         r.append(use, nm, co, eye, lk); B.append(r);
       });
       const add = el('button', 'go', 'Add a layer'); add.id = 'layerAdd'; add.disabled = !mine || A.layers().length > N.LAYER_MAX; add.onclick = () => { A.addLayer(); layerSheet(); }; B.append(add);
+      if (!was) B.scrollTop = top;
+      A.placeLayers();                                   // with its rows in: kept on screen whole
     }
     function histSheet() {
       const B = openSheet('hist', 'History of this room'); B.append(el('p', 'ehelp', 'Every change on this device, newest first. Restore puts the whole sketch back as it was then; Undo takes a Restore back.')); const box_ = el('div'); B.append(box_); box_.textContent = 'Loading...';
@@ -212,8 +270,8 @@
         H.forEach((h, i) => { const r = el('div', 'hrowx'), c = el('canvas'); c.width = 144; c.height = 96; const t = el('div', 'ht'), n = el('b'); n.textContent = h.label; const s = el('span'); s.textContent = new Date(h.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }) + ' \u00b7 ' + h.n + (h.n === 1 ? ' thing' : ' things'); t.append(n, s); const b = el('button', 'go', i ? 'Restore' : 'Now'); b.disabled = !i || !A.canDraw(); b.dataset.h = i; b.onclick = () => { A.restore(h); setTimeout(() => { if (sheetKind === 'hist') histSheet(); }, 150); }; r.append(c, t, b); box_.append(r); if (i < 25) A.thumb(c, h.data); }); });
     }
     function askText(o) {
-      const B = openSheet('text', o.title), t = el('textarea'); t.value = o.value || ''; t.maxLength = 2000; t.id = 'sheetText'; t.rows = 7; const r = el('div', 'erow'), ok = el('button', 'go', 'OK'), no = el('button', '', 'Cancel'); ok.id = 'sheetOk'; ok.onclick = () => { const v = t.value; closeSheet(); o.ok(v); }; no.onclick = closeSheet; r.append(ok, no); B.append(t, r); t.focus(); t.setSelectionRange(t.value.length, t.value.length);
-      t.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) ok.onclick(); e.stopPropagation(); });
+      const B = openSheet('text', o.title), t = el('textarea'); t.value = o.value || ''; t.maxLength = 2000; t.id = 'sheetText'; t.rows = 7; const r = el('div', 'erow'), ok = el('button', 'go', 'OK'), no = el('button', '', 'Cancel'); ok.id = 'sheetOk'; const go = () => { if (sheetKind !== 'text' || body !== B || !B.contains(t)) return; const v = t.value; closeSheet(); o.ok(v); }; sureTap(ok, go); sureTap(no, closeSheet); r.append(ok, no); B.append(t, r); t.focus(); t.setSelectionRange(t.value.length, t.value.length);
+      t.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) go(); e.stopPropagation(); });
     }
 
     // ---------- Tool options: what the tool in hand can change ----------
@@ -258,8 +316,8 @@
       b.addEventListener('pointerdown', e => { if (b.disabled) return; e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ } b.classList.add('arm'); t = setTimeout(() => { t = 0; b.classList.remove('arm'); A.clear(); }, 900); }); b.addEventListener('pointerup', stop); b.addEventListener('pointercancel', stop); }
 
     fill();
-    return { refresh, options, layout: () => { layout(); layout(); }, fill, openBox, closeBox, editor, snapSheet, layerSheet, histSheet, closeSheet, askText, setLayout, sheet: () => sheet.hidden ? '' : sheetKind, isOpen: () => !sbox.hidden, list, cur: () => box.cur, dock: () => JSON.parse(JSON.stringify(dock)), byKey: k => (A.kid ? N.KID_TOOLS : ALL).find(id => T[id][2] === k && (id !== 'roomTool' || A.hasRoom())) || null,
-      state: () => ({ tbx: { shut: dock.tbx.shut, e: dock.tbx.e }, opt: { shown: !$('topt').hidden, e: dock.opt.e } }), tick: () => { if (sheetKind === 'layers') layerSheet(); } };
+    return { refresh, options, layout: () => { layout(); layout(); }, fill, openBox, closeBox, editor, snapSheet, layerSheet, closeLayers, layersOpen: () => !lwin.hidden, histSheet, closeSheet, askText, setLayout, sheet: () => sheet.hidden ? '' : sheetKind, isOpen: () => !sbox.hidden, list, cur: () => box.cur, dock: () => JSON.parse(JSON.stringify(dock)), byKey: k => (A.kid ? N.KID_TOOLS : ALL).find(id => T[id][2] === k && (id !== 'roomTool' || A.hasRoom())) || null,
+      state: () => ({ tbx: { shut: dock.tbx.shut, e: dock.tbx.e }, opt: { shown: !$('topt').hidden, e: dock.opt.e } }), tick: () => { if (!lwin.hidden) layerSheet(true); } };
   };
   void FIXED;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
