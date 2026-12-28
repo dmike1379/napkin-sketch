@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <!-- release mark: equals RELEASE in js/app.js and VERSION in sw.js (bump all three together); js/app.js reloads once when they differ -->
-<meta name="napkin-release" content="v39">
+<meta name="napkin-release" content="v40">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Napkin Sketch</title>
 <meta name="theme-color" content="#1d2126">
@@ -131,9 +131,14 @@
   </div>
   <div id="moreMenu" class="menu" hidden>
     <button id="histBtn2">History of this room...</button>
-    <button id="clear" class="tool">Clear sketch...</button>
-    <button id="startOver" class="tool">Start over...</button>
+    <button id="bringBack" class="tool" hidden>Bring back Claude's last model</button>
+    <button id="watchBtn" hidden>Record my taps for Claude...</button>
     <button id="leave">Leave room</button>
+    <div class="danger" role="group" aria-label="Wipes it for everyone">
+      <div class="dcap">Wipes it for everyone</div>
+      <button id="clear" class="tool">Clear sketch...</button>
+      <button id="startOver" class="tool">Start over...</button>
+    </div>
   </div>
   <div id="main">
     <div id="left"><canvas id="pad"></canvas><div class="tag" id="lefttag">Sketch</div>

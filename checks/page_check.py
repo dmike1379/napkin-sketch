@@ -784,7 +784,7 @@ try:
         pg.evaluate('window.__napkinRoom.addStroke([[5,5],[60,5],[60,50]], "r", "f")')
         nd = len(dialogs)
         mclick(pg, '#startOver')
-        check(pg.is_visible('#confirm') and pg.text_content('#cmsg') == 'Start over for everyone? This clears the sketch and the model.'
+        check(pg.is_visible('#confirm') and pg.text_content('#cmsg') == 'Start over for everyone? This clears the sketch, the model and the chat.'
               and pg.text_content('#cyes') == 'Start over' and pg.text_content('#cno') == 'Cancel' and len(dialogs) == nd, 'Start over asks in the page (no browser pop-up)')
         pg.click('#cno')
         check(pg.is_hidden('#confirm') and pg.evaluate('window.__remote.strokeList().length') > 0 and pg.evaluate('!!window.__remote.model'), 'Cancel: nothing cleared')

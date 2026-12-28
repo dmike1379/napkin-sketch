@@ -75,7 +75,7 @@
   // Feature packs: extra tools switched on per account. napkin/people/<uid>/fx = {room: true, ...}. Only the database secret
   // can write fx (napkin_admin.py feature ...): the rules refuse any field they do not name, so a page cannot switch one on.
   // The person reads their own record, fx included. Napkin's normal tools are on for everyone and are not listed here.
-  N.FEATURES = { room: 'Room: photo sphere to floor plan' };
+  N.FEATURES = { room: 'Room: photo sphere to floor plan', watch: 'Watch-me: record my taps for Claude in any room (not kids\' rooms)' };
   N.features = function (rec) {
     var fx = rec && rec.fx && typeof rec.fx === 'object' ? rec.fx : {}, out = {};
     Object.keys(N.FEATURES).forEach(function (k) { out[k] = fx[k] === true; });

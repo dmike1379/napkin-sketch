@@ -412,7 +412,25 @@ body:has(#mvbar:not([hidden])) #keys { z-index: 9; }   /* over the Move parts ba
 .menu { overflow-y: auto; overscroll-behavior: contain; }
 .menu > * { flex-shrink: 0; }
 #app.viewer .menu .tool { display: none !important; }
-#moreMenu #startOver, #moreMenu #clear { color: #ffb37a; }
+/* N-109: Clear and Start over wipe for everyone: red, fenced off at the bottom of the room menu, away from the view's Reset zoom */
+#moreMenu .danger { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding: 6px; border: 1px dashed #c0392b; border-radius: 8px; background: rgba(192,57,43,.12); }
+#moreMenu .danger .dcap { font-size: 12px; color: #ff9d94; padding: 0 4px; }
+#moreMenu #startOver, #moreMenu #clear { color: #ff8a80; }
+#moreMenu #startOver::before, #moreMenu #clear::before { content: '\26A0\FE0E  '; }
+/* N-109: the notice with Undo after a wipe (only for the person who did it), and the watch-me badge */
+#wipe { position: fixed; z-index: 33; left: 50%; transform: translateX(-50%); bottom: 16px; display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 16px);
+  background: #2a2f36f5; color: #fff; border: 2px solid #8fc1ff; border-radius: 12px; padding: 8px 10px; box-shadow: 0 6px 18px rgba(0,0,0,.55); font-size: 15px; }
+#wipe[hidden] { display: none; }
+#wipe button { min-height: 44px; min-width: 44px; font-size: 16px; }
+#wipeUndo { background: #2f7de1; color: #fff; font-weight: 700; white-space: nowrap; }
+#watchBadge { flex: none; display: flex; align-items: center; gap: 6px; color: #fff; border: 2px solid #e74c3c; border-radius: 22px; padding: 2px 4px 2px 10px; font-size: 15px; }
+#watchBadge[hidden], #watchBadge button[hidden] { display: none; }
+#watchBadge.done { border-color: #8fc1ff; }
+#watchDot { color: #e74c3c; animation: watchblink 1.2s steps(2, start) infinite; } #watchBadge.done #watchDot { display: none; }
+@keyframes watchblink { to { visibility: hidden; } }
+#watchBadge button { min-height: 40px; min-width: 44px; font-size: 15px; border-radius: 18px; }
+#watchText { font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 600px) { #watchBadge .wlong { display: none; } #watchBadge { gap: 4px; padding-left: 8px; } }
 #bar button.mbtn { background: #3a424d; }
 #bar button.mbtn.open { background: #2f7de1; }
 #bar #moreBtn { font-weight: 700; letter-spacing: 1px; }

@@ -6,7 +6,7 @@
    The logic is the shared one: shared/offline/sw_core.js (family-shared), way 'network-first': the page and our own code
    come from the network first, so an update shows on the next open. The PDF reader (shared/vendor/pdfjs-dist/) is not
    in the list: it is kept once it was used. */
-const VERSION = 'v39';
+const VERSION = 'v40';
 const PREFIX = 'napkin-';
 // shared-files: written by family-shared tools/sync.py from shared.json. Do not edit by hand.
 const SHARED_FILES = [
@@ -30,7 +30,7 @@ const SHARED_STAMP = '4fc6198480e2';
 // end shared-files
 const CORE = ['./', 'index.html', 'style.css', 'manifest.webmanifest',
   'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png',
-  'js/logic.js', 'js/sketch2d.js', 'js/draft.js', 'js/toolbox.js', 'js/room.js', 'js/users.js', 'js/app.js', 'js/openmodel.js', 'js/moveparts.js', 'js/roommath.js', 'js/roomtool.js', ...SHARED_FILES];
+  'js/logic.js', 'js/sketch2d.js', 'js/draft.js', 'js/toolbox.js', 'js/room.js', 'js/users.js', 'js/app.js', 'js/openmodel.js', 'js/moveparts.js', 'js/watchme.js', 'js/roommath.js', 'js/roomtool.js', ...SHARED_FILES];
 
 importScripts('shared/offline/sw_core.js?v=' + VERSION);   // ?v=: a new version never pairs with an old copy of the shared logic
 familyOffline({ prefix: PREFIX, version: VERSION, files: CORE, way: 'network-first', reload: false });

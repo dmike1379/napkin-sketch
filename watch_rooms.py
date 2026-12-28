@@ -22,7 +22,17 @@ From the feature property panel (no picture; only inbox/<CODE>_<n>.json is saved
                                       name, dx, dy, dz (mm, the model's own X Y Z), turns [{axis, deg}] in order, angle_deg and
                                       about (when there is one turn), pivot_mm (the part's middle before it moved, model frame)}]}.
                                       Claude changes the part's PARAMS to match and rebuilds (post_model.py as usual).
-  These ride as rules-type "ask" requests with "sub" in the .json ("move"); an older watcher prints them as ASK.
+    WATCH <CODE> <n> <path to .txt>   a watch-me log (N-109): the taps, tool picks, panes and menus of one session, with
+                                      times; no sketch and no chat text. The .txt is the readable list (the .json beside it
+                                      holds the raw "watch" record). Only from the room's owner, Mike (the list's owner) or an
+                                      account with the "watch" pack; never from room TOWN or a child's own town room
+                                      (SKIPPED, nothing saved). No chat message.
+    RESTORE <CODE> <n> OK <name>      "Bring back Claude's last model" (N-109, also sent by Undo after Start over): the model
+                                      last posted to that room (inbox/last_posted/<CODE>.json, kept by post_model.py) is
+                                      posted again, with "Brought back <name>." in the chat. Nothing from the request is used.
+    RESTORE <CODE> <n> NONE <path to .json>   no copy here (posted before N-109, or from another PC): post it again by hand.
+  These ride as rules-type "ask" requests with "sub" in the .json ("move", "watch", "restore"); an older watcher prints
+  them as ASK.
 Instant replies: right after saving a request it posts a Claude chat message to the room, "Got it - building..."
 (SKETCH, MARKUP, EDIT) or "Got it - thinking..." (ASK), and leaves "Claude is building..." in place. A failure only logs WARN.
 Instant edits: an EDIT whose only content is number changes on values bound in models/parts.json is rebuilt right here by
@@ -70,6 +80,32 @@ REBUILD_WAIT = float(os.environ.get('NAPKIN_REBUILD_TIMEOUT') or 60) + 30      #
 
 def mask(text, secret):
     return safety.mask(text, secret)
+
+
+def watch_text(base, body):
+    """The readable list of a watch-me log, <base>_watch.txt beside its .json; returns its path. Everything in the log came
+    from a page, so every name is cut to one short line and every number is checked; a broken log gives what it can."""
+    w = body.get('watch') if isinstance(body.get('watch'), dict) else {}
+    pick = lambda k: [safety.one_line(x, 60) if isinstance(x, str) else '?' for x in (w.get(k) if isinstance(w.get(k), list) else [])][:400]
+    names, panes, kinds = pick('names'), pick('panes'), pick('kinds')
+    ev = [x for x in (w.get('ev') if isinstance(w.get('ev'), list) else []) if isinstance(x, int) and not isinstance(x, bool) and x >= 0]
+    num = lambda k: w.get(k) if isinstance(w.get(k), (int, float)) and not isinstance(w.get(k), bool) else 0
+    scr = w.get('screen') if isinstance(w.get('screen'), list) else []
+    at = lambda i, L: L[i] if i < len(L) else '?'
+    rows, t = [], 0
+    for i in range(0, len(ev) - 3, 4):
+        t += ev[i]
+        rows.append('%3d:%04.1f  %-6s %-32s %s' % (t // 6000, (t % 6000) / 100, at(ev[i + 1], kinds), at(ev[i + 2], names), at(ev[i + 3], panes)))
+    head = [safety.UNTRUSTED, 'Watch-me log: room %s, request %s, by %s' % (body.get('code'), body.get('n'), safety.clean_text(body.get('by') or '?', 40)),
+            'Length %d s, %d events, screen %s, %s. Only taps, tool picks, panes and menus; no sketch and no chat text.' % (
+                num('secs'), len(rows), 'x'.join(str(int(x)) for x in scr[:2] if isinstance(x, (int, float))) or '?', 'touch' if w.get('touch') is True else 'mouse'),
+            'Kinds: tap = a press on it; open / back / close = a menu or sheet opened, closed with no choice, closed after a choice;',
+            'pane = the big pane became this one; tool = a drawing tool was picked.', '']
+    path = base + '_watch.txt'
+    with open(path + '.part', 'w', encoding='utf-8') as f:
+        f.write('\n'.join(head + rows) + '\n')
+    os.replace(path + '.part', path)
+    return path
 
 
 def log(msg):
@@ -186,10 +222,19 @@ class Watcher:
         os.replace(base + '.json.part', base + '.json')     # appears whole, so have() never reads half a file
         return base, body
 
-    def save_text(self, code, n, r):
-        """An edit or ask request: no picture, just the .json. Prints EDIT/ASK <CODE> <n> <json path>."""
+    def save_text(self, code, n, r, who=None, watch_ok=False):
+        """An edit or ask request: no picture, just the .json. Prints EDIT/ASK <CODE> <n> <json path> (or MOVE, WATCH, RESTORE).
+        watch_ok: save() already let this watch-me log through (it is checked once, before the hourly cap)."""
         kind = r['type']
-        base, body = self.write_json(code, n, r, kind, safety.load_json_text(r.get('j'), 20000))
+        body = safety.load_json_text(r.get('j'), 20000)
+        sub = body.get('sub') if kind == 'ask' else None
+        if sub == 'watch' and not watch_ok:
+            why = self.watch_refused(code, r, who)
+            if why:
+                self.refused += 1
+                log('SKIPPED %s %d %s' % (code, n, why))
+                return
+        base, body = self.write_json(code, n, r, kind, body)
         self.saved += 1
         if kind == 'edit':
             try:
@@ -198,13 +243,78 @@ class Watcher:
                 log('AUTO %s %d FAIL %s' % (code, n, mask(e, self.auth)))
                 log('EDIT %s %d %s' % (code, n, base + '.json'))
                 return
-        sub = body.get('sub') if kind == 'ask' else None
         if sub == 'move':
             log('MOVE %s %d %s' % (code, n, base + '.json'))
             self.ack(code, ACK['edit'])
             return
+        if sub == 'watch':
+            log('WATCH %s %d %s' % (code, n, watch_text(base, body)))
+            return
+        if sub == 'restore':
+            return self.restore(code, n, base + '.json')
         log('%s %s %d %s' % (kind.upper(), code, n, base + '.json'))
         self.ack(code, ACK.get(kind))
+
+    def watch_refused(self, code, r, who):
+        """Why a watch-me log is not taken (None = take it): never a kids' room; only the room's owner, the list's owner
+        (Mike) or an account with the "watch" pack. The page asks the same; checked again here."""
+        uid = r.get('uid')
+        if code == 'TOWN':
+            return "kids' rooms are never recorded"
+        if not isinstance(uid, str) or not safety.UID_RE.fullmatch(uid):
+            return 'a watch-me log only from a signed-in account'
+        try:
+            owner = self.get('napkin/rooms/%s/owner' % code)
+            if not isinstance(owner, str) or not safety.UID_RE.fullmatch(owner):
+                return "the room has no owner on record (kids' rooms are never recorded)"
+            towns = [self.get('napkin/people/%s/prefs/town_room' % u) for u in {uid, owner}]
+        except Exception:
+            return "could not check the room (kids' rooms are never recorded)"
+        if any(isinstance(t, str) and t.upper() == code for t in towns):   # the sender's own town room, or the owner's (a child's)
+            return "kids' rooms are never recorded"
+        if who and who[1] or owner == uid:
+            return None
+        for path, want in (('napkin/people/%s/fx/watch' % uid, True),):
+            try:
+                if self.get(path) == want:
+                    return None
+            except Exception:
+                pass
+        return 'a watch-me log only from the room owner or Mike'
+
+    def restore(self, code, n, path):
+        """Bring back Claude's last model: post this PC's copy of the model last posted to the room. Never raises."""
+        import post_model
+        try:
+            up = self.get('napkin/rooms/%s/model' % code, shallow=True)
+            wait = self.get('napkin/rooms/%s/wait' % code)
+        except Exception as e:
+            log('RESTORE %s %d FAIL %s' % (code, n, mask(e, self.auth)))
+            self.ack(code, 'Could not bring it back - Claude will post it again.')
+            return
+        mine = isinstance(wait, dict) and wait.get('n') == n            # "Claude is building" is this request's, not someone's build
+        if isinstance(up, dict) and ('mesh' in up or 'parts' in up):
+            log('RESTORE %s %d SKIP a model is showing' % (code, n))
+            self.ack(code, 'A model is already showing, so nothing was brought back.', done=mine)
+            return
+        if not mine:          # a newer request is waiting, or the room started over since: the old model would land on it
+            log('RESTORE %s %d SKIP the room moved on' % (code, n))
+            if isinstance(wait, dict):    # after a Start over (no wait) the chat is fresh: say nothing there
+                self.ack(code, 'The room has moved on since, so nothing was brought back.')
+            return
+        m = post_model.last_posted(code)
+        if not m:
+            log('RESTORE %s %d NONE %s' % (code, n, path))
+            self.ack(code, 'Got it - Claude will post the last model again.')
+            return
+        name = safety.clean_text(m.get('name') or 'the model', 80)
+        m = dict(m, posted_at=int(time.time() * 1000))
+        e = post_model.patch_room(self.db, code, dict({'model': m, 'chat/' + post_model.chat_key(): post_model.chat_message('Brought back ' + name + '.')}, **({'wait': None} if mine else {})))
+        if e:
+            log('RESTORE %s %d FAIL %s' % (code, n, mask(e, self.auth)))
+            self.ack(code, 'Could not bring it back - Claude will post it again.')
+            return
+        log('RESTORE %s %d OK %s' % (code, n, name))
 
     def ack(self, code, text, done=False):
         """A short Claude chat message; "Claude is building..." stays (done=True clears it). Never raises; a failure only logs WARN."""
@@ -269,21 +379,30 @@ class Watcher:
             self.refused += 1
             log('SKIPPED %s %d the sender is not on the list' % (code, n))
             return
+        text = r.get('type') in TEXT_KINDS
+        watch = text and r.get('type') == 'ask' and safety.load_json_text(r.get('j'), 20000).get('sub') == 'watch'
+        if watch:             # first, so nothing below ever replies in a kids' room; a refused log does not count for the cap
+            why = self.watch_refused(code, r, who)
+            if why:
+                self.refused += 1
+                log('SKIPPED %s %d %s' % (code, n, why))
+                return
         if self.only_owner_now() and not who[1]:
             self.refused += 1
             log('SKIPPED %s %d only the owner is served right now' % (code, n))
-            self.ack(code, 'Claude is only answering Mike right now.', done=True)
+            if not watch:     # a watch-me log sets no "Claude is building": done=True would clear someone else's
+                self.ack(code, 'Claude is only answering Mike right now.', done=True)
             return
-        text = r.get('type') in TEXT_KINDS
         data = None if text else self.picture(code, n, r)      # a broken picture does not use up the cap
         over = self.over_cap(r['uid'])
         if over:
             self.refused += 1
             log('SKIPPED %s %d %s' % (code, n, over))
-            self.ack(code, 'That is a lot of requests for one hour. Try again a bit later.', done=True)
+            if not watch:
+                self.ack(code, 'That is a lot of requests for one hour. Try again a bit later.', done=True)
             return
         if text:
-            return self.save_text(code, n, r)
+            return self.save_text(code, n, r, who, watch_ok=watch)
         body = safety.load_json_text(r.get('j'))
         kind = 'markup' if r.get('type') == 'markup' or body.get('type') == 'markup' else 'sketch'
         base, body = self.write_json(code, n, r, kind, body)

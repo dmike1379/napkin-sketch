@@ -181,6 +181,36 @@ def build_parts(text, out, log=log):
     return out, None
 
 
+LAST_DIR = os.environ.get('NAPKIN_LAST_DIR') or os.path.join(os.environ.get('NAPKIN_INBOX') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'inbox'), 'last_posted')
+
+
+def keep_last(code, model):
+    """N-109: a copy of the model just posted to a room (inbox/last_posted/<CODE>.json: on this PC only, never in the repo),
+    so "Bring back Claude's last model" (watch_rooms.py RESTORE) can post it again after a Start over. Quiet: never stops a post."""
+    try:
+        if not safety.valid_code(code) or not isinstance(model, dict):
+            return
+        os.makedirs(LAST_DIR, exist_ok=True)
+        path = os.path.join(LAST_DIR, code + '.json')
+        with open(path + '.part', 'w', encoding='utf-8') as f:
+            json.dump(model, f)
+        os.replace(path + '.part', path)
+    except Exception:
+        pass
+
+
+def last_posted(code):
+    """The model last posted to this room from this PC (see keep_last), or None."""
+    try:
+        if not safety.valid_code(code):
+            return None
+        with open(os.path.join(LAST_DIR, code + '.json'), encoding='utf-8') as f:
+            m = json.load(f)
+        return m if isinstance(m, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
 def patch_room(db, code, patch, auth=None, timeout=20):
     """One PATCH on napkin/rooms/<CODE> (keys may be paths like chat/<key>). Quiet: returns None, or the error text
     (the auth value hidden). auth=None uses the database secret: the rules let only the secret post models and Claude's messages."""
@@ -193,6 +223,8 @@ def patch_room(db, code, patch, auth=None, timeout=20):
             r.read()
     except Exception as e:
         return safety.mask(e, auth)
+    if isinstance(patch.get('model'), dict):
+        keep_last(code, patch['model'])
     return None
 
 

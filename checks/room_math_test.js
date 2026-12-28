@@ -135,7 +135,8 @@ const Ropen = RM.compute({ corners: c7, closed: false, square: false, scale: sc7
 check(!Ropen.solved && !Ropen.angErr && Ropen.cornerAngles === null, 'an open outline ignores the angles until Done');
 
 console.log('4. the feature switch');
-check(JSON.stringify(N.features({ fx: { room: true } })) === '{"room":true}' && N.features({}).room === false && N.features(null).room === false, 'N.features: room on only when fx.room is true');
+check(JSON.stringify(N.features({ fx: { room: true } })) === '{"room":true,"watch":false}' && N.features({}).room === false && N.features(null).room === false, 'N.features: room on only when fx.room is true');
+check(N.features({ fx: { watch: true } }).watch === true && N.features({ fx: { watch: 'yes' } }).watch === false && N.features({}).watch === false, 'N.features: the watch pack (N-109) on only when fx.watch is exactly true');
 check(N.features({ fx: { room: 'yes' } }).room === false && N.features({ fx: 'room' }).room === false && !('gdt' in N.features({ fx: { gdt: true } })), 'odd values are off; unknown names ignored');
 check(N.parseLength('25.4', 'mm').mm === 25.4 && N.parseLength('1"', 'mm').mm === 25.4 && N.parseLength('2 in', 'mm').mm === 50.8, 'parseLength: plain mm and inches as before');
 

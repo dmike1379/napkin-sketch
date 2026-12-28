@@ -205,6 +205,7 @@
       for (var k in v) if (v[k] && typeof v[k] === 'object') out[k] = { n: N.cleanName(v[k].n) || '?', at: +v[k].at || 0 };
       R.people = out; loaded.p = true; onChange('people'); checkReclaim();
     });
+    on('owner', 'value', function (sn) { var v = sn.val(); R.owner = typeof v === 'string' ? v : null; });   // who made the room (N-109 watch-me)
     on('bg', 'value', function (sn) {
       var v = sn.val(); one.bg = v;
       R.bg = v && typeof v.src === 'string' && +v.s > 0
@@ -536,6 +537,39 @@
       if (layer !== 'f') R.shapeList().forEach(function (x) { if (x.k === 'Y') delete m[where[x.id] + '/' + x.id]; });
       return R.commit('Clear', m, layer) ? R.sent : Promise.resolve();
     };
+    // N-109 Undo in the notice after Clear or Start over, for the person who did it: what it is about to wipe (wipeSnap,
+    // taken just before), then unwipe puts back what is gone, as one step for Undo. What was drawn since stays. Start over
+    // also brings back the background and the still with its marks; the model comes back by a request to Claude's PC
+    // (app.js), and the chat cannot come back (the rules let a page add only its own new lines).
+    // which still: its picture and size (not its time, which on the device that froze it is a guess until the server's comes)
+    function stillId(z) { return String(z.src) + '|' + Math.round(+z.w || 0) + '|' + Math.round(+z.h || 0); }
+    R.wipeSnap = function (kind, layer) {
+      var f = kind === 'clear' && layer === 'f', paths = f ? ['fs', 'fl'] : kind === 'startover' ? SKETCH.concat(['fs', 'fl']) : SKETCH;
+      var o = { kind: kind, layer: f ? 'f' : 's', rec: {}, bg: null, fz: null, fzId: f && R.frozen ? stillId(R.frozen) : null };
+      paths.forEach(function (p) { for (var id in raw[p]) o.rec[p + '/' + id] = copy(raw[p][id]); });
+      if (kind === 'clear' && !f) R.shapeList().forEach(function (x) { if (x.k === 'Y') delete o.rec[where[x.id] + '/' + x.id]; });   // Clear leaves layers
+      if (kind === 'startover') { o.bg = copy(one.bg); o.fz = R.frozen ? { src: R.frozen.src, w: R.frozen.w, h: R.frozen.h } : null; }
+      return o;
+    };
+    R.unwipe = function (snap) {
+      guard();
+      var m = {}, w = null, k;
+      if (snap.layer === 'f' && !(R.frozen && stillId(R.frozen) === snap.fzId)) throw new Error('nostill');   // marks only onto the still they were on
+      var still = snap.kind === 'startover' && snap.fz && !R.frozen;     // the still and its marks come back together, or not at all
+      for (k in snap.rec) {
+        if (now(k) !== null) continue;
+        if (/^f[sl]\//.test(k) && snap.kind === 'startover') { if (still) (w = w || {})[k] = copy(snap.rec[k]); continue; }
+        m[k] = copy(snap.rec[k]);
+      }
+      if (snap.kind === 'startover' && snap.bg && !one.bg) m.bg = copy(snap.bg);
+      if (still) { w = w || {}; w.fz = { src: snap.fz.src, w: Math.round(snap.fz.w), h: Math.round(snap.fz.h), by: me.name, at: TS }; }
+      var label = snap.kind === 'clear' ? 'Undo clear' : 'Undo start over';
+      if (!w) return R.commit(label, m, snap.layer) ? R.sent : Promise.resolve();
+      R.commit(label, m, snap.layer, Object.assign({}, m, w));
+      return R.sent;
+    };
+    // what a wipe really took: a kid's Clear leaves the ideas she cannot see, so those are not offered back
+    R.wipeTrim = function (snap) { for (var k in snap.rec) if (now(k) !== null) delete snap.rec[k]; return snap; };
     // "Freeze and draw": a still of the 3D view becomes a temporary sheet for marks; Close removes it and its marks
     R.freeze = function (src, w, h) { guard(); fresh(); return ref.update({ fz: { src: src, w: Math.round(w), h: Math.round(h), by: me.name, at: TS }, fs: null, fl: null }); };
     R.unfreeze = function () { guard(); fresh(); return ref.update({ fz: null, fs: null, fl: null }); };
@@ -676,18 +710,20 @@
     // 20,000 characters of j), told apart by sub in j, so no rule changes. The watcher prints a line of its own for each.
     //   'move' (N-106): parts moved in the 3D view, extra = {move: {parts: [{index, name, dx, dy, dz, turns, pivot_mm ...}]}};
     //          pen holder only, like "Ask Claude to apply"
+    //   'watch' (N-109): a watch-me log, extra = {watch: {names, panes, kinds, ev, secs, screen, touch}}; no chat line, no wait
+    //   'restore' (N-109): bring back Claude's last model, extra = {restore: {name}}; pen holder only
     // o = {text (what it is, in words: an older watcher prints it as an ASK), chat: the sender's chat line or '' for none,
     //      wait: 'build' | 'ask' ("Claude is building / thinking...") or '' for none, unit}
-    var SIDE = { move: true };
+    var SIDE = { move: true, watch: true, restore: true };
     R.sideRequest = function (sub, extra, o) {
       o = o || {};
       if (!SIDE[sub] || R.closed) throw new Error('badkind');
-      if (sub === 'move') guard();
+      if (sub === 'move' || sub === 'restore') guard();   // they change the model for everyone: the pen holder only
       var text = String(o.text || '').slice(0, 1000);
       if (!text.trim()) throw new Error('notext');
       return ref.child('reqn').transaction(function (n) { return (+n || 0) + 1; }).then(function (r) {
         var n = +r.snapshot.val();
-        var body = { type: 'ask', sub: sub, text: text, model: R.model ? { name: R.model.name || '', note: R.model.note || '' } : null };
+        var body = { type: 'ask', sub: sub, text: text, model: R.model && sub !== 'watch' ? { name: String(R.model.name || '').slice(0, 200), note: String(R.model.note || '').slice(0, 1000) } : null };   // a watch-me log: names of buttons only
         for (var k in extra || {}) if (k !== 'type' && k !== 'sub' && k !== 'text') body[k] = extra[k];
         if (o.unit) body.unit = o.unit === 'in' ? 'in' : 'mm';
         var j = JSON.stringify(body);

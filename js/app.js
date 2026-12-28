@@ -8,6 +8,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { readModel, OpenError, LIMITS as OPEN_LIMITS } from './openmodel.js';
 import { makeMover } from './moveparts.js';
+import { makeWatch } from './watchme.js';
 
 const N = window.NAPKIN;
 const PX_PER_MM = N.PX_PER_MM;
@@ -24,7 +25,7 @@ const $ = id => document.getElementById(id);
 // lookups for newer buttons allow them to be missing).
 // RELEASE = the page's <meta name="napkin-release"> = sw.js VERSION; checks/update_check.py checks that all three agree.
 // =====================================================================
-const RELEASE = 'v39';
+const RELEASE = 'v40';
 const PAGE_RELEASE = (document.querySelector('meta[name="napkin-release"]') || {}).content || 'none';
 const RELOADING = (() => {
   if (PAGE_RELEASE === RELEASE) return false;
@@ -513,7 +514,7 @@ $('joinBtn').onclick = () => enter('join');
 $('leave').onclick = async () => {
   if (!room) return;
   flushPrefs();   // signed in: the last room and its view are saved now (not 2 s later)
-  const r = room; room = null; setRead(false); setHalf('3d');
+  const r = room; room = null; setRead(false); setHalf('3d'); wipeHide(); watch.reset();
   if (window.NapkinRoomTool) window.NapkinRoomTool.close();
   tb.closeSheet(); tb.closeBox(); tb.closeLayers(); setSection(false);
   try { await r.leave(); } catch (e) { /* ignore */ }
@@ -537,7 +538,8 @@ function onChange(kind, extra) {
   if (!r) return;
   if (kind === 'strokes' || kind === 'shapes') snapCache = null;      // lines moved, added or erased: snap to where they are now
   if (kind === 'redo') return refreshRedo();
-  if (kind === 'op') { histAdd(r, extra.label); refreshRedo(); if (draft) tb.options(); return; }
+  if (kind === 'op') { laterChange(); histAdd(r, extra.label); refreshRedo(); if (draft) tb.options(); return; }   // N-109: a later change ends the wipe's Undo
+  if (!r.canDraw() && /^(strokes|labels|dims|shapes|holes|bg|frozen)$/.test(kind)) laterChange();   // someone else's change, too
   if (kind === 'shapes') { layersSeen = null; if (tb) tb.tick(); }
   if (shownInitial !== null && !r.canDraw() && /^(strokes|labels|dims|shapes|holes)$/.test(kind)) histLater(r);
   if (kind === 'denied') { status('The server no longer accepts your changes. Leave the room and sign in again, or ask Mike.'); return; }
@@ -1598,20 +1600,111 @@ buildKeys(); showTyped();
 $('fit').onclick = () => { v.s = 1; v.x = 0; v.y = 0; redraw(); };
 // "Start over": an in-page confirm (no browser pop-up), then the whole room goes blank for everyone
 // Clear and Start over (in the room menu) ask first, in the page (no browser pop-up)
-let confirmAct = null;
-function askFirst(msg, yes, act) { $('cmsg').textContent = msg; $('cyes').textContent = yes; confirmAct = act; $('confirm').hidden = false; }
-$('startOver').onclick = () => { if (room && room.canDraw()) askFirst('Start over for everyone? This clears the sketch and the model.', 'Start over', async () => {
-  try { await room.startOver(); showSeq++; if (localShown) clearedView(); setMode('draw', true); status('Started over: a blank sheet for everyone.'); }   // a file opened here goes too (with no model from Claude in the room, nothing else clears it); showSeq++ drops a file still being read
-  catch (e) { status('Could not start over. Check the internet and try again.'); } }); };
-$('clear').onclick = () => { if (room && room.canDraw()) askFirst(layer() === 'f' ? 'Clear the marks on the still for everyone?' : 'Clear the sketch for everyone in the room? Undo brings it back.', 'Clear',
-  async () => { try { await room.clear(layer()); status('Cleared for everyone.'); } catch (e) { status('Could not clear. Check the internet and try again.'); } }); };
+let confirmAct = null, confirmAny = false;
+// anyone = true: a question for anyone in the room (Record my taps); otherwise only the pen holder's yes does anything
+function askFirst(msg, yes, act, anyone) { $('cmsg').textContent = msg; $('cyes').textContent = yes; confirmAct = act; confirmAny = !!anyone; $('confirm').hidden = false; }
+$('startOver').onclick = () => { if (room && room.canDraw()) askFirst('Start over for everyone? This clears the sketch, the model and the chat.', 'Start over', () => wipeDo('startover')); };
+$('clear').onclick = () => { if (room && room.canDraw()) askFirst(layer() === 'f' ? 'Clear the marks on the still for everyone?' : 'Clear the sketch for everyone in the room? Undo brings it back.', 'Clear', () => wipeDo('clear')); };
 $('cno').onclick = () => { $('confirm').hidden = true; confirmAct = null; };
 $('confirm').addEventListener('click', e => { if (e.target === $('confirm')) { $('confirm').hidden = true; confirmAct = null; } });
 $('cyes').onclick = async () => {
   $('confirm').hidden = true;
-  const act = confirmAct; confirmAct = null;
-  if (!room || !room.canDraw() || !act) return;
+  const act = confirmAct, any = confirmAny; confirmAct = null; confirmAny = false;
+  if (!room || (!any && !room.canDraw()) || !act) return;
   await act();
+};
+// ---------- N-109: Clear and Start over wipe for everyone. The person who did it gets a notice with Undo for a minute;
+// Undo puts back what was wiped (room.unwipe: what was drawn since stays), and after a Start over asks Claude's PC to post
+// the model again (it cannot come back from a page: the rules let only Claude post a model). The chat cannot come back. ----------
+const WIPE_S = 60;
+let wipeSnap = null, wipeEnd = 0, wipeTimer = 0, chgSeq = 0;
+// a change after the wipe (this device's own step, or someone else's while the pen is theirs) ends the offer; the count
+// also catches one made while the Clear was still on its way, before the notice showed
+function laterChange() { chgSeq++; if (wipeSnap) wipeHide(); }
+// "Claude is building" as the page shows it: a request still waiting, not answered by a model, not timed out
+function waitingNow() {
+  const r = room, w = r && r.wait && r.wait.n > waitDone ? r.wait : null;
+  return !!(w && N.waitState(w, r.serverNow() + clockSkew));
+}
+const wipeBox = document.createElement('div');
+wipeBox.id = 'wipe'; wipeBox.hidden = true; wipeBox.setAttribute('role', 'status');
+wipeBox.innerHTML = '<span id="wipeMsg"></span><button type="button" id="wipeUndo">Undo</button><button type="button" id="wipeX" aria-label="Close the notice">&#10005;</button>';
+document.body.appendChild(wipeBox);
+const wipeLeft = () => Math.max(0, Math.ceil((wipeEnd - Date.now()) / 1000));
+function wipeHide() { clearInterval(wipeTimer); wipeTimer = 0; wipeBox.hidden = true; wipeSnap = null; }
+function wipePaint() { const s = wipeLeft(); if (!s || !room) { wipeHide(); return; } $('wipeUndo').textContent = 'Undo (' + s + ' s)'; }
+function wipeShow(snap, end) {
+  wipeSnap = snap; wipeEnd = end || Date.now() + WIPE_S * 1000;
+  $('wipeMsg').textContent = snap.kind === 'clear' ? (snap.layer === 'f' ? 'The marks on the still are cleared for everyone.' : 'The sketch is cleared for everyone.')
+    : 'Started over for everyone.' + (snap.model ? ' Undo also asks Claude\'s PC for the model again.' : '') + ' The chat cannot come back.';
+  wipeBox.hidden = false; clearInterval(wipeTimer); wipeTimer = setInterval(wipePaint, 1000); wipePaint();
+}
+$('wipeX').onclick = wipeHide;
+$('wipeUndo').onclick = async () => {
+  const snap = wipeSnap, end = wipeEnd, r = room;
+  if (!snap || !r) { wipeHide(); return; }
+  if (!r.canDraw()) { status('Take the pen first, then Undo.'); return; }
+  wipeHide();
+  let seq = chgSeq;
+  try { const p = r.unwipe(snap); seq = chgSeq; await p; }   // its own step counted: only a later change stops a retry
+  catch (e) {
+    if (String(e && e.message) === 'nostill') { status('The still those marks were on is closed, so they cannot come back.'); return; }
+    if (room === r && chgSeq === seq && Date.now() < end - 1000) wipeShow(snap, end);   // the copy stays: Undo again once the internet is back
+    status('Could not undo. Check the internet, then press Undo again.'); return;
+  }
+  if (room !== r) return;                                     // left the room meanwhile
+  const busy = (r.model && N.hasModel(r.model)) || waitingNow();   // a model is up again, or Claude is building one: leave it be
+  if (!snap.model || busy) { status(snap.kind === 'clear' ? 'Undone: it is back for everyone.' : 'Undone: the sketch is back for everyone. The chat cannot come back.'); return; }
+  try { await askBack(snap.model, r); status('The sketch is back. Claude\'s PC is posting ' + snap.model + ' again. The chat cannot come back.'); }
+  catch (e) { status(cantSend(e, 'The sketch is back, but the model could not be asked for. Try Bring back Claude\'s last model in the room menu.')); }
+};
+async function wipeDo(kind) {
+  const r = room;
+  if (!r || !r.canDraw()) return;
+  const snap = r.wipeSnap(kind, layer());
+  snap.model = kind === 'startover' && r.model && N.hasModel(r.model) ? String(r.model.name || 'the model').slice(0, 80) : null;
+  let seq = 0;                             // the count once the wipe's own step is in (it is counted as the wipe is made)
+  try {
+    if (kind === 'clear') { const p = r.clear(layer()); seq = chgSeq; await p; status('Cleared for everyone.'); }
+    else { const p = r.startOver(); seq = chgSeq; await p; showSeq++; if (localShown) clearedView(); setMode('draw', true); status('Started over: a blank sheet for everyone.'); }   // a file opened here goes too (with no model from Claude in the room, nothing else clears it); showSeq++ drops a file still being read
+  } catch (e) { status(kind === 'clear' ? 'Could not clear. Check the internet and try again.' : 'Could not start over. Check the internet and try again.'); return; }
+  if (room !== r || chgSeq !== seq) return;   // left, or something changed while the wipe was on its way: no Undo over it
+  r.wipeTrim(snap);                        // only what really went (a kid's Clear leaves the ideas she cannot see)
+  if (Object.keys(snap.rec).length || snap.bg || snap.fz || snap.model) wipeShow(snap);
+}
+// Bring back Claude's last model: the model last seen in this room (its name kept on this device); Claude's PC posts it again
+const LAST_MODEL_KEY = c => 'napkin_last_model_' + c;
+const lastModelName = () => { try { return room ? store.getItem(LAST_MODEL_KEY(room.code)) : null; } catch (e) { return null; } };
+const askBack = (name, r = room) => r.sideRequest('restore', { restore: { name } }, { text: 'Bring back Claude\'s last model (' + name + ')', chat: 'Bring back Claude\'s last model (' + name + ')', wait: 'build' });
+// a page from before v40 has neither room-menu button (the code can arrive before the page does): make them here, so it starts
+for (const [id, cls, text] of [['bringBack', 'tool', 'Bring back Claude\'s last model'], ['watchBtn', '', 'Record my taps for Claude...']]) if (!$(id)) {
+  const b = document.createElement('button'); b.id = id; b.hidden = true; if (cls) b.className = cls; b.textContent = text;
+  $('moreMenu').insertBefore(b, $('leave'));
+}
+$('bringBack').onclick = async () => {
+  const name = lastModelName(), r = room;
+  if (!r || !r.canDraw() || !name) return;
+  if (r.model && N.hasModel(r.model)) { status('A model is already showing.'); return; }
+  if (waitingNow()) { status('Claude is building right now. Try again when it is done.'); return; }
+  try { const n = await askBack(name, r); status('Asked Claude\'s PC to post ' + name + ' again (request ' + n + ').'); }
+  catch (e) { status(cantSend(e, 'Could not ask for the model.')); }
+};
+// the room menu shows Bring back only when no model is up, and Record my taps only where it is allowed
+$('moreBtn').addEventListener('click', () => {
+  const name = lastModelName(), up = !!(room && room.model && N.hasModel(room.model));
+  $('bringBack').hidden = up || !name;
+  $('bringBack').textContent = 'Bring back Claude\'s last model' + (name ? ' (' + name + ')' : '');
+  $('watchBtn').hidden = !watchAllowed() || watch.state !== 'off';
+});
+// ---------- N-109 watch-me: the room's owner (or an account with the "watch" pack, Mike) records one session of taps for
+// Claude (js/watchme.js). Never in kids' rooms: kid mode (through the town's door), room TOWN, a child's own town room. ----------
+const watchAllowed = () => !!room && !!user && !KID && room.code !== 'TOWN' && room.code !== (userRec && userRec.prefs && userRec.prefs.town_room) && (room.owner === user.key || features.watch === true);
+const watch = makeWatch({ status, allowed: watchAllowed, sendError: e => cantSend(e, 'Could not send the recording.'),
+  send: (rec, summary) => room.sideRequest('watch', { watch: rec }, { text: summary }),
+  bigPane: () => (lay.three ? lay.stage : lay.pip ? (lay.big === 'left' ? '2d' : '3d') : 'split'), tool: () => NAPKIN_DEBUG.mode() });
+$('watchBtn').onclick = () => {
+  if (!watchAllowed()) return;
+  askFirst('Record your taps for Claude? Until you press Stop: which buttons, tools, panes and menus you use, with the times. Not the sketch, not the chat, nothing you type. Then you choose: Send to Claude or Throw away.', 'Start recording', () => { watch.start(); }, true);
 };
 $('undo').onclick = () => { if (room && room.canDraw()) room.undo(layer()); };
 // Redo: puts back what Undo took (in order); greyed when there is nothing to put back. A new change empties it (room.js).
@@ -2080,6 +2173,7 @@ function setModel(g, label, note, m) {
   showParts(m && (m.local || (m.mesh && m.mesh.format === 'glb')) ? partsOf(g) : []);   // a GLB (or a file opened here) lists parts; a parts spec or STL never does
   showFeatures(N.hasModel(m) ? m : null);
   if (mover) mover.modelShown(m && !m.local ? modelSig(m) : null);   // N-106: new parts, new poses (a file from this device keeps none)
+  if (room && m && !m.local && N.hasModel(m)) { try { store.setItem(LAST_MODEL_KEY(room.code), String(m.name || 'the model').slice(0, 80)); } catch (e) { /* private mode */ } }   // N-109 Bring back
   $('viewtag').textContent = label;
   $('note').hidden = !note; $('note').textContent = note || '';
   const box = new THREE.Box3().setFromObject(model);
@@ -2954,7 +3048,7 @@ tb = N.makeToolbox({ numPad: o => openOptEdit(o), numPadDone: () => { if (optEdi
   setLayer: (L, ch) => { const y = layers().find(x => x.L === L); if (!y || !y.id || !room.canDraw()) return; room.putShapes([Object.assign({ k: 'Y', p: [], L, nm: y.nm, c: y.c, h: y.h, lk: y.lk, id: y.id }, ch)], null, 'Layer'); if (curLayer === L && (ch.h || ch.lk)) curLayer = 0; redraw(); tb.options(true); },
   addLayer: () => { if (!room || !room.canDraw()) return; let L = 1; while (layers().some(y => y.L === L)) L++; room.addShape({ k: 'Y', p: [], L, nm: 'Layer ' + L }); curLayer = L; tb.options(true); },
   placeLayers: () => lwinPlace(), history: () => histList_(room.code), restore: h => { if (room && room.canDraw()) { room.restore(h.data, 'Restore'); status('Restored. Undo goes back to how it was.'); } }, thumb: histThumb,
-  clear: () => { if (!room || !room.canDraw()) return; room.clear(layer()); draft.cancel(); status('Cleared. Undo brings it all back.'); } });
+  clear: () => { if (!room || !room.canDraw()) return; draft.cancel(); wipeDo('clear'); } });
 function refreshPenButtons() { const mine = !!(room && room.canDraw()); for (const b of document.querySelectorAll('#pens [data-t]')) { b.disabled = !mine; b.hidden = !toolAllowed(b.dataset.t); } }
 $('edgesBtn').onclick = () => { setEdges(!edgesOn); savePrefsSoon(); status(edgesOn ? 'Edge lines on: dark lines where faces meet.' : 'Edge lines off.'); };
 setEdges(edgesOn);
@@ -3091,3 +3185,5 @@ window.NAPKIN_DEBUG.mover = mover.debug;          // N-106: Move parts (state, w
 // N-106: every cut face is drawn where its part is now (its world matrix, as rendered, and the box that says if it is cut)
 window.NAPKIN_DEBUG.capsFollow = () => { scene.updateMatrixWorld(true); const near = (a, b) => a.elements.every((x, k) => Math.abs(x - b.elements[k]) < 1e-6);
   return sect.on && caps.length > 0 && caps.every(c => !c.mesh.matrixAutoUpdate && near(c.mesh.matrixWorld, c.src.matrixWorld) && c.box.equals(new THREE.Box3().setFromObject(c.src))); };
+window.NAPKIN_DEBUG.wipe = () => ({ shown: !wipeBox.hidden, kind: wipeSnap && wipeSnap.kind, left: wipeLeft(), text: $('wipeMsg').textContent, model: wipeSnap && wipeSnap.model });   // N-109
+window.NAPKIN_DEBUG.watch = () => Object.assign({ allowed: watchAllowed() }, watch.debug());   // N-109

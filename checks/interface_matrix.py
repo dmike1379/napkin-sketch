@@ -49,6 +49,10 @@ PASS/FAIL line says what was seen. Steps:
                                                                    (and this device's moves with it). The chat stays cleared.
   21. (N-109) Start over, then "Bring back Claude's last model".   EXPECT a request; the model comes back, the sketch stays blank.
   22. (N-109) Reset zoom (View) looks and sits apart from Clear / Start over (room menu, red, fenced off at the bottom).
+  23. (N-109) Record my taps (room menu; this run's account owns the room): yes, then open and back out of the View
+      menu, switch panes, tap Section view twice, type in the chat box, Stop, Send.   EXPECT the badge says Recording,
+      then Recorded; one request (ask, sub watch, no chat line, no "Claude is building"): the button names, the menu
+      opened and backed out of, the pane switches; no sketch and no typed text anywhere in it.
 Steps 19-22 run only when the page has N-109 (NAPKIN_DEBUG.wipe); otherwise they print SKIP.
 Then once, on a phone (R, see release_hold): a room link (?room=CODE) opened while the page and its code are from different
 releases, with the reload answered (a) and slow to come back (b, held 30 s): the 4 s release hold must not stop the join.
@@ -483,7 +487,7 @@ class Run:
         # some sketch on the sheet (strokes from the room API: the drawing tools have their own checks)
         if not self.ev('%s.canDraw()' % room):
             self.ev('%s.takePen()' % room); wait_until(pg, '%s.canDraw()' % room, 5)
-        self.ev('%s.addStroke([[40, 40], [200, 120], [260, 60]], "k")' % room); self.ev('%s.addStroke([[60, 200], [220, 220]], "k")' % room)
+        self.ev('%s.addStroke([[40, 40], [200, 120], [260, 60]], "k")' % room); self.ev('%s.addStroke([[60, 200], [140, 214], [220, 222]], "k")' % room)
         wait_until(pg, '%s.strokeList("s").length >= 2' % room, 5)
         n_lines = lines()
         # move Brush again, so a model brought back must bring the moves back too
@@ -537,6 +541,41 @@ class Run:
         rgb = [int(v) for v in re.findall(r'\d+', info['red'])[:3]]
         self.check(info['grouped'] and info['last'] and info['fit'] and not info['fitRed'] and rgb[0] > 200 and rgb[1] < 160, 'Clear and Start over fenced off, last, red %s; Reset zoom in the View menu, not red' % info['red'])
         self.tap_one('#moreBtn')
+
+        self.step(23, 'Record my taps: start, use the page, Stop, Send', 'Recording, then one ask (sub watch) with names only: no sketch, no typed text')
+        self.tap_one('#moreBtn'); self.frame(2)
+        shown = pg.is_visible('#watchBtn')
+        self.check(shown and self.ev('NAPKIN_DEBUG.watch().allowed'), 'the room menu offers Record my taps to the room owner')
+        if not shown:
+            self.tap_one('#moreBtn'); return
+        self.tap_one('#watchBtn')
+        self.check(pg.is_visible('#confirm') and 'Not the sketch' in pg.inner_text('#cmsg'), 'it asks first and says what is and is not recorded')
+        self.tap_one('#cyes'); self.frame(3)
+        self.check(pg.is_visible('#watchBadge') and 'Recording' in self.ev('document.getElementById("watchText").textContent') and pg.is_visible('#watchStop'), 'the badge: %s' % self.ev('document.getElementById("watchText").textContent'))
+        self.tap_one('#viewBtn'); self.frame(2); self.tap_one('#viewBtn'); self.frame(2)          # open the View menu and back out
+        self.go_pane(); self.go3d()
+        self.tap('#sectBtn'); self.tap('#sectBtn')
+        typed = pg.is_visible('#cin')
+        if typed: pg.fill('#cin', 'secret words 123')
+        self.tap_one('#watchStop'); self.frame(2)
+        self.check('Recorded' in self.ev('document.getElementById("watchText").textContent') and pg.is_visible('#watchSend') and pg.is_visible('#watchDrop'), 'Stop: %s, then Send / Throw away' % self.ev('document.getElementById("watchText").textContent'))
+        n0 = self.ev('+(window.__napkinFakeStore.get("napkin/rooms/%s/reqn") || 0)' % self.code)
+        wait0 = self.ev('(c) => window.__napkinFakeStore.get("napkin/rooms/" + c + "/wait")', self.code)
+        nchat = lambda: len(self.ev('(c) => Object.keys(window.__napkinFakeStore.get("napkin/rooms/" + c + "/chat") || {})', self.code))
+        chat0 = nchat()
+        self.tap_one('#watchSend')
+        req = self.last_req(n0)
+        w = (req or {}).get('watch') or {}
+        names, kinds, ev = w.get('names') or [], w.get('kinds') or [], w.get('ev') or []
+        self.check(req and req.get('sub') == 'watch' and '#viewBtn' in names and '#sectBtn' in names and 'viewMenu' in names, 'one ask, sub watch, with the button names: %s' % names[:14])
+        rows = [(kinds[ev[i + 1]], names[ev[i + 2]]) for i in range(0, len(ev) - 3, 4) if ev[i + 1] < len(kinds) and ev[i + 2] < len(names)]
+        backs = [n for k, n in rows if k == 'back']; panes_seen = [n for k, n in rows if k == 'pane']
+        self.check('viewMenu' in backs and len(panes_seen) >= 2, 'the View menu opened and backed out of %s; pane switches %s' % (backs, panes_seen))
+        raw = json.dumps(w)
+        self.check('secret' not in raw and 'Dog dispenser' not in raw and '200' not in [str(x) for x in names], 'no typed text, no sketch, nothing about the model in the log%s' % ('' if typed else ' (no chat box on this screen)'))
+        self.check(self.ev('(c) => window.__napkinFakeStore.get("napkin/rooms/" + c + "/wait")', self.code) == wait0 and nchat() == chat0 and not pg.is_visible('#watchBadge'),
+                   'no chat line, no "Claude is building", the badge gone')
+        if typed: pg.fill('#cin', '')
 
     def save_stl(self):
         try:

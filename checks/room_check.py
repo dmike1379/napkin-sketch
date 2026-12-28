@@ -215,7 +215,7 @@ def main():
             check('roomTool' not in ids and 'go' in ids and pg.evaluate('!!document.getElementById("hole")'), 'the bar is the normal Napkin bar: %s' % ids)
             pg.goto(base + 'index.html?fake=1&fx=gdt'); wait_until(pg, '!document.getElementById("gBtn").disabled', 10)
             pg.evaluate('(u) => { window.__napkinFakeGoogle = u; }', {'uid': 'u_x', 'email': 'x@example.com', 'name': 'X'}); pg.click('#gBtn'); wait_until(pg, '!document.getElementById("home").hidden', 10)
-            check(pg.evaluate('JSON.stringify(NAPKIN_DEBUG.packs())') == '{"room":false}', '?fx= with an unknown feature name switches nothing on')
+            check(pg.evaluate('JSON.stringify(NAPKIN_DEBUG.packs())') == '{"room":false,"watch":false}', '?fx= with an unknown feature name switches nothing on')
             check(not errs, 'no JavaScript errors %s' % errs[:2])
             c.close()
 

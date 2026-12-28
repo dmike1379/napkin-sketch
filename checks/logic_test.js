@@ -177,6 +177,7 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   const reqnBefore = store.get('napkin/rooms/' + ra.code + '/reqn');
   err = null; try { ra.startOver(); } catch (e) { err = e.message; }
   check(err === 'nopen' && ra.model, 'only the pen holder can start over');
+  const snapSO = rb.wipeSnap('startover');                    // N-109: what Start over is about to wipe (taken just before)
   await rb.startOver();
   const blank = store.get('napkin/rooms/' + ra.code);
   check(!Object.keys(ra.strokes).length && !Object.keys(ra.labels).length && !ra.frozen && !Object.keys(ra.fStrokes).length, 'Start over: sketch, labels, still and its marks gone for everyone');
@@ -184,6 +185,46 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   check(ra.wait === null && !blank.wait, 'Start over: "Claude is building" cleared too');
   check(ra.bg === null && rb.bg === null && !blank.bg, 'Start over: the background drawing is gone too');
   check(Object.keys(ra.people).length === 2 && rb.canDraw() && blank.reqn === reqnBefore && blank.req, 'same people, pen stays put, request history kept');
+  // N-109 Undo in the notice: everything wiped comes back for everyone (sketch, labels, background, the still and its
+  // marks), as one step; a line drawn since stays; the chat and the model do not come back from a page
+  const nS = Object.keys(snapSO.rec).filter(k => /^s\//.test(k)).length;
+  check(nS >= 1 && Object.keys(snapSO.rec).filter(k => /^l\//.test(k)).length === 1 && Object.keys(snapSO.rec).filter(k => /^fs\//.test(k)).length === 1 && snapSO.bg && snapSO.fz && snapSO.fz.w === 400,
+    'wipeSnap(startover): the sketch, the still\'s marks, the background and the still');
+  const sinceId = rb.addStroke([[200, 200], [260, 210], [300, 260]]);
+  err = null; try { ra.unwipe(snapSO); } catch (e) { err = e.message; }
+  check(err === 'nopen', 'only the pen holder can undo it');
+  await rb.unwipe(snapSO);
+  check(Object.keys(ra.strokes).length === nS + 1 && ra.strokes[sinceId] && Object.keys(ra.labels).length === 1 && ra.bg && ra.bg.src === 'data:image/jpeg;base64,HHHH', 'unwipe: the sketch, label and background are back for everyone; the line drawn since stays');
+  check(ra.frozen && ra.frozen.w === 400 && Object.keys(ra.fStrokes).length === 1, 'unwipe: the still and its marks are back');
+  check(!ra.model && !store.get('napkin/rooms/' + ra.code + '/model'), 'unwipe does not (cannot) write the model: that is a request to Claude\'s PC');
+  rb.undo('s');
+  check(Object.keys(ra.strokes).length === 1 && ra.strokes[sinceId] && ra.bg === null, 'Undo after it takes the undo back off in one step (the line drawn since stays)');
+  await rb.unfreeze();
+  // Clear: its own notice; Undo there puts the lines back, layers were never taken
+  rb.addStroke(sq(0, 0, 40));
+  const snapC = rb.wipeSnap('clear', 's'); await rb.clear('s');
+  check(!Object.keys(ra.strokes).length && Object.keys(snapC.rec).length === 2, 'Clear: gone; its snapshot holds the 2 lines');
+  await rb.unwipe(snapC);
+  check(Object.keys(ra.strokes).length === 2, 'Undo in the Clear notice: both lines back');
+  await rb.unwipe(snapC);
+  check(Object.keys(ra.strokes).length === 2, 'a second Undo changes nothing (nothing is gone)');
+  // review fixes: the notice offers only what really went; marks come back only onto the still they were on
+  check(Object.keys(rb.wipeTrim(rb.wipeSnap('clear', 's')).rec).length === 0, 'wipeTrim: nothing went yet, so nothing is offered back');
+  await rb.freeze('data:image/jpeg;base64,KKKK', 400, 300); rb.addStroke([[2, 2], [60, 2], [60, 40]], 'r', 'f');
+  const snapF = rb.wipeSnap('clear', 'f'); await rb.clear('f');
+  await rb.unfreeze(); await new Promise(r => setTimeout(r, 15)); await rb.freeze('data:image/jpeg;base64,LLLL', 400, 300);
+  err = null; try { await rb.unwipe(snapF); } catch (e) { err = e.message; }
+  check(err === 'nostill' && !Object.keys(ra.fStrokes).length, 'Undo of a Clear on a still: not onto a different still (nostill), no marks written');
+  await rb.unfreeze();
+  // the side kinds: restore needs the pen; watch does not
+  let rerr = null; try { await ra.sideRequest('restore', { restore: { name: 'x' } }, { text: 'Bring back' }); } catch (e) { rerr = e.message; }
+  check(rerr === 'nopen', 'Bring back: the pen holder only');
+  const nw = await ra.sideRequest('watch', { watch: { v: 1, names: ['#viewBtn'], ev: [0, 0, 0, 0] } }, { text: 'Watch-me log: 1 step' });
+  const rw = store.get('napkin/rooms/' + ra.code + '/req/' + nw), jw = JSON.parse(rw.j);
+  check(rw.type === 'ask' && jw.sub === 'watch' && jw.watch.names[0] === '#viewBtn' && !ra.wait && jw.model === null, 'a watch-me log: anyone in the room may send it; an ask with sub watch, no "Claude is building", no model name or note');
+  { const os = new N.FakeStore(), oa = await N.openRoom(os.client(), { mode: 'start', me: { id: 'dO', name: 'Olga', uid: 'uidOwner' }, TS: N.FAKE_TS });
+    const ob = await N.openRoom(os.client(), { mode: 'join', code: oa.code, me: { id: 'dP', name: 'Pat', uid: 'uidPat' }, TS: N.FAKE_TS });
+    check(oa.owner === 'uidOwner' && ob.owner === 'uidOwner', 'every device knows who made the room (owner uid), for Record my taps'); }
 
   console.log('7d. Background drawing: size, fit, Set scale, markup over drawing');
   let fz = N.fitSize(4000, 3000, 1600);

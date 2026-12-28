@@ -15,7 +15,7 @@ Option: --db URL (default: the project database; env NAPKIN_DB). This file holds
 import json, os, sys, time, urllib.error, urllib.parse, urllib.request
 import safety
 
-FEATURES = ('room',)   # the feature packs the page knows (js/users.js N.FEATURES)
+FEATURES = ('room', 'watch')   # the feature packs the page knows (js/users.js N.FEATURES)
 
 
 def log(msg):
