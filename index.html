@@ -25,6 +25,8 @@
   "./shared/vendor/three/0.160.0/examples/jsm/loaders/GLTFLoader.js": "sha384-oxY9vSeh7Mrt5WmhN8xfWoDRnmoW9krEiRBY7vJKaK90jMUidM0fhbUwcblpBgTu",
   "./shared/vendor/three/0.160.0/examples/jsm/loaders/STLLoader.js": "sha384-iUykpV7CnAlHYQ2KS0JYVxQcsk6JdCjM1k3R0BuPqwd5p2g2A8HioqUrteJrWZKo",
   "./shared/vendor/three/0.160.0/examples/jsm/utils/BufferGeometryUtils.js": "sha384-jHGXS4+FuVOBnZkNme2ury3Ccg5DWDLYK22xX/WGdZCZsjRM4J+3n6Qc4CXx1Hjf",
+  "./shared/vendor/three/0.160.0/examples/jsm/loaders/3MFLoader.js": "sha384-sNjxdNRfLxV9LoIjoBMFcSybGWMwumlLlc9xWNOXUrycuDCJJ7NCMEcbSdWwI4r1",
+  "./shared/vendor/three/0.160.0/examples/jsm/libs/fflate.module.js": "sha384-snNAi9XXYJRekU4SDTRWA1r1x/wKnErG2M27uvwQB1fd75zxIe1wC2PeBTl1+/Yy",
   "./shared/vendor/pdfjs-dist/4.10.38/build/pdf.min.mjs": "sha384-+0ti2moQlmLN7WZHE2RHIf5lV8hHxhxEalN0il3YZceG26fUPyOkR0hp9daxk1i7",
   "./shared/vendor/pdfjs-dist/4.10.38/build/pdf.worker.min.mjs": "sha384-ToeVvShCxKc6CEvhHeMt0Q8A06pSPDbAlngO9nokrDmh914gk/pYd0N7D0a4Lz2o"
 } }
@@ -96,7 +98,7 @@
     <button id="freeze" class="tool"><span class="long">Freeze and draw</span><span class="short">Freeze</span></button>
     <button id="send" class="go tool" hidden>Send</button>
     <button id="unfreeze" class="tool" hidden>Close still</button>
-    <button id="fileBtn" class="mbtn" data-menu="fileMenu" aria-haspopup="true" title="Photo, Open, Paste, Set scale, Save STL">File &#9662;</button>
+    <button id="fileBtn" class="mbtn" data-menu="fileMenu" aria-haspopup="true" title="Photo, Open, Open a model, Paste, Set scale, Save STL">File &#9662;</button>
     <button id="viewBtn" class="mbtn" data-menu="viewMenu" aria-haspopup="true" title="Reset zoom, Picture in picture, Full screen">View &#9662;</button>
     <button id="moreBtn" class="mbtn" data-menu="moreMenu" aria-haspopup="true" title="Room: Clear, Start over, Leave">&#8943;</button>
     <!-- the status line lives in the bar's leftover space (no row of its own); tap it to read all of it -->
@@ -107,6 +109,7 @@
   <div id="fileMenu" class="menu" hidden>
     <button id="photo" class="tool bgtool" title="Take a photo of a drawing (camera on phones)">Photo</button>
     <button id="open" class="tool bgtool" title="Open a picture (PNG, JPG) or a PDF drawing">Open picture or PDF</button>
+    <button id="openModel" title="Open an STL, 3MF or GLB file from this device. Only you see it.">Open a model</button>
     <button id="paste" class="tool bgtool" title="Paste a picture from the clipboard (Ctrl+V also works)">Paste</button>
     <button id="setScale" class="tool" hidden title="Tap 2 points on the drawing, then type the real distance">Set scale</button>
     <button id="removeBg" class="tool" hidden>Remove background</button>
@@ -236,6 +239,8 @@
   <!-- background drawing: camera/photo picker and picture/PDF picker (outside the bar, never shown) -->
   <input id="photoIn" type="file" accept="image/*" capture="environment" hidden>
   <input id="openIn" type="file" accept="image/png,image/jpeg,image/*,application/pdf,.pdf" hidden>
+  <!-- any file: phone pickers grey out or rename .3mf/.stl/.glb, so js/openmodel.js tells the kind by what is inside -->
+  <input id="modelIn" type="file" hidden>
   <div id="pages" hidden>
     <div class="card">
       <p id="pmsg">This PDF has more than one page.</p>
