@@ -6,10 +6,36 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+import { readModel, OpenError, LIMITS as OPEN_LIMITS } from './openmodel.js';
 
 const N = window.NAPKIN;
 const PX_PER_MM = N.PX_PER_MM;
 const $ = id => document.getElementById(id);
+
+// =====================================================================
+// One release at a time. The page (index.html) and this code must come from the same release. For a few minutes around an
+// update a phone can get this code inside the older page, because the site's files do not all change at the same moment; on
+// 12/27 (v37) that stopped the app and left the 3D view black. So when the page's napkin-release mark is missing or
+// different, reload once to fetch the matching page. Never a loop: one try per code release in this tab, whatever page
+// comes back (a weak signal can bring an old copy, then another), written to sessionStorage before reloading, and no
+// reload at all without sessionStorage. While the reload is on its way the rest of this file waits (so a dying page does
+// not join a room); if the reload never comes, it starts after 4 s. A page still old after the try starts anyway (the
+// lookups for newer buttons allow them to be missing).
+// RELEASE = the page's <meta name="napkin-release"> = sw.js VERSION; checks/update_check.py checks that all three agree.
+// =====================================================================
+const RELEASE = 'v38';
+const PAGE_RELEASE = (document.querySelector('meta[name="napkin-release"]') || {}).content || 'none';
+const RELOADING = (() => {
+  if (PAGE_RELEASE === RELEASE) return false;
+  try {
+    const key = 'napkin_release_reload_' + RELEASE;
+    if (sessionStorage.getItem(key) !== null) return false;   // already tried once for this code: start as it is
+    sessionStorage.setItem(key, PAGE_RELEASE);
+    location.reload();
+    return true;
+  } catch (e) { return false; }
+})();
+if (RELOADING) await new Promise(r => setTimeout(r, 4000));
 // the status line sits in the bar's leftover space (one line, cut with ...); its full text is in the tooltip and in the tap-open box
 const status = t => { $('status').textContent = t; $('status').title = t; if (!$('statusPop').hidden) $('statusPop').textContent = t; };
 const params = new URLSearchParams(location.search);
@@ -1574,7 +1600,7 @@ $('fit').onclick = () => { v.s = 1; v.x = 0; v.y = 0; redraw(); };
 let confirmAct = null;
 function askFirst(msg, yes, act) { $('cmsg').textContent = msg; $('cyes').textContent = yes; confirmAct = act; $('confirm').hidden = false; }
 $('startOver').onclick = () => { if (room && room.canDraw()) askFirst('Start over for everyone? This clears the sketch and the model.', 'Start over', async () => {
-  try { await room.startOver(); setMode('draw', true); status('Started over: a blank sheet for everyone.'); }
+  try { await room.startOver(); showSeq++; if (localShown) clearedView(); setMode('draw', true); status('Started over: a blank sheet for everyone.'); }   // a file opened here goes too (with no model from Claude in the room, nothing else clears it); showSeq++ drops a file still being read
   catch (e) { status('Could not start over. Check the internet and try again.'); } }); };
 $('clear').onclick = () => { if (room && room.canDraw()) askFirst(layer() === 'f' ? 'Clear the marks on the still for everyone?' : 'Clear the sketch for everyone in the room? Undo brings it back.', 'Clear',
   async () => { try { await room.clear(layer()); status('Cleared for everyone.'); } catch (e) { status('Could not clear. Check the internet and try again.'); } }); };
@@ -1711,6 +1737,55 @@ function pickFile(input, what) {
 }
 $('photo').onclick = () => { if (room && room.canDraw()) pickFile($('photoIn'), 'The photo'); };
 $('open').onclick = () => { if (room && room.canDraw()) pickFile($('openIn'), 'The picture'); };
+// N-103 Open a model: an STL, 3MF or GLB from this device, shown in the 3D view of this device only (the room's rules let
+// only Claude post a model). Anyone in the room may (no pen needed). It stays until Claude's next model, Start over or
+// leaving; Save STL and Section view work on it. The picker takes any file: js/openmodel.js tells the kind by what is inside.
+const OPEN_SAY = {
+  big: 'That file is over ' + Math.round(OPEN_LIMITS.file / 1048576) + ' MB, too big to open here. Save a smaller copy and try again.',
+  empty: 'That file has no shapes in it.',
+  kind: 'Napkin opens STL, 3MF and GLB files, and that file is none of those.',
+  corrupt: 'Could not read that file. It may be damaged or only partly downloaded.',
+  bomb: 'That 3MF unpacks to more than ' + Math.round(OPEN_LIMITS.unzip / 1048576) + ' MB, too big to open here.',
+  detail: 'That model is too detailed to open here (more than ' + (OPEN_LIMITS.tris / 1e6) + ' million triangles, or more than ' + OPEN_LIMITS.pieces.toLocaleString('en-US') + ' pieces).',
+  large: 'That 3MF holds more than ' + Math.round(OPEN_LIMITS.xml / 1048576) + ' MB of model text, too big to open here.',
+  external: 'That GLB keeps its shapes in other files. Save it as one self-contained .glb and try again.',
+  packed: 'That GLB is compressed in a way Napkin cannot read (Draco or meshopt). Export it without compression.',
+  no3d: 'That zip file is not a 3MF model.',
+};
+let opened = { n: 0, state: 'none' };            // the last Open a model, for the checks (NAPKIN_DEBUG.opened)
+let openSeq = 0, localShown = false;             // the newest file picked; is a file from this device showing now
+// The button and the picker can be missing: an older copy of the page running this code (see RELEASE at the top). Then the
+// menu item just is not there; the rest of the app must still start.
+if ($('openModel')) $('openModel').onclick = () => {
+  const input = $('modelIn');
+  if (!room || !input) return;
+  input.onchange = () => { const f = input.files && input.files[0]; input.value = ''; if (f) openModel(f); };   // same file can be picked again
+  input.click();
+};
+async function openModel(file) {
+  // a model from Claude, Start over, leaving, or a newer file while this one is read wins, and this one is dropped. Nothing
+  // is cancelled when the reading starts: a model from Claude still on its way shows if this file fails.
+  const n = opened.n + 1, mine = ++openSeq, s0 = showSeq;
+  opened = { n, state: 'busy' };
+  status('Opening ' + (String(file.name || 'the file').replace(/[\u0000-\u001f]/g, '').slice(0, 60)) + '...');
+  await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));     // the line shows before the work starts
+  let res;
+  const t0 = performance.now();
+  try { res = await readModel(file); }
+  catch (e) {
+    const code = e instanceof OpenError ? e.code : 'corrupt';
+    if (mine === openSeq) opened = { n, state: 'fail', code };
+    if (mine === openSeq && s0 === showSeq) status(OPEN_SAY[code] || OPEN_SAY.corrupt);
+    return;
+  }
+  if (mine !== openSeq || s0 !== showSeq || !room) { if (mine === openSeq) opened = { n, state: 'dropped' }; return; }
+  showSeq++;                                     // now it shows: a model from Claude picked up before the file does not land on top
+  setModel(res.group, 'Your file', res.name + ': only you see this model (it came from your device).', { local: true });
+  if (half === 'chat') setHalf('3d', false);
+  const mm = res.size.map(v => v >= 100 ? Math.round(v) : Math.round(v * 10) / 10).join(' x ');
+  status('Opened ' + res.name + ' (' + res.kind + ', ' + (res.parts > 1 ? res.parts + ' parts, ' : '') + mm + ' mm). Only you see it.');
+  opened = { n, state: 'done', kind: res.kind, parts: res.parts, tris: res.tris, size: res.size, name: res.name, readMs: Math.round(performance.now() - t0) };
+}
 // PDF with more pages: pick one (page 1 shows meanwhile)
 $('pgo').onclick = async () => {
   if (!pdfDoc || !room || !room.canDraw()) { $('pages').hidden = true; return; }
@@ -1987,10 +2062,10 @@ const sectGone = h => sect.on && SECT_PLANE.distanceToPoint(h.point) < -1e-6;
 function setModel(g, label, note, m) {
   freeEdges(model); addEdges(g);
   if (sect.on) sectDrop();
-  scene.remove(model); model = g; scene.add(model);
+  scene.remove(model); model = g; scene.add(model); localShown = !!(m && m.local);
   if (sect.on) { sectRange(); sectApply(); }        // a new model keeps the cut: same axis, same place along it
   viewAnim = null;
-  showParts(m && m.mesh && m.mesh.format === 'glb' ? partsOf(g) : []);   // only a GLB lists parts; a parts spec or STL never does
+  showParts(m && (m.local || (m.mesh && m.mesh.format === 'glb')) ? partsOf(g) : []);   // a GLB (or a file opened here) lists parts; a parts spec or STL never does
   showFeatures(N.hasModel(m) ? m : null);
   $('viewtag').textContent = label;
   $('note').hidden = !note; $('note').textContent = note || '';
@@ -2880,6 +2955,7 @@ if ('serviceWorker' in navigator && !FAKE && (location.protocol === 'https:' || 
 
 // for the checks: read-only peeks
 window.NAPKIN_DEBUG = {
+  release: () => ({ code: RELEASE, page: PAGE_RELEASE, reloading: RELOADING }),   // see RELEASE at the top
   setView: (k, x, y) => { v.s = k; v.x = x; v.y = y; redraw(); },
   packs: () => Object.assign({}, features), roomBtn: () => !!$('roomTool'),
   room: () => room, view: () => ({ s: v.s, x: v.x, y: v.y }),
@@ -2895,6 +2971,7 @@ window.NAPKIN_DEBUG = {
     fields: [...$('fpfields').querySelectorAll('label:not(.thru)')].map(l => { const el = l.querySelector('[data-key]'), u = l.querySelector('.fu'), cb = l.querySelector('input[data-thru]');
       return { label: l.querySelector('.fl').textContent, key: el.dataset.key, value: el.value, unit: u ? u.textContent : '', disabled: el.disabled, thru: cb ? cb.checked : null }; }) },
   edgeCap: n => { edgeMaxTris = +n; },
+  opened: () => opened,                             // N-103: the last Open a model (state busy/done/fail/dropped, kind, parts, size)
   section: () => {                                  // N-101: the cut, what it touched, and what still shows
     const mats = []; for (const o of sectMeshes()) for (const m of matsOf(o)) if (!mats.includes(m)) mats.push(m);
     const n = SECT_PLANE.normal;
@@ -2915,7 +2992,8 @@ window.NAPKIN_DEBUG = {
     parts: parts.map(p => { let edges = 0, edgesSeen = 0, tris = 0; const colors = [];
       p.obj.traverse(o => { if (o.userData.isEdge) { edges++; if (isSeen(o)) edgesSeen++; }
         if (o.isMesh && !o.userData.isHighlight) { const g = o.geometry; tris += (g.index ? g.index.count : g.attributes.position.count) / 3; colors.push('#' + o.material.color.getHexString()); } });
-      return { name: p.name, color: p.color, opacity: p.opacity, shown: p.shown, seen: isSeen(p.obj), colors, tris, edges, edgesSeen }; }) },
+      const b = new THREE.Box3().setFromObject(p.obj), z = [+b.min.z.toFixed(2), +b.max.z.toFixed(2)];
+      return { name: p.name, color: p.color, opacity: p.opacity, shown: p.shown, seen: isSeen(p.obj), colors, tris, edges, edgesSeen, z }; }) },
   screenOfPart: name => { const p = parts.find(q => q.name === name); if (!p) return null; model.updateMatrixWorld(true);
     const b = new THREE.Box3().setFromObject(p.obj), c = b.getCenter(new THREE.Vector3()).project(cam), r = renderer.domElement.getBoundingClientRect();
     return { x: r.left + (c.x + 1) / 2 * r.width, y: r.top + (1 - c.y) / 2 * r.height }; },
@@ -2951,10 +3029,11 @@ window.NAPKIN_DEBUG = {
   camView: () => { const off = cam.position.clone().sub(controls.target); const d = off.length();
     return { dir: off.clone().normalize().toArray(), dist: d, target: controls.target.toArray(), moving: !!viewAnim }; },
   triad: () => triadNow.map(a => ({ n: a.n, x: a.x, y: a.y, z: a.z })),
-  meshInfo: () => { model.updateMatrixWorld(true); let tris = 0, meshes = 0, colors = [];
+  meshInfo: () => { model.updateMatrixWorld(true); let tris = 0, meshes = 0, colors = [], pictures = 0;
     model.traverse(o => { if (o.isMesh) { meshes++; const g = o.geometry; tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
-      const mat = Array.isArray(o.material) ? o.material[0] : o.material; colors.push(mat && mat.color ? '#' + mat.color.getHexString() : null); } });
-    const b = new THREE.Box3().setFromObject(model); return { meshes, tris, colors, min: b.min.toArray(), max: b.max.toArray() }; }, viewTag: () => $('viewtag').textContent, note: () => $('note').textContent,
+      const mat = Array.isArray(o.material) ? o.material[0] : o.material; colors.push(mat && mat.color ? '#' + mat.color.getHexString() : null);
+      if (mat) for (const k in mat) if (mat[k] && mat[k].isTexture) pictures++; } });
+    const b = new THREE.Box3().setFromObject(model); return { meshes, tris, colors, pictures, min: b.min.toArray(), max: b.max.toArray() }; }, viewTag: () => $('viewtag').textContent, note: () => $('note').textContent,
   keyboard: () => ({ float: kb.float, x: kb.x, y: kb.y, w: kb.w, h: kb.h, fs: $('kpad').style.getPropertyValue('--kfs') }),
   turnAt: () => draft.turnAt(), turning: () => draft.turning(),
   status: () => $('status').textContent, setStatus: t => status(t), layout: () => Object.assign({}, lay),
