@@ -3,7 +3,6 @@
   "vendor/firebase/10.12.2/firebase-database-compat.js", "vendor/firebase/10.12.2/package.json", "vendor/three/0.160.0/build/three.module.js",
   "vendor/three/0.160.0/examples/jsm/controls/OrbitControls.js", "vendor/three/0.160.0/examples/jsm/exporters/STLExporter.js",
   "vendor/three/0.160.0/examples/jsm/loaders/GLTFLoader.js", "vendor/three/0.160.0/examples/jsm/loaders/STLLoader.js", "vendor/three/0.160.0/examples/jsm/utils/BufferGeometryUtils.js",
-  "vendor/three/0.160.0/examples/jsm/loaders/3MFLoader.js", "vendor/three/0.160.0/examples/jsm/libs/fflate.module.js",
   "vendor/three/0.160.0/LICENSE", "vendor/pdfjs-dist/4.10.38/build/pdf.min.mjs", "vendor/pdfjs-dist/4.10.38/build/pdf.worker.min.mjs",
   "vendor/pdfjs-dist/4.10.38/LICENSE", "core/report.js", "offline/sw_core.js"
 ],

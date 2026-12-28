@@ -1,9 +1,9 @@
 {
   "note": "Written by family-shared tools/sync.py. Do not edit shared/ by hand.",
-  "source_commit": "f0d4958",
+  "source_commit": "f4c6a85",
   "files": {
     "config/firebase.js": "b59f5a2fd9402fa94b55fe575da098dd694e414e7d9b3006f1662f593fee46e7",
-    "config/libraries.js": "2257f7387dc90b53a8bd3ae97f108f3fb3bffe5978fef3364a139f032e1e576d",
+    "config/libraries.js": "4e8e25866bc02197203ecd19ccaca53219a70acc93d3083dbb0b98933db82c0b",
     "core/signin.js": "44687af6f1c7df5a6fcb946b0cddfc52cd4f3f78c2d01bb834566a6504ba470c",
     "vendor/firebase/10.12.2/firebase-app-compat.js": "24a1fd90a9424647636669f59013201ba385eff82a58f88c76a7d400d4d71139",
     "vendor/firebase/10.12.2/firebase-auth-compat.js": "277f6ef70525168247921e7a51fe995ecc66f9c3cf56c97f0d2bc262f74b5906",
@@ -15,8 +15,6 @@
     "vendor/three/0.160.0/examples/jsm/loaders/GLTFLoader.js": "d073b438e6a07e1359741dd5d6c76c953420cc0d4fd84eb1bdde94315540e6a3",
     "vendor/three/0.160.0/examples/jsm/loaders/STLLoader.js": "896d006a48b8f125385a485ccae154dadee801a953f0b45ceffe7ddd8a29ca93",
     "vendor/three/0.160.0/examples/jsm/utils/BufferGeometryUtils.js": "9be041e96308775d00e2695cc607645b9a9b64fd7c0e759dd8f7c00a8d92becb",
-    "vendor/three/0.160.0/examples/jsm/loaders/3MFLoader.js": "ab87d6b14e4bfd3290348c0d16a924d44aa44d555f720df9e9d5bd5389fa59ca",
-    "vendor/three/0.160.0/examples/jsm/libs/fflate.module.js": "5686c3d02432a47d8e31f16cabc2d725bbf4531a3abb37cc6fd00142256e3730",
     "vendor/three/0.160.0/LICENSE": "852e0e8699169bf9f6fdc6bda3e682d078dcbc738b5d33e74df594721bff271d",
     "vendor/pdfjs-dist/4.10.38/build/pdf.min.mjs": "27fc2a057a00f92a4334ad06e17dbd7259912954e9fb7f76400bcca5fd190a9c",
     "vendor/pdfjs-dist/4.10.38/build/pdf.worker.min.mjs": "1baa1844c89c80a5b2797c916e75ab29254be46d8e9cb53cb6364d7aad84be36",
