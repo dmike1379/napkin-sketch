@@ -463,6 +463,36 @@ const N = require(process.argv[1] + '/js/logic.js'); require(process.argv[1] + '
         check('ASK TESTPR 1 ' in out, 'a chat-box reply prints ASK <CODE> <n> <json path>')
         check(jr.get('text') == 'Bigger fillet' and jr.get('answers') == 'c1765000000000abcdef' and 'feature' not in jr and jr.get('by') == 'Ann', 'its .json: text, answers, no feature, who')
 
+    # N-106: Move parts from the 3D view: a page-written ask with sub 'move' prints MOVE (an older watcher would print ASK)
+    node_js3 = r'''
+const N = require(process.argv[1] + '/js/logic.js'); require(process.argv[1] + '/js/room.js'); require(process.argv[1] + '/js/fakedb.js');
+(async () => {
+  const st = new N.FakeStore(), a = await N.openRoom(st.client(), { mode: 'start', code: 'TESTMV', me: { id: 'dA', name: 'Ann', uid: 'uidT' }, TS: N.FAKE_TS });
+  await a.sideRequest('move', { move: { parts: [{ index: 1, name: 'Brush slid in', dx: 12, dy: 0, dz: -2.5, turns: [{ axis: 'z', deg: 15 }], angle_deg: 15, about: 'z', pivot_mm: [10, 20, 12] }], units: 'mm' } },
+    { text: 'Move Brush slid in: X +12 mm', chat: 'Move Brush slid in: X +12 mm', wait: 'build' });
+  console.log(JSON.stringify({ req: st.get('napkin/rooms/TESTMV/req') }));
+  await a.leave(); process.exit(0);
+})();'''
+    p = subprocess.run(['node', '-e', node_js3, ROOT], capture_output=True, text=True, timeout=60)
+    try:
+        pm = json.loads(p.stdout.strip().splitlines()[-1])
+    except Exception:
+        pm = None
+        log('    node said: ' + (p.stdout + p.stderr)[-400:])
+    if pm:
+        stub.tree['napkin']['rooms'].setdefault('TESTMV', {})['req'] = pm['req']
+        rc, out = run(['watch_rooms.py', '--once', '--db', stub.url, 'TESTMV', '--recent', '5'], inbox)
+        jp = os.path.join(inbox, 'TESTMV_1.json')
+        jm = json.load(open(jp, encoding='utf-8')) if os.path.exists(jp) else {}
+        check(any(l.startswith('MOVE TESTMV 1 ') and l.endswith('TESTMV_1.json') for l in out.splitlines()) and 'ASK TESTMV' not in out, 'a page-written move prints MOVE <CODE> <n> <json path>: %s' % [l for l in out.splitlines() if 'TESTMV' in l][:2])
+        mp = (jm.get('move') or {}).get('parts') or [{}]
+        check(jm.get('type') == 'ask' and jm.get('sub') == 'move' and mp[0].get('name') == 'Brush slid in' and mp[0].get('dx') == 12 and mp[0].get('dz') == -2.5 and mp[0].get('turns') == [{'axis': 'z', 'deg': 15}] and mp[0].get('pivot_mm') == [10, 20, 12],
+              'its .json: sub move, part name, dx/dz in mm, the turn, the pivot')
+        rc, out = run(['watch_rooms.py', '--once', '--db', stub.url, 'TESTMV', '--recent', '5'], inbox)
+        check('MOVE TESTMV' not in out, 'restart: a move is not fetched twice')
+    else:
+        check(False, 'node could not write the move request')
+
     log('8. watch_rooms.py: dimensions, holes and shapes in a page-written request reach the inbox .json')
     node_js = r'''
 const N = require(process.argv[1] + '/js/logic.js'); require(process.argv[1] + '/js/room.js'); require(process.argv[1] + '/js/fakedb.js');

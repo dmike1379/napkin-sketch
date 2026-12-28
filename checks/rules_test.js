@@ -200,6 +200,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const r3 = await ra.featureRequest('edit', { feature: f, changes: { depth: { old: 4, new: 6 } }, summary: 'Depth 4 -> 6', unit: 'mm' });
     const r4 = await rb.featureRequest('ask', { feature: null, text: 'Yes', answers: 'c0a' });
     check(r3 === 3 && r4 === 4 && await until(() => rb.chatList().length === 3 && ra.answerTo('c0a')), 'edit and reply (two people at once) arrive, with the chat lines');
+    // N-106: moves ride as an ask with sub 'move' (a chat line, "Claude is building"); the rules know nothing new
+    await sleep(3200);
+    const r5 = await ra.sideRequest('move', { move: { parts: [{ name: 'block', index: 0, dx: 5, dy: 0, dz: 0, turns: [], pivot_mm: [0, 0, 2] }], units: 'mm' } }, { text: 'Move block: X +5 mm', chat: 'Move block: X +5 mm', wait: 'build', unit: 'mm' });
+    const q5 = (await call('GET', RP + '/req/' + r5, ADMIN)).val, w5 = (await call('GET', RP + '/wait', ADMIN)).val;
+    check(r5 === 5 && q5 && q5.type === 'ask' && JSON.parse(q5.j).sub === 'move' && w5 && w5.n === 5 && await until(() => rb.chatList().length === 4), 'a move request (ask, sub move) with its chat line and "Claude is building"');
     await N.notePartName(a.db, ua, ra.code, 'block'); await N.savePrefs(a.db, ua, { room: ra.code, cam: '', split: 50, chat: true, pip: '0,L' });
     await ra.setBg({ src: 'data:image/jpeg;base64,AAAA', x: 0, y: 0, s: 1, w: 10, h: 10 }); await until(() => ra.bg); await ra.placeBg(5, 5, 0.5, true); await ra.clearBg();
     await ra.freeze('data:image/jpeg;base64,AAAA', 100, 80); await until(() => rb.frozen); ra.addStroke(pts, 'r', 'f'); ra.addLabel('here', 5, 5, 20, 'r', 'f'); await ra.unfreeze();

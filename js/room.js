@@ -599,7 +599,7 @@
     function post(n, rec, wait, line) {
       var u = {}, room = 'rooms/' + code + '/', stamp = { at: TS, r: code + '/' + n };
       if (line) { stamp.c = ref.child('chat').push().key; u[room + 'chat/' + stamp.c] = line; }
-      u[room + 'req/' + n] = rec; u[room + 'wait'] = wait; u['req/' + code] = { n: n, at: TS }; u['last/' + me.uid] = stamp;
+      u[room + 'req/' + n] = rec; if (wait) u[room + 'wait'] = wait; u['req/' + code] = { n: n, at: TS }; u['last/' + me.uid] = stamp;
       return Promise.resolve(db.ref('napkin').update(u)).then(function () { return n; });
     }
     // "Make it 3D": a request the home PC can pick up, and "Claude is building..." for everyone (wait)
@@ -670,6 +670,32 @@
         var j = JSON.stringify(body);
         if (j.length > N.ASK_JSON_MAX) throw new Error('toobig');
         return post(n, { n: n, type: kind, j: j, by: me.name, at: TS, uid: me.uid }, { n: n, at: TS, by: me.name, k: kind }, line);
+      });
+    };
+    // Requests that ride as type 'ask' (the rules know only sketch | markup | edit | ask; an ask has no picture and at most
+    // 20,000 characters of j), told apart by sub in j, so no rule changes. The watcher prints a line of its own for each.
+    //   'move' (N-106): parts moved in the 3D view, extra = {move: {parts: [{index, name, dx, dy, dz, turns, pivot_mm ...}]}};
+    //          pen holder only, like "Ask Claude to apply"
+    // o = {text (what it is, in words: an older watcher prints it as an ASK), chat: the sender's chat line or '' for none,
+    //      wait: 'build' | 'ask' ("Claude is building / thinking...") or '' for none, unit}
+    var SIDE = { move: true };
+    R.sideRequest = function (sub, extra, o) {
+      o = o || {};
+      if (!SIDE[sub] || R.closed) throw new Error('badkind');
+      if (sub === 'move') guard();
+      var text = String(o.text || '').slice(0, 1000);
+      if (!text.trim()) throw new Error('notext');
+      return ref.child('reqn').transaction(function (n) { return (+n || 0) + 1; }).then(function (r) {
+        var n = +r.snapshot.val();
+        var body = { type: 'ask', sub: sub, text: text, model: R.model ? { name: R.model.name || '', note: R.model.note || '' } : null };
+        for (var k in extra || {}) if (k !== 'type' && k !== 'sub' && k !== 'text') body[k] = extra[k];
+        if (o.unit) body.unit = o.unit === 'in' ? 'in' : 'mm';
+        var j = JSON.stringify(body);
+        if (j.length > N.ASK_JSON_MAX) throw new Error('toobig');
+        var line = o.chat ? { who: me.name, text: String(o.chat).slice(0, 1000), at: TS, k: 'ask', uid: me.uid } : null;
+        var wait = o.wait ? { n: n, at: TS, by: me.name } : null;
+        if (wait && o.wait === 'ask') wait.k = 'ask';
+        return post(n, { n: n, type: 'ask', j: j, by: me.name, at: TS, uid: me.uid }, wait, line);
       });
     };
     R.leave = function () {

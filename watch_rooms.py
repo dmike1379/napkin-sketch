@@ -18,6 +18,11 @@ From the feature property panel (no picture; only inbox/<CODE>_<n>.json is saved
                                       or a plain reply from the chat box: no feature; "answers" = the chat key of the
                                       Claude message it answers (an option button or "Type your own")
   Both .json files also carry by, at and model {name, note}. Answer with post_model.py (--reply "text" for a chat message).
+    MOVE <CODE> <n> <path to .json>   Move parts in the 3D view (N-106), sent with "Send to Claude": "move": {"parts": [{index,
+                                      name, dx, dy, dz (mm, the model's own X Y Z), turns [{axis, deg}] in order, angle_deg and
+                                      about (when there is one turn), pivot_mm (the part's middle before it moved, model frame)}]}.
+                                      Claude changes the part's PARAMS to match and rebuilds (post_model.py as usual).
+  These ride as rules-type "ask" requests with "sub" in the .json ("move"); an older watcher prints them as ASK.
 Instant replies: right after saving a request it posts a Claude chat message to the room, "Got it - building..."
 (SKETCH, MARKUP, EDIT) or "Got it - thinking..." (ASK), and leaves "Claude is building..." in place. A failure only logs WARN.
 Instant edits: an EDIT whose only content is number changes on values bound in models/parts.json is rebuilt right here by
@@ -193,6 +198,11 @@ class Watcher:
                 log('AUTO %s %d FAIL %s' % (code, n, mask(e, self.auth)))
                 log('EDIT %s %d %s' % (code, n, base + '.json'))
                 return
+        sub = body.get('sub') if kind == 'ask' else None
+        if sub == 'move':
+            log('MOVE %s %d %s' % (code, n, base + '.json'))
+            self.ack(code, ACK['edit'])
+            return
         log('%s %s %d %s' % (kind.upper(), code, n, base + '.json'))
         self.ack(code, ACK.get(kind))
 

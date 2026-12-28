@@ -323,6 +323,17 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   const cl = ec.chatList();
   check(cl.length === 3 && cl[0].who === 'Ann' && cl[0].k === 'edit' && /Depth 4 -> 6/.test(cl[0].text) && cl[1].who === 'Ben' && cl[2].who === 'Claude' && cl[2].feature === 'f1', 'chat on every device, oldest first: Ann edit, Ben ask, Claude reply');
   check(!ea.wait && !ec.wait, 'the reply clears the wait');
+  // N-106: moves from the 3D view ride as an ask with sub 'move' (no rule changes): pen holder only, a chat line, "Claude is building"
+  const mvs = { parts: [{ index: 1, name: 'Brush', dx: 12, dy: 0, dz: 0, turns: [{ axis: 'z', deg: 15 }], angle_deg: 15, about: 'z', pivot_mm: [1, 2, 3] }], units: 'mm' };
+  let merr = null; try { await eb.sideRequest('move', { move: mvs }, { text: 'Move Brush', chat: 'Move Brush', wait: 'build' }); } catch (x) { merr = x.message; }
+  check(merr === 'nopen', 'a viewer cannot send moves (pen holder only)');
+  let kerr = null; try { await ea.sideRequest('sketch', {}, { text: 'x' }); } catch (x) { kerr = x.message; }
+  check(kerr === 'badkind', 'only the known sub-kinds');
+  const nmv = await ea.sideRequest('move', { move: mvs, type: 'edit', sub: 'other' }, { text: 'Move Brush: X +12 mm', chat: 'Move Brush: X +12 mm', wait: 'build', unit: 'in' });
+  const rmv = e.get('napkin/rooms/' + ea.code + '/req/' + nmv), jmv = JSON.parse(rmv.j);
+  check(rmv.type === 'ask' && !rmv.png && jmv.type === 'ask' && jmv.sub === 'move' && jmv.move.parts[0].dx === 12 && jmv.unit === 'in' && jmv.model.name === 'post', 'move request: rules-type ask, sub move (not overridable), the moves, unit, model name');
+  check(ec.wait && ec.wait.n === nmv && ec.wait.k === 'build' && ec.chatList().some(c => c.text === 'Move Brush: X +12 mm' && c.k === 'ask'), 'everyone sees "Claude is building..." and the sender\'s chat line');
+  await e.client().ref('napkin/rooms/' + ea.code).update({ wait: null });
   // N-54 / N-55: a plain reply from the chat box (no feature), answering one of Claude's messages; answer buttons
   let ferr = null; try { await ea.featureRequest('edit', { feature: null, changes: { a: 1 } }); } catch (x) { ferr = x.message; }
   check(ferr === 'nofeature', 'an edit always needs a feature');

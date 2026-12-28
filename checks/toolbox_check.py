@@ -234,7 +234,12 @@ def ui(d):
     grip(cx, L['y'] + L['height'] - 3); d.check(e()['e'] == 'b', 'docks along the bottom')
     grip(cx - 40, cy - 60 if d.h > 460 else cy - 75); d.check(e()['e'] == '', 'floats'); d.shot('7_float')
     tb = g.locator('#tbx').bounding_box(); d.check(tb['x'] >= L['x'] - 1 and tb['y'] >= L['y'] - 1 and tb['y'] + tb['height'] <= L['y'] + L['height'] + 1, 'floating, it stays inside the sketch')
-    d.tap_el('#tbxMin'); d.check(g.is_hidden('#tbx') and g.is_visible('#tbxMini'), 'folds to one button'); d.shot('8_folded'); d.tap_el('#tbxMini'); d.check(g.is_visible('#tbx'), 'one tap opens it again')
+    # a finger's click comes as its own task after the touch ends, so the check waits for it (up to 2 s) instead of racing it
+    def soon(js):
+        try: g.wait_for_function(js, timeout=2000); return True
+        except Exception: return False
+    d.tap_el('#tbxMin'); d.check(soon('() => { const m = document.getElementById("tbxMini"); return document.getElementById("tbx").hidden && m && !m.hidden && m.offsetWidth > 0; }'), 'folds to one button'); d.shot('8_folded')
+    d.tap_el('#tbxMini'); d.check(soon('() => !document.getElementById("tbx").hidden && document.getElementById("tbx").offsetWidth > 0'), 'one tap opens it again')
     grip(L['x'] + L['width'] - 3, L['y'] + 30); d.check(e()['e'] == 'r', 'docks right')
     # tool options
     d.box(); d.tap_el('#sbox [data-t="shLine"]')

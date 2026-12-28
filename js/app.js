@@ -7,6 +7,7 @@ import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { readModel, OpenError, LIMITS as OPEN_LIMITS } from './openmodel.js';
+import { makeMover } from './moveparts.js';
 
 const N = window.NAPKIN;
 const PX_PER_MM = N.PX_PER_MM;
@@ -23,7 +24,7 @@ const $ = id => document.getElementById(id);
 // lookups for newer buttons allow them to be missing).
 // RELEASE = the page's <meta name="napkin-release"> = sw.js VERSION; checks/update_check.py checks that all three agree.
 // =====================================================================
-const RELEASE = 'v38';
+const RELEASE = 'v39';
 const PAGE_RELEASE = (document.querySelector('meta[name="napkin-release"]') || {}).content || 'none';
 const RELOADING = (() => {
   if (PAGE_RELEASE === RELEASE) return false;
@@ -1195,7 +1196,7 @@ function setUnit(u, quiet) {
   const pend = !$('fprop').hidden ? propValues() : null;
   unit = N.cleanUnit(u);
   try { if (store) store.setItem(UNIT_KEY, unit); } catch (e) { /* ignore */ }
-  refreshPens(); showDepth(); redraw();
+  refreshPens(); showDepth(); redraw(); if (mover) mover.refresh();
   if (pend) { showProp(); propRestore(pend); }
   if (dimEdit) $('khint').textContent = dimHint();
   if (scaling) $('khint').textContent = scaleHint();
@@ -1637,9 +1638,12 @@ for (const b of document.querySelectorAll('.mbtn')) b.onclick = () => {
   m.hidden = false; b.classList.add('open');
   const r = b.getBoundingClientRect();
   m.style.top = Math.round(r.bottom + 6) + 'px';
+  m.style.maxHeight = Math.max(120, Math.round(innerHeight - r.bottom - 14)) + 'px';   // a phone on its side: the menu scrolls instead of running off the screen
   m.style.left = Math.round(Math.max(6, Math.min(r.left, innerWidth - m.offsetWidth - 6))) + 'px';
 };
-for (const m of document.querySelectorAll('.menu')) m.addEventListener('click', e => { if (e.target.closest('button')) closeMenus(); });
+// a choice closes its menu. The path is the one the tap took: Picture in picture rewrites its own label as it switches, so the
+// label tapped is no longer inside the button by the time the click reaches the menu (the menu used to stay open over the page)
+for (const m of document.querySelectorAll('.menu')) m.addEventListener('click', e => { if (e.composedPath().some(n => n instanceof HTMLButtonElement)) closeMenus(); });
 document.addEventListener('pointerdown', e => { if (!e.target.closest('.menu, .mbtn')) closeMenus(); }, true);
 // tap the status line: the whole text in a box under the bar; a second tap or a tap anywhere else closes it
 $('status').addEventListener('click', () => {
@@ -1896,6 +1900,7 @@ scene.add(new THREE.HemisphereLight('#ffffff', '#445', 1.2));
 const sun = new THREE.DirectionalLight('#fff', 1.6); sun.position.set(1, 2, 3); scene.add(sun);
 const grid = new THREE.GridHelper(400, 40, '#556', '#333a44'); grid.rotation.x = Math.PI / 2; scene.add(grid);
 let model = new THREE.Group(); scene.add(model);
+let mover = null;                                  // N-106 Move parts (js/moveparts.js), made after the Parts view below
 let parts = [], isolated = null;                   // N-96 Parts view (see showParts): [{obj, name, color, opacity, shown}]; isolated = {i, before}
 let viewAnim = null;                               // the view cube's camera swing in progress (see snapView)
 
@@ -2056,6 +2061,13 @@ function sectAxis(a) {
 }
 // each frame while cut: a twin shows only while its part shows (Parts view eye, show only)
 function sectSync() { if (sect.on) for (const c of caps) c.mesh.visible = c.cut && isSeen(c.src); }
+// N-106: a part was moved or put back: its gray cut face follows it (the twins copy a part's place when the cut is made)
+function sectFollow() {
+  if (!sect.on) return;
+  model.updateMatrixWorld(true);
+  for (const c of caps) { c.mesh.matrix.copy(c.src.matrixWorld); c.mesh.matrixWorldNeedsUpdate = true; c.box.setFromObject(c.src); }
+  sectPlace();
+}
 // a pick ray: true when this hit is on the cut-away half
 const sectGone = h => sect.on && SECT_PLANE.distanceToPoint(h.point) < -1e-6;
 
@@ -2067,6 +2079,7 @@ function setModel(g, label, note, m) {
   viewAnim = null;
   showParts(m && (m.local || (m.mesh && m.mesh.format === 'glb')) ? partsOf(g) : []);   // a GLB (or a file opened here) lists parts; a parts spec or STL never does
   showFeatures(N.hasModel(m) ? m : null);
+  if (mover) mover.modelShown(m && !m.local ? modelSig(m) : null);   // N-106: new parts, new poses (a file from this device keeps none)
   $('viewtag').textContent = label;
   $('note').hidden = !note; $('note').textContent = note || '';
   const box = new THREE.Box3().setFromObject(model);
@@ -2147,7 +2160,7 @@ function showParts(list) {
     if (p.opacity < 1) sw.classList.add('see');      // see-through part: a lighter swatch with a dashed rim
     const nm = document.createElement('button'); nm.type = 'button'; nm.className = 'pvname'; nm.textContent = p.name;
     nm.title = 'Show only ' + p.name + ' (tap again to bring the others back)';
-    nm.onclick = () => isolatePart(i);
+    nm.onclick = () => { if (!(mover && mover.pick(i))) isolatePart(i); };   // with Move parts on: pick it to move
     const eye = document.createElement('button'); eye.type = 'button'; eye.className = 'pveye';
     eye.onclick = () => togglePart(i);
     li.append(sw, nm, eye); ol.appendChild(li);
@@ -2171,7 +2184,7 @@ function paintParts() {
   });
   $('pvall').disabled = parts.every(p => p.shown);
 }
-function applyParts() { for (const p of parts) p.obj.visible = p.shown; paintParts(); }
+function applyParts() { for (const p of parts) p.obj.visible = p.shown; paintParts(); if (mover) mover.partsChanged(); }
 function togglePart(i) {
   isolated = null; parts[i].shown = !parts[i].shown; applyParts();
   status((parts[i].shown ? 'Showing ' : 'Hid ') + parts[i].name + '.');
@@ -2190,6 +2203,27 @@ function isolatePart(i) {
   applyParts();
 }
 function showAllParts() { isolated = null; for (const p of parts) p.shown = true; applyParts(); status('Showing all parts.'); }
+// N-106 Move parts: tap a part of a multi-part model and slide or turn it, on this device only (js/moveparts.js).
+// Its moves are kept per room for the same model: modelSig tells one model from another without keeping the data. It hashes
+// all of the mesh (2 x 32 bits): a rebuild with the same part names (one part moved) is a new model, so old moves never land
+// on top of it; only the very same model posted again gets them back.
+function textHash(t) {
+  let a = 0x811c9dc5, b = 5381;
+  for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193); b = (Math.imul(b, 33) + c) | 0; }
+  return (a >>> 0).toString(36) + '.' + (b >>> 0).toString(36);
+}
+const modelSig = m => m && m.mesh && typeof m.mesh.data === 'string' ? [m.name || '', m.mesh.format, m.mesh.data.length, textHash(m.mesh.data)].join('|') : null;
+mover = makeMover({ N, scene, cam, controls, canvas: renderer.domElement, right, kid: KID, status,
+  store: store || { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+  parts: () => parts, unit: () => unit, snapOn: () => snapOn, small: () => right.classList.contains('small'),
+  key: () => (room ? 'napkin_moves_' + room.code : null),
+  pickPart: (x, y) => { const h = pickAt(x, y), p = h && partOf(h.obj); return p ? parts.indexOf(p) : -1; },
+  surfacePick: (x, y) => pickSurface(x, y), moved: () => sectFollow(),
+  toModel: v => { model.updateMatrixWorld(true); const r = model.children[0]; return r ? r.worldToLocal(v.clone()) : v.clone(); },   // the GLB's own frame
+  cantSend: () => (!room ? 'Join a room first.' : !room.canDraw() ? 'Take the pen (or ask for it) to send moves to Claude.'
+    : localShown ? 'This is a file from this device, not Claude\'s model, so its moves cannot be sent. Claude\'s next model replaces it.' : ''),
+  send: (move, summary) => room.sideRequest('move', { move }, { text: summary, chat: summary, wait: 'build', unit }),
+  sendError: e => String(e && e.message) === 'toobig' ? 'Too many moves to send at once. Send a few parts, then the rest.' : cantSend(e, 'Could not send the move.') });
 
 // feature tree: read-only, upper left of the 3D pane; the header folds it (remembered on this device)
 const FT_KEY = 'napkin_ftree';
@@ -2566,6 +2600,7 @@ function pickSurface(cx, cy) {
   cv.addEventListener('pointerdown', e => {
     if (!e.isPrimary) return stop();          // a second finger: pinch or turn, not a pick
     if (right.classList.contains('small')) return stop();   // the small picture-in-picture window only turns and zooms; Swap to pick
+    if (mover && mover.owns(e.pointerId)) return stop();     // Move parts has this press (a handle, or the picked part: its own long press)
     press = { x: e.clientX, y: e.clientY, t: performance.now(), type: e.pointerType };
     clearTimeout(lpTimer);
     if (e.pointerType !== 'mouse') lpTimer = setTimeout(() => { if (press) { const p = press; press = null; pickSurface(p.x, p.y); } }, 550);   // long-press
@@ -2573,7 +2608,7 @@ function pickSurface(cx, cy) {
   cv.addEventListener('pointermove', e => { if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) stop(); });
   cv.addEventListener('pointerup', e => {
     const p = press; stop();
-    if (p && p.type === 'mouse' && e.button === 0 && performance.now() - p.t < 600) pickSurface(p.x, p.y);   // a click, not a drag
+    if (p && p.type === 'mouse' && e.button === 0 && performance.now() - p.t < 600 && !mover.on) pickSurface(p.x, p.y);   // a click, not a drag (Move parts: a click picks the part)
   });
   cv.addEventListener('pointercancel', stop);
 }
@@ -2638,7 +2673,7 @@ $('vbtn').onclick = () => { const m = $('vmenu'); m.hidden = !m.hidden; $('vbtn'
   if (!m.hidden) { m.classList.remove('side'); if (m.getBoundingClientRect().top < right.getBoundingClientRect().top + 4) m.classList.add('side'); } };
 for (const b of $('vmenu').querySelectorAll('button[data-view]')) b.onclick = () => { snapView(b.dataset.view); $('vmenu').hidden = true; $('vbtn').setAttribute('aria-expanded', 'false'); };
 
-renderer.setAnimationLoop(() => { stepView(performance.now()); controls.update(); drawTriad(); sectSync(); renderer.render(scene, cam); });
+renderer.setAnimationLoop(() => { stepView(performance.now()); controls.update(); drawTriad(); sectSync(); mover.frame(); renderer.render(scene, cam); });
 
 // =====================================================================
 // buttons
@@ -2666,10 +2701,10 @@ $('go').onclick = async () => {
 $('freeze').onclick = async () => {
   if (!room || !room.canDraw()) return;
   if (!model.children.length) { status('Make it 3D first, then freeze it.'); return; }
-  renderer.render(scene, cam);
+  mover.helpers(false); renderer.render(scene, cam);   // the still shows the model, not the move handles
   const src = renderer.domElement, big = Math.max(src.width, src.height), k = Math.min(1, 1200 / big);
   const off = document.createElement('canvas'); off.width = Math.round(src.width * k); off.height = Math.round(src.height * k);
-  off.getContext('2d').drawImage(src, 0, 0, off.width, off.height);
+  off.getContext('2d').drawImage(src, 0, 0, off.width, off.height); mover.helpers(true);
   try { await room.freeze(off.toDataURL('image/jpeg', 0.85), off.width, off.height); status('Frozen. Draw or type on the still (red pen helps), then Send.'); }
   catch (e) { status('Could not freeze. Check the internet and try again.'); }
 };
@@ -3028,6 +3063,8 @@ window.NAPKIN_DEBUG = {
     buttons: [...b.children].map(x => ({ text: x.textContent, disabled: x.disabled, chosen: x.classList.contains('chosen'), own: x.classList.contains('cown') })) })),
   camView: () => { const off = cam.position.clone().sub(controls.target); const d = off.length();
     return { dir: off.clone().normalize().toArray(), dist: d, target: controls.target.toArray(), moving: !!viewAnim }; },
+  // tests put the view back where camView said it was (a close zoom is slow to draw in a test browser with no graphics card)
+  setCam: (dir, dist, target) => { viewAnim = null; controls.target.fromArray(target); cam.position.copy(controls.target).addScaledVector(new THREE.Vector3().fromArray(dir), dist); controls.update(); },
   triad: () => triadNow.map(a => ({ n: a.n, x: a.x, y: a.y, z: a.z })),
   meshInfo: () => { model.updateMatrixWorld(true); let tris = 0, meshes = 0, colors = [], pictures = 0;
     model.traverse(o => { if (o.isMesh) { meshes++; const g = o.geometry; tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
@@ -3050,3 +3087,7 @@ window.NAPKIN_DEBUG = {
   toScreen: (x, y) => { const r = pad.getBoundingClientRect(); return { x: r.left + x * v.s + v.x, y: r.top + y * v.s + v.y }; }, layer: () => layer(), color: () => penColor,
   bg: () => { const b = bgPic(); return b ? { x: b.x, y: b.y, s: b.s, w: b.w, h: b.h } : null; }, scaling: () => scaling && scaling.pts.map(p => p.slice())
 };
+window.NAPKIN_DEBUG.mover = mover.debug;          // N-106: Move parts (state, where to press a handle)
+// N-106: every cut face is drawn where its part is now (its world matrix, as rendered, and the box that says if it is cut)
+window.NAPKIN_DEBUG.capsFollow = () => { scene.updateMatrixWorld(true); const near = (a, b) => a.elements.every((x, k) => Math.abs(x - b.elements[k]) < 1e-6);
+  return sect.on && caps.length > 0 && caps.every(c => !c.mesh.matrixAutoUpdate && near(c.mesh.matrixWorld, c.src.matrixWorld) && c.box.equals(new THREE.Box3().setFromObject(c.src))); };
