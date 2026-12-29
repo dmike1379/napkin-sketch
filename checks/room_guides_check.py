@@ -27,7 +27,7 @@ def mark(pg, cs, k):
 
 def main():
     port = rc.free_port(); base = 'http://127.0.0.1:%d/' % port
-    srv = subprocess.Popen([sys.executable, '-m', 'http.server', str(port), '--bind', '127.0.0.1'], cwd=rc.ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    srv = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'serve.py'), str(port)], cwd=rc.ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1.0)
     try:
         with sync_playwright() as p:

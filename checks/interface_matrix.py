@@ -46,9 +46,9 @@ PASS/FAIL line says what was seen. Steps:
   20. (N-109) Start over, then Undo in the notice.                 EXPECT all blank; Undo: sketch back at once, a "bring back"
                                                                    request goes out; when Claude's PC posts it, the model is back
                                                                    (and this device's moves with it). The chat stays cleared.
-  21. (N-109) Start over, then "Bring back Claude's last model".   EXPECT a request; the model comes back, the sketch stays blank.
+  21. (N-109) Start over, then "Bring back Claude's last model" (3D menu).   EXPECT a request; the model comes back, the sketch stays blank.
   22. (N-109, N-107) Reset view (2D toolbar) sits apart from Clear (2D menu) and Start over (room menu), each red, fenced off at the bottom.
-  23. (N-109) Record my taps (room menu; this run's account owns the room): yes, then open and back out of the View
+  23. (N-109) Record my taps (room menu; this run's account owns the room): yes, then open and back out of the
       3D menu, switch panes, tap Section view twice, type in the chat box, Stop, Send.   EXPECT the badge says Recording,
       then Recorded; one request (ask, sub watch, no chat line, no "Claude is building"): the button names, the menu
       opened and backed out of, the pane switches; no sketch and no typed text anywhere in it.
@@ -176,6 +176,8 @@ class Run:
     def tap(self, sel):
         btn = MENU_OF.get(sel.lstrip('#'))
         if btn and self.ev('document.querySelector(%s).closest(".menu").hidden' % json.dumps(sel)):
+            if btn == M3D: self.go3d()
+            elif btn == M2D: self.go2d()
             self.tap_one(btn); self.frame(2)
         if self.ev('(s) => { const e = document.querySelector(s), t = document.getElementById("tb3d"); return !!(e && t && t.contains(e) && t.hidden); }', sel):
             self.tap_one('#tb3dMini'); self.frame(2)        # the 3D toolbar folded (by hand, or by itself in a small pane)
@@ -219,6 +221,13 @@ class Run:
     def go3d(self):       # its tab in the dock brings the 3D pane back where it was
         if not self.big3d(): self.tap('#tab_3d')
         return wait_until(self.pg, '!document.getElementById("right").classList.contains("small") && document.getElementById("right").offsetWidth > 100', 6)
+
+    def go2d(self):       # the sketch on screen: its tab in the dock, or the switch on a half
+        if self.ev('document.getElementById("left").offsetWidth > 0'): return True
+        for sel in ('#tab_2d', '#right .pswitch [data-pane="2d"]', '#chatpane .pswitch [data-pane="2d"]'):
+            if self.ev('(s => { const e = document.querySelector(s); return !!e && e.offsetWidth > 0; })(%s)' % json.dumps(sel)):
+                self.tap_one(sel); break
+        return wait_until(self.pg, 'document.getElementById("left").offsetWidth > 0', 6)
 
     def go_pane(self):    # to this run's own pane (for 3d: away to the sketch first; for half: the 3D half switched to Chat)
         if self.pane == 'half':
@@ -509,20 +518,20 @@ class Run:
         self.check(wait_until(pg, 'NAPKIN_DEBUG.parts() && NAPKIN_DEBUG.parts().rows.length === 3', 15), 'the model is back')
         self.check([m['d'] for m in self.mv()['moved']] == [m['d'] for m in moved], "this device's move on it came back too: %s" % self.mv()['moved'])
 
-        self.step(21, "Start over, then Bring back Claude's last model (room menu)", 'a request; the model comes back; the sketch stays blank')
+        self.step(21, "Start over, then Bring back Claude's last model (3D menu)", 'a request; the model comes back; the sketch stays blank')
         n0 = self.ev('+(window.__napkinFakeStore.get("napkin/rooms/%s/reqn") || 0)' % self.code)
         self.tap('#startOver'); self.tap_one('#cyes'); self.frame(5)
         self.tap('#wipeX'); self.check(not self.ev('NAPKIN_DEBUG.wipe()')['shown'], 'the notice closes with its X')
-        self.tap_one('#moreBtn'); self.frame(2)
+        self.go3d(); self.tap_one(M3D); self.frame(2)
         bb = pg.is_visible('#bringBack') and 'Dog dispenser' in pg.inner_text('#bringBack')
-        self.check(bb, 'the room menu offers "%s"' % (pg.inner_text('#bringBack') if pg.is_visible('#bringBack') else '(not shown)'))
+        self.check(bb, 'the 3D menu offers "%s"' % (pg.inner_text('#bringBack') if pg.is_visible('#bringBack') else '(not shown)'))
         self.tap_one('#bringBack'); self.frame(3)
         req = self.last_req(n0)
         self.check(req and req.get('sub') == 'restore' and (req.get('restore') or {}).get('name') == 'Dog dispenser', 'a bring-back request naming the model')
         self.ev(POST, [self.code, DOG])
         self.check(wait_until(pg, 'NAPKIN_DEBUG.parts() && NAPKIN_DEBUG.parts().rows.length === 3', 15) and lines() == 0, 'the model is back, the sketch still blank')
-        self.tap_one('#moreBtn'); self.frame(2)
-        self.check(not pg.is_visible('#bringBack'), 'with a model on screen the menu has no Bring back'); self.tap_one('#moreBtn'); self.frame(2)
+        self.go3d(); self.tap_one(M3D); self.frame(2)
+        self.check(not pg.is_visible('#bringBack'), 'with a model on screen the 3D menu has no Bring back'); self.tap_one(M3D); self.frame(2)
 
         self.step(22, 'Reset view vs Clear / Start over', 'Reset view in the 2D toolbar; Clear last in the 2D menu and Start over last in the room menu, each red and fenced off')
         info = self.ev('''() => { const c = document.getElementById('clear'), s = document.getElementById('startOver'), last = (b, m) => { const g = b.closest('.danger'); return !!g && !!g.closest('#' + m) && [...g.querySelectorAll('button')].pop() === b && [...document.getElementById(m).children].pop() === g; };
@@ -615,6 +624,7 @@ def release_hold(br):
         def do_GET(self):
             if self.path.startswith('/index.html'): time.sleep(30)
             return super().do_GET()
+    http.server.ThreadingHTTPServer.request_queue_size = 128   # see checks/serve.py
     slow = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Slow, directory=ROOT))
     slow.daemon_threads = True
     threading.Thread(target=slow.serve_forever, daemon=True).start()
@@ -697,7 +707,7 @@ srv = None
 if BASE:
     URL = BASE.rstrip('/') + '/'
 else:
-    srv = subprocess.Popen([sys.executable, '-m', 'http.server', str(PORT), '--bind', '127.0.0.1'], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    srv = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'serve.py'), str(PORT)], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1.2)
     URL = 'http://127.0.0.1:%d/' % PORT
 try:

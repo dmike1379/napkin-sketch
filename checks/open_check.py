@@ -324,7 +324,7 @@ if BASE:
     URL = BASE
 else:
     PORT = free_port()
-    srv = subprocess.Popen([sys.executable, '-m', 'http.server', str(PORT), '--bind', '127.0.0.1'], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    srv = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'serve.py'), str(PORT)], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1.2)
     URL = 'http://127.0.0.1:%d/' % PORT
 HOST = re.match(r'https?://[^/]+', URL).group(0)
@@ -454,9 +454,15 @@ try:
         o = open_file(pg, P('cube_text.stl'))
         check(not pg.evaluate('window.__napkinRoom.canDraw()') and o['state'] == 'done', 'without the pen (a viewer) a file still opens')
         pg.evaluate('window.__remote.freeze("data:image/png;base64,iVBORw0KGgo=", 100, 100)')
-        wait_until(pg, "document.getElementById('open').hidden", 5)
+        wait_until(pg, '!!window.__napkinRoom.frozen', 5)
         o = open_file(pg, P('box_no_ending'))
-        check(pg.evaluate("document.getElementById('open').hidden") and o['state'] == 'done', 'in a frozen room (Open picture hidden) a file still opens')
+        check(pg.evaluate("!!window.__napkinRoom.frozen && !document.getElementById('open').hidden") and o['state'] == 'done', 'in a frozen room the one Open stays (N-107) and a model file still opens')
+        png = os.path.join(D, 'tiny.png'); open(png, 'wb').write(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='))
+        n0 = pg.evaluate('NAPKIN_DEBUG.opened().n'); pg.click('#fileBtn')
+        with pg.expect_file_chooser() as fc:
+            pg.click('#open')
+        fc.value.set_files(png); pg.wait_for_timeout(400)
+        check(pg.evaluate('NAPKIN_DEBUG.opened().n') == n0 and 'Close the still first' in pg.evaluate('NAPKIN_DEBUG.status()'), 'a picture there is not opened as a model; it says to close the still first: "%s"' % pg.evaluate('NAPKIN_DEBUG.status()'))
         check(pg.evaluate('NAPKIN_DEBUG.room().model') is None or pg.evaluate('NAPKIN_DEBUG.room().model.note') == 'from claude', 'still nothing of the opened files went to the room')
         pg.screenshot(path=os.path.join(HERE, 'shots', 'open_1_desk.png'))
         open_file(pg, P('three_parts.3mf'))

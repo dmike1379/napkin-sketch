@@ -91,7 +91,7 @@ def stroke(pg, n=1):
         pg.evaluate('(i) => %s.addStroke([[40 + i * 30, 40], [80 + i * 30, 90], [120 + i * 30, 60]], "k")' % R, i)
 
 
-srv = subprocess.Popen([sys.executable, '-m', 'http.server', str(PORT), '--bind', '127.0.0.1'], cwd=ROOT,
+srv = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'serve.py'), str(PORT)], cwd=ROOT,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(1.2)
 try:

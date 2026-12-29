@@ -134,7 +134,7 @@ def shot(pg, name):
 SIZES = [('desktop', 1920, 1080, False), ('tablet', 1280, 800, True), ('phone', 390, 844, True), ('phone_turned', 844, 390, True)]
 if '--sizes' in sys.argv: SIZES = [x for x in SIZES if x[0] in sys.argv[sys.argv.index('--sizes') + 1].split(',')]   # e.g. --sizes phone,tablet
 
-srv = subprocess.Popen([sys.executable, '-m', 'http.server', str(PORT), '--bind', '127.0.0.1'], cwd=ROOT,
+srv = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'serve.py'), str(PORT)], cwd=ROOT,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(1.2)
 try:

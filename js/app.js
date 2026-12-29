@@ -2042,7 +2042,19 @@ function sizeView() {
   if (!r.width || !r.height) return;
   right.classList.toggle('narrow', r.width < 560);   // narrow 3D pane: the property panel takes the tree's place while open
   renderer.setPixelRatio(devicePixelRatio); renderer.setSize(r.width, r.height);
-  cam.aspect = r.width / r.height; cam.updateProjectionMatrix();
+  cam.aspect = r.width / r.height; viewShift();
+}
+// N-107: the pane's strip and the 3D toolbar sit over the top of the 3D view. The picture's middle moves down to the middle of
+// what shows, so a model framed in the view is not under them (a phone on its side: they take a third of the pane).
+function coverTop() {
+  if (!$('main').classList.contains('three') || right.classList.contains('chatbig')) return 0;
+  const bar = right.querySelector(':scope > .pipbar'), tb = $('tb3d');
+  return ((bar && bar.offsetHeight) || 0) + ((tb && !tb.hidden && tb.offsetHeight) || 0);
+}
+function viewShift() {
+  const w = right.clientWidth, h = right.clientHeight, t = Math.min(h * 0.45, coverTop());
+  if (w && h && t > 0) cam.setViewOffset(w, h, 0, -t / 2, w, h); else cam.clearViewOffset();
+  cam.updateProjectionMatrix();
 }
 function shapeFrom(outline, holes) {
   const vv = pts => pts.map(p => new THREE.Vector2(p[0], p[1]));
@@ -2224,7 +2236,8 @@ function frameModel() {
   const box = new THREE.Box3().setFromObject(model);
   if (box.isEmpty()) return false;
   const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3()).length();
-  viewAnim = null; controls.target.copy(c); cam.position.set(c.x + s * .6, c.y - s * .9, c.z + s * .9); cam.up.set(0, 0, 1); controls.update();
+  const H = right.clientHeight, k = H > 0 ? H / Math.max(H * 0.55, H - coverTop()) : 1;     // a little farther when the strip and toolbar cover part of it
+  viewAnim = null; controls.target.copy(c); cam.position.set(c.x + s * .6 * k, c.y - s * .9 * k, c.z + s * .9 * k); cam.up.set(0, 0, 1); controls.update();
   return true;
 }
 // the posted model: a parts spec (blue) or a mesh (GLB keeps its colors; STL blue). Z is up, in mm.
@@ -3187,6 +3200,7 @@ function tb3Apply() {
   bar.hidden = shut; mini.hidden = !shut;
   bar.classList.remove('compact'); if (!shut && bar.scrollWidth > bar.clientWidth + 2) bar.classList.add('compact');   // too long: icon over a short word (T-7)
   right.style.setProperty('--tb3', shut ? (mini.offsetHeight + 6) + 'px' : bar.offsetHeight + 'px');   // what sits under it moves down by this much
+  viewShift();
 }
 if ($('fit3d')) $('fit3d').onclick = () => { if (frameModel()) { savePrefsSoon(); status('Reset view: ISO, the whole model in view.'); } else status('No model yet: Make it 3D first.'); };
 if ($('partsBtn')) $('partsBtn').onclick = () => $('pvtoggle').click();

@@ -184,7 +184,7 @@ def place_and_check(pg, room, touch, tag, name, dev_b=True, tol=0.02):
 
 def main():
     port = free_port(); base = 'http://127.0.0.1:%d/' % port
-    srv = subprocess.Popen([sys.executable, '-m', 'http.server', str(port), '--bind', '127.0.0.1'], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    srv = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'serve.py'), str(port)], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1.0)
     try:
         with sync_playwright() as p:
@@ -211,7 +211,7 @@ def main():
             pg.wait_for_timeout(300)
             check(not pg.evaluate('NAPKIN_DEBUG.packs().room') and pg.evaluate('!document.getElementById("roomTool")') and pg.evaluate('!window.NapkinRoomTool && !(NAPKIN.RoomMath)'),
                   'Room OFF: no Room button in the bar, Room code not loaded')
-            ids = pg.evaluate('[...document.querySelectorAll("#bar > button")].map(b => b.id)')
+            ids = pg.evaluate('[...document.querySelectorAll("#bar > button, #bar > #goWrap > button")].map(b => b.id)')   # N-107: Make it 3D sits in one pill with its thickness
             check('roomTool' not in ids and 'go' in ids and pg.evaluate('!!document.getElementById("hole")'), 'the bar is the normal Napkin bar: %s' % ids)
             pg.goto(base + 'index.html?fake=1&fx=gdt'); wait_until(pg, '!document.getElementById("gBtn").disabled', 10)
             pg.evaluate('(u) => { window.__napkinFakeGoogle = u; }', {'uid': 'u_x', 'email': 'x@example.com', 'name': 'X'}); pg.click('#gBtn'); wait_until(pg, '!document.getElementById("home").hidden', 10)
@@ -234,7 +234,7 @@ def main():
                 pg.evaluate('''async () => { const store = window.__napkinFakeStore, R = window.__napkinRoom;
                     window.__roomDevB = await NAPKIN.openRoom(store.client(), { mode: 'join', code: R.code, me: { id: 'devB', name: 'Ben', uid: 'u_ben' }, TS: NAPKIN.FAKE_TS, onChange() {} }); }''')
                 pg.evaluate('window.__napkinRoom.passPen("devB")')
-                check(wait_until(pg, '!window.__napkinRoom.canDraw()', 5) and not pg.is_visible('#roomTool'), '%s: a viewer (pen passed) does not see Room' % tag)
+                check(wait_until(pg, '!window.__napkinRoom.canDraw()', 5) and (not pg.is_visible('#roomTool') or pg.is_disabled('#roomTool')), '%s: a viewer (pen passed) cannot use Room (greyed, M-1)' % tag)
                 pg.evaluate('window.__roomDevB.passPen(window.__napkinRoom.me.id)')
                 check(wait_until(pg, 'window.__napkinRoom.canDraw()', 5) and pg.is_visible('#roomTool') and pg.is_enabled('#roomTool'), '%s: the pen comes back: Room is back' % tag)
                 if tag == 'desktop':
