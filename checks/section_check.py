@@ -5,7 +5,7 @@ What it checks:
 1. A box (STL), 1280 x 800, mouse: with no model it stays off; on: the bar, X through the middle, the half nearer the camera
    cut away, a cut-away spot no longer picks (and its pixel changes), the kept half still picks; the slider moves the cut (by
    value and by the arrow keys); Flip shows the other half; Y and Z each cut through their own middle, facing the camera, and
-   a pick on a gray cut face finds nothing; off (the bar's X, and the View menu) puts every material, pixel and pick back.
+   a pick on a gray cut face finds nothing; off (the bar's X, and Section in the 3D toolbar) puts every material, pixel and pick back.
 2. A 3-part GLB (Parts view): every mesh is cut and gets its gray cut face; a part hidden with the eye or by show only stays
    hidden (its cut face too) and is not picked; Save STL saves the whole parts, the same as with the cut off; a new model
    while cut keeps the cut, across its own size.
@@ -84,9 +84,12 @@ def start(ctx, who, tap=False):
 
 def menu(pg, sel, tap=False):
     """a 3D tool sel (N-107: in the 3D toolbar; a menu item: its menu first)"""
+    go = pg.tap if tap else pg.click
+    if not pg.evaluate('document.getElementById("right").offsetWidth > 0'): go('#tab_3d'); pg.wait_for_timeout(150)   # a tall screen starts on 2D: the 3D tab first
+    if pg.evaluate('(s => { const e = document.querySelector(s), t = document.getElementById("tb3d"); return !!(e && t && t.contains(e) && t.hidden); })(%s)' % json.dumps(sel)): go('#tb3dMini')
     m = pg.evaluate('(() => { const e = document.querySelector(%s), m = e && e.closest(".menu"); return m && m.hidden ? m.id : ""; })()' % json.dumps(sel))
-    if m: (pg.tap if tap else pg.click)('[data-menu="%s"]' % m)
-    (pg.tap if tap else pg.click)(sel)
+    if m: go('[data-menu="%s"]' % m)
+    go(sel)
 
 
 PORT = free_port()
@@ -160,7 +163,7 @@ try:
         px2 = pixel(pg, far['x'], far['y']); h = pick(far)
         check(sum(abs(a - b) for a, b in zip(px0, px2)) < 12 and h is not None and abs(wx(h) - 12) < 1.5, 'off: the +X end looks (%s) and picks as before' % (px2,))
         menu(pg, '#sectBtn'); menu(pg, '#sectBtn'); s = S()
-        check(not s['on'] and s['clipped'] == 0 and s['inScene'] == 0, 'on and off again from the View menu: nothing left behind')
+        check(not s['on'] and s['clipped'] == 0 and s['inScene'] == 0, 'on and off again from the 3D toolbar: nothing left behind')
 
         log('2. a 3-part GLB: every part cut, hidden parts stay hidden, Save STL whole, a new model keeps the cut')
         pg.evaluate(POST, [code, model(THREE, 'three parts', 'glb')])
@@ -206,7 +209,7 @@ try:
         pg.evaluate(POST, [code, model(BOX, 'box', 'stl')])
         check(wait_until(pg, 'NAPKIN_DEBUG.note() === "box"', 10), 'phone: box shows')
         menu(pg, '#sectBtn', tap=True); s = S()
-        check(s['on'] and s['bar'], 'phone: a tap in the View menu turns it on')
+        check(s['on'] and s['bar'], 'phone: a tap on Section in the 3D toolbar turns it on')
         rb = pg.locator('#right').bounding_box(); sb = pg.locator('#sect').bounding_box()
         hs = [pg.locator(q).bounding_box()['height'] for q in ('#sect [data-axis="x"]', '#sectFlip', '#sectOff')]
         check(sb['x'] >= rb['x'] - 1 and sb['x'] + sb['width'] <= rb['x'] + rb['width'] + 1 and sb['y'] >= rb['y'] and sb['y'] + sb['height'] <= rb['y'] + rb['height'] + 1,

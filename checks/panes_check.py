@@ -70,7 +70,9 @@ def page(ctx, tag):
 
 def new_room(pg, name, url=None):
     pg.goto(url or BASE + 'index.html?fake=1', wait_until='load')
-    wait_until(pg, '!document.getElementById("gBtn").disabled', 10)
+    if not wait_until(pg, '!document.getElementById("gBtn").disabled', 20):
+        log('  (sign-in not ready after 20 s; page errors so far: %s; NAPKIN_DEBUG %s)' % (errors[-3:], pg.evaluate('typeof NAPKIN_DEBUG')))
+        return False
     key = name.lower().replace(' ', '_')
     pg.evaluate('(u) => { window.__napkinFakeGoogle = u; }', {'uid': 'u_' + key, 'email': key + '@example.com', 'name': name})
     pg.click('#gBtn')
@@ -130,6 +132,7 @@ def shot(pg, name):
 
 
 SIZES = [('desktop', 1920, 1080, False), ('tablet', 1280, 800, True), ('phone', 390, 844, True), ('phone_turned', 844, 390, True)]
+if '--sizes' in sys.argv: SIZES = [x for x in SIZES if x[0] in sys.argv[sys.argv.index('--sizes') + 1].split(',')]   # e.g. --sizes phone,tablet
 
 srv = subprocess.Popen([sys.executable, '-m', 'http.server', str(PORT), '--bind', '127.0.0.1'], cwd=ROOT,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -214,6 +217,38 @@ try:
                     t = box(pg, '#tab_' + k)
                     check(not overlap(t, tb), '%s: the %s dock tab is not covered by the 2D toolbar: %s / %s' % (tag, k, t, tb))
                     check(pg.evaluate('(s) => { const e = document.querySelector(s), r = e.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === e; }', '#tab_' + k), '%s: the %s dock tab is on top, tappable' % (tag, k))
+            log('4b. %s: draw in the layout this screen starts with (a real pointer; the strip must not shift the ink)' % tag)
+            if pg.text_content('#snap').strip() == 'Snap': pg.click('#snap'); pg.wait_for_timeout(80)     # Freeform: the corners land where the pointer is
+            pg.click('#pens [data-t="shRect"]'); pg.wait_for_timeout(80)
+            lb = box(pg, '#left')
+            free = lambda x, y: pg.evaluate('([x, y]) => { const e = document.elementFromPoint(x, y); return !!e && e.id === "pad"; }', [x, y])
+            pts = None
+            for fx0, fy0 in ((0.15, 0.45), (0.15, 0.7), (0.5, 0.45), (0.5, 0.7), (0.15, 0.25)):
+                a = (lb['x'] + lb['w'] * fx0, lb['y'] + lb['h'] * fy0); b = (a[0] + min(140, lb['w'] * 0.3), a[1] + min(90, lb['h'] * 0.15))
+                if free(*a) and free(*b): pts = (a, b); break
+            check(pts is not None, '%s: there is open paper in the 2D pane to draw on' % tag)
+            if pts:
+                n0 = pg.evaluate('%s.shapeList().length' % R)
+                if mob:
+                    cdp = ctx.new_cdp_session(pg); T = lambda kind, q: cdp.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': [{'x': x, 'y': y, 'id': 0} for x, y in q]})
+                    T('touchStart', [pts[0]])
+                    for i in range(1, 9): T('touchMove', [(pts[0][0] + (pts[1][0] - pts[0][0]) * i / 8, pts[0][1] + (pts[1][1] - pts[0][1]) * i / 8)])
+                    pg.wait_for_timeout(60); T('touchEnd', [])
+                else:
+                    pg.mouse.move(*pts[0]); pg.mouse.down(); pg.mouse.move(*pts[1], steps=8); pg.mouse.up()
+                pg.wait_for_timeout(200)
+                sh = pg.evaluate('%s.shapeList()' % R)
+                ok = len(sh) == n0 + 1 and sh[-1]['k'] == 'r'
+                if ok:
+                    q = [pg.evaluate('NAPKIN_DEBUG.toScreen(%f, %f)' % tuple(c)) for c in sh[-1]['p']]
+                    xs, ys = sorted([q[0]['x'], q[1]['x']]), sorted([q[0]['y'], q[1]['y']])
+                    ok = abs(xs[0] - pts[0][0]) < 4 and abs(xs[1] - pts[1][0]) < 4 and abs(ys[0] - pts[0][1]) < 4 and abs(ys[1] - pts[1][1]) < 4
+                check(ok, '%s: a rectangle drawn with %s lands under it (%s)' % (tag, 'a finger' if mob else 'the mouse', sh[-1:] if sh else sh))
+                pg.keyboard.press('Escape')
+            if shown(pg, '#tab_3d'): pg.click('#tab_3d'); pg.wait_for_timeout(200)
+            if shown(pg, '#tb3dMini'): pg.click('#tb3dMini'); pg.wait_for_timeout(120)
+            pg.click('#fit3d'); pg.wait_for_timeout(100)
+            check('Make it 3D first' in pg.evaluate('NAPKIN_DEBUG.status()'), '%s: Reset view in the 3D toolbar answers (no model yet): %s' % (tag, pg.evaluate('NAPKIN_DEBUG.status()')))
             if tag == 'desktop' or tag == 'phone':
                 shot(pg, 'panes_%s_2d' % tag)
             ctx.close()

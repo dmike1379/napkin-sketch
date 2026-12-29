@@ -154,7 +154,7 @@ POST = '''([code, m]) => window.__napkinFakeStore.client().ref('napkin/rooms/' +
 
 
 def menu(pg, btn, sel):
-    """Click an item in one of the bar's menus (File, View): open the menu first unless it is open already."""
+    """Click an item in a menu (File, Room, or a pane's own menu under its name): open the menu first unless it is open already."""
     if pg.evaluate('document.querySelector(%s).closest(".menu").hidden' % json.dumps(sel)):
         pg.click(btn)
     pg.click(sel)
@@ -276,7 +276,7 @@ try:
         pg.click('#freeze')
         check(wait_until(pg, '!!(window.__napkinRoom.frozen)', 10), 'Freeze and draw with a part hidden makes the still')
         if pg.evaluate('!!window.__napkinRoom.frozen'):
-            pg.click('#unfreeze'); wait_until(pg, '!window.__napkinRoom.frozen', 10)
+            menu(pg, '#left > .pipbar .pname', '#unfreeze'); wait_until(pg, '!window.__napkinRoom.frozen', 10)   # N-107: Close still is in the 2D menu
         pg.click('#pvlist li:nth-child(2) .pveye')
         L0 = pg.evaluate('NAPKIN_DEBUG.panes()')
         pg.evaluate("NAPKIN_DEBUG.paneOp('Float', '3d')")

@@ -460,7 +460,7 @@ button.pen.go { border: 3px solid #2f7de1; background: #dcebff; box-shadow: 0 0 
 #clearHold span { position: relative; z-index: 1; pointer-events: none; } #clearHold::before { content: ''; position: absolute; inset: 0; width: 0; background: #b3261e; }
 #clearHold.arm::before { width: 100%; transition: width .9s linear; } #clearHold.arm { color: #fff; }
 #pens button:disabled { opacity: .38; }
-#app.viewer #pens > :not(#unit), #app.viewer #tbx .dkbar, #app.viewer #topt { display: none; }
+#app.viewer #tbx .dkbar, #app.viewer #topt, #app.viewer #tbxMini { display: none; }   /* M-1 (N-107): without the pen the toolbar shows greyed (its buttons are disabled) */
 #left.tight .pen { width: 39px; height: 39px; } #left.tight #pens { gap: 6px; padding: 2px 4px 4px; }
 #left.tight .pen:has(.word) svg { width: 18px; height: 18px; } #left.tight .pen .word { font-size: 9px; line-height: 9px; }
 #left.tight #pens .pill { width: 84px; min-height: 34px; font-size: 14px; padding: 2px; } #left.tight .dkbar { height: 24px; }
@@ -575,7 +575,6 @@ body.kid #kidOld[hidden] { display: none; }
 /* the 2D toolbar (N-108): Reset view after Redo; the most-used strip is a lighter band of copies; Clear only in kid rooms (T-10) */
 #pens .mu { background: #e9f3ff; border-color: #7fb2ee; } #pens .mu.mulast { margin-right: 0; }
 body:not(.kid) #pens #clearHold { display: none; }
-#app.viewer #tbx, #app.viewer #tbxMini { display: none !important; }
 /* Clear sketch in the 2D menu (D-1): red, last, press and hold (it fills while held) */
 #menu2d #clear { position: relative; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
 #menu2d #clear span { position: relative; z-index: 1; pointer-events: none; } #menu2d #clear::before { content: ''; position: absolute; inset: 0; width: 0; background: #b3261e; }

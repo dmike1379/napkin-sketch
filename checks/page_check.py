@@ -96,7 +96,7 @@ BAR_JS = '''() => { const b = document.getElementById('bar'), st = document.getE
            iw: innerWidth, ih: innerHeight, rows: nrows(vis), rowsAll: nrows(all), h: Math.round(b.getBoundingClientRect().height), mainH: Math.round(m.height), mainB: m.bottom,
            head: Math.round(m.top - document.getElementById('app').getBoundingClientRect().top), statusIn: st.parentElement === b, statusW: Math.round(sr.width),
            minBtn: Math.round(Math.min(...vis.filter(e => e.tagName === 'BUTTON').map(e => e.getBoundingClientRect().height))),
-           ids: vis.map(e => e.id || e.className) }; }'''
+           ids: vis.flatMap(e => e.id === 'goWrap' ? [...e.children].filter(c => getComputedStyle(c).display !== 'none' && c.getBoundingClientRect().width > 0).map(c => c.id || c.className) : [e.id || e.className]) }; }'''   # Make it 3D and its thickness share one pill (N-107)
 
 
 def header_check(pg, tag, max_head, min_status=120, min_btn=40):
@@ -598,13 +598,14 @@ try:
         check(hit is None or hit['feature'] in ('f1', None), 'a parts model: a face of part 1 belongs to Extrude1 (%s)' % (hit and hit['feature']))
         pg.click('#fpclose')
 
-        log('4a3. view cube (bottom left of the 3D pane)')
+        log('4a3. view cube (Views, in the 3D toolbar under the 3D strip, N-107)')
         def cam(): return pg.evaluate('NAPKIN_DEBUG.camView()')
         def near3(a, b, tol=0.02):
             import math
             n = math.sqrt(sum(x * x for x in b)); return all(abs(x - y / n) < tol for x, y in zip(a, b))
         vb, rpb3 = pg.locator('#vbtn').bounding_box(), pg.locator('#right').bounding_box()
-        check(vb and vb['x'] - rpb3['x'] < 20 and rpb3['y'] + rpb3['height'] - (vb['y'] + vb['height']) < 20 and vb['width'] <= 64, 'view cube sits small in the bottom-left corner (%dx%d)' % (vb['width'], vb['height']))
+        tb3 = pg.locator('#tb3d').bounding_box()
+        check(vb and tb3 and vb['y'] >= tb3['y'] - 1 and vb['y'] + vb['height'] <= tb3['y'] + tb3['height'] + 1 and vb['y'] - rpb3['y'] < 110 and vb['height'] >= 40, 'Views sits in the 3D toolbar at the top of the 3D pane (%dx%d)' % (vb['width'], vb['height']))
         check(not overlap(vb, pg.locator('#note').bounding_box()) and (pg.is_hidden('#chat') or not overlap(vb, pg.locator('#chat').bounding_box())), 'it does not cover the note or the chat')
         tr = {a['n']: a for a in pg.evaluate('NAPKIN_DEBUG.triad()')}
         check(len(tr) == 3 and tr['Z']['y'] > 0.5, 'X/Y/Z triad drawn; Z points up on screen in the default view')
@@ -1147,7 +1148,7 @@ try:
         check(sh.get('rect', {}).get('x_mm') == 30 and sh['rect']['y_mm'] == 25 and sh['rect']['w_mm'] == 45 and sh['rect']['h_mm'] == 20, 'the request lists the rectangle exactly in mm: %s' % sh.get('rect'))
         check(sh.get('circle', {}).get('cx_mm') == 100 and sh['circle']['d_mm'] == 20 and j.get('unit') == 'mm' and len(j['raw_spec']['parts']) >= 1, 'and the circle (d 20 mm), the unit, a raw spec from the closed shapes')
         # in | mm: lengths typed and shown in the unit; holes stay metric
-        pg.click('#unit')
+        mclick(pg, '#unit')
         check(pg.evaluate('NAPKIN_DEBUG.unit()') == 'in' and pg.evaluate('localStorage.getItem("napkin_unit")') == 'in' and pg.text_content('#unit .on') == 'in', 'in | mm: inches on (remembered on this device)')
         T = [d['text'] for d in pg.evaluate('NAPKIN_DEBUG.dims()')]
         check(T == ['1.772"', '\u00d80.787"'] and pg.text_content('#depthUnit') == 'in' and abs(float(pg.input_value('#depth')) - 6 / 25.4) < 0.001,
@@ -1181,14 +1182,14 @@ try:
         check(wait_until(pg, 'window.__napkinFakeStore.get("napkin/rooms/%s/reqn") === %d' % (code, n0 + 3), 5), 'Apply in inches sends an edit')
         e = lastreq()['j']
         check(e['changes']['radius'] == {'old': 2, 'new': 2.54, 'entered': {'value': 0.1, 'unit': 'in'}} and e['unit'] == 'in', 'the edit: radius 2 -> 2.54 mm, entered 0.1 in (%s)' % e['changes'])
-        pg.click('#unit')
+        mclick(pg, '#unit')
         fr = {f['key']: f for f in pg.evaluate('NAPKIN_DEBUG.prop().fields')}
         check(fr['radius']['value'] == '2.54' and fr['radius']['unit'] == 'mm' and pg.evaluate('NAPKIN_DEBUG.dims()[2].text') == '50.8', 'back to mm: the panel value being changed and the 2" dim convert (2.54 mm, 50.8)')
-        pg.click('#unit')
+        mclick(pg, '#unit')
         pg.locator('#ftlist li', has_text='Hole').first.click()
         hf = [f['unit'] for f in pg.evaluate('NAPKIN_DEBUG.prop().fields') if f['key'] in ('dia', 'depth')]
         check(hf and all(u == 'mm' for u in hf), 'a hole feature keeps mm in inch mode (%s)' % hf)
-        pg.click('#fpclose'); pg.click('#unit')
+        pg.click('#fpclose'); mclick(pg, '#unit')
         check(pg.evaluate('NAPKIN_DEBUG.unit()') == 'mm', 'back to mm')
         mclick(pg, '#startOver'); pg.click('#cyes')
         check(wait_until(pg, '!window.__remote.shapeList().length && !window.__remote.dimList().length', 5), 'Start over removes the shapes for everyone')
@@ -1353,8 +1354,8 @@ try:
         log('5. pass the pen')
         pg.click('#penChip'); pg.click('#plist button:has-text("Remote Two")')
         check(pg.evaluate('window.__remote.canDraw()') and pg.text_content('#penChip') == 'Pen: Remote Two \u00b7 2 here', 'pen passed by name')
-        check(pg.is_hidden('#black') and pg.is_hidden('#go') and pg.is_hidden('#clear') and pg.is_hidden('#depth'), 'tools are hidden without the pen')
-        check(pg.is_hidden('#shRect') and pg.is_hidden('#hand') and pg.is_hidden('#undo') and pg.is_hidden('#redo') and pg.is_visible('#unit'), 'viewer: the pen section shows only in | mm')
+        check(pg.is_disabled('#black') and pg.is_hidden('#go') and pg.is_hidden('#clear') and pg.is_hidden('#depth'), 'without the pen: the tools are greyed, Make it 3D and Clear are gone (M-1)')
+        check(pg.is_visible('#shRect') and pg.is_disabled('#shRect') and pg.is_disabled('#hand') and pg.is_disabled('#undo') and pg.is_disabled('#redo') and pg.is_enabled('#fit'), 'viewer: the 2D toolbar shows greyed; Reset view still works (M-1)')
         pg.click('#moreBtn')
         check(pg.is_visible('#leave') and pg.is_hidden('#clear') and pg.is_hidden('#startOver'), 'viewer: the room menu has Leave only')
         pg.click('#fileBtn')
@@ -1412,7 +1413,7 @@ try:
         wait_until(pg, '!document.getElementById("asks").hidden', 5)
         pg.click('#asks button.pass')
         check(pg.evaluate('window.__remote.canDraw()') and pg.is_hidden('#asks') and not pg.evaluate('window.__napkinFakeStore.get("napkin/rooms/%s/rq")' % code), 'Pass pen: the requester has the pen; notice and requests cleared')
-        check(pg.is_hidden('#black') and pg.is_visible('#reqPen'), 'after passing, the bar collapses to the viewer controls')
+        check(pg.is_disabled('#black') and pg.is_visible('#reqPen'), 'after passing, the tools grey out and the bar shows the viewer controls')
         pg.evaluate('window.__remote.passPen("%s")' % me_id)
         check(pg.is_enabled('#black') and pg.text_content('#penChip').startswith('Pen: you'), 'pen came back')
         nd = len(dialogs)
@@ -1704,7 +1705,7 @@ try:
         pp.tap('#vbtn'); pp.tap('#vmenu button[data-view="top"]')
         check(wait_until(pp, '!NAPKIN_DEBUG.camView().moving && NAPKIN_DEBUG.camView().dir[2] > 0.99', 3), 'phone: tap the cube, tap Top: the view turns (touch)')
         vbp, rbp = pp.locator('#vbtn').bounding_box(), pp.locator('#right').bounding_box()
-        check(vbp['x'] - rbp['x'] < 20 and not overlap(vbp, pp.locator('#chat').bounding_box()), 'phone: the cube sits bottom-left, clear of the chat')
+        check(vbp['y'] - rbp['y'] < 110 and not overlap(vbp, pp.locator('#chat').bounding_box()), 'phone: Views sits in the 3D toolbar at the top, clear of the chat')
         shot(pp, 'phone_4_viewcube')
         L0p = pp.evaluate('NAPKIN_DEBUG.panes()')
         pp.evaluate("NAPKIN_DEBUG.paneLayout({one: '2d', fl: {'3d': true}})")
@@ -1837,7 +1838,7 @@ try:
         check(pf['room'] == c1 and pf['pip'].startswith('0,L') and len(pf['cam'].split(',')) == 6 and isinstance(pf['split'], (int, float)) and pf['kb'] and isinstance(pf['chat'], bool),
               'prefs: last room, camera, divider, keyboard, chat fold; the old picture in picture is always off (the panes stay on this device) (%s)' % pf)
         check(up.evaluate('NAPKIN.prefsOk(window.__napkinFakeStore.get("napkin/people/u_pat_lee/prefs"))'), 'every pref fits the live database rule (key letters/digits/_, number, true/false or text <= 200)')
-        up.click('#unit'); up.evaluate('NAPKIN_DEBUG.flushPrefs()')
+        mclick(up, '#unit'); up.evaluate('NAPKIN_DEBUG.flushPrefs()')
         check(wait_until(up, '(window.__napkinFakeStore.get("napkin/people/u_pat_lee/prefs") || {}).unit === "in"', 5), 'the in | mm toggle is saved to my account (unit "in")')
         lay0 = up.evaluate('NAPKIN_DEBUG.panes()')
         mclick(up, '#leave')
@@ -1880,7 +1881,7 @@ try:
         check(wait_until(up, R + ' && %s.code === "%s" && !document.getElementById("app").hidden' % (R, c1), 15), 'then straight into that room')
         up.goto(BASE + 'index.html?fake=1&fakekeep=1&room=' + c1.lower(), wait_until='load')
         check(wait_until(up, R + ' && %s.code === "%s" && !document.getElementById("app").hidden' % (R, c1), 15), 'already signed in: a ?room= link goes straight into the room')
-        up.click('#unit'); mclick(up, '#leave')
+        mclick(up, '#unit'); mclick(up, '#leave')
         check('room=' not in up.url and up.is_visible('#newBtn'), 'Leave: back to the start page, the link is used up')
         up.click('#soBtn'); wait_until(up, HID('home'), 5)
         sign_in(up, 'Lee Other')

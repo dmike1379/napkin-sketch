@@ -181,9 +181,8 @@ def clear_room(d):
     """room for the drawing: the toolbox folded, the windows folded to tabs at the bottom right, a set zoom"""
     ev = d.ev; ev("NAPKIN_DEBUG.tb().setLayout('mm', true)")
     if not ev('document.getElementById("tbx").hidden'): d.tap_el('#tbxMin')
-    for k in ('left', 'right', 'chatpane'):
-        if ev('(k => { const e = document.getElementById(k); return e.classList.contains("win") && e.style.display !== "none"; })("%s")' % k): d.tap_el('#%s .pipmin' % k)
-    ev("(() => { const l = NAPKIN_DEBUG.layout(); ['3d','chat'].forEach((k, i) => { l.win[k].e = 'r'; l.win[k].at = 0.7 + 0.3 * i; }); })()"); d.g.set_viewport_size({'width': d.w, 'height': d.h - 1}); d.g.wait_for_timeout(60); d.g.set_viewport_size({'width': d.w, 'height': d.h}); d.g.wait_for_timeout(80)
+    ev("NAPKIN_DEBUG.paneLayout({one: '2d'})"); ev("NAPKIN_DEBUG.paneTab('3d', 'r', 0.7)"); ev("NAPKIN_DEBUG.paneTab('chat', 'r', 1)")   # N-107: 2D fills, the other two wait as tabs low on the right
+    d.g.set_viewport_size({'width': d.w, 'height': d.h - 1}); d.g.wait_for_timeout(60); d.g.set_viewport_size({'width': d.w, 'height': d.h}); d.g.wait_for_timeout(80)
     if d.h < 460: ev("NAPKIN_DEBUG.setView && NAPKIN_DEBUG.setView(0.95, 60, 10)")
     else: ev("NAPKIN_DEBUG.setView(1.6, 40, 40)")
 
@@ -240,7 +239,8 @@ def ui(d):
     def grip(tx, ty, s='#tbxGrip'):
         r = g.locator(s).bounding_box(); d.press(r['x'] + r['width'] / 2, r['y'] + r['height'] / 2, tx, ty, steps=8); g.wait_for_timeout(60)
     L = g.locator('#left').bounding_box(); cx, cy = L['x'] + L['width'] / 2, L['y'] + L['height'] / 2
-    grip(L['x'] + 4, cy); tb = g.locator('#tbx').bounding_box(); d.check(e()['e'] == 'l' and tb['x'] <= L['x'] + 1, 'the toolbox docks left'); d.shot('5_dock_left')
+    tabs = ev("Math.max(0, ...[...document.querySelectorAll('.wtab')].filter(t => t.offsetWidth && t.dataset.e === 'l').map(t => t.getBoundingClientRect().right))")   # N-107: beside the dock tabs on that edge
+    grip(L['x'] + 4, cy); tb = g.locator('#tbx').bounding_box(); d.check(e()['e'] == 'l' and tb['x'] <= max(L['x'], tabs) + 1, 'the toolbox docks left (beside any dock tabs there, x %d)' % tb['x']); d.shot('5_dock_left')
     grip(cx, L['y'] + 3); tb = g.locator('#tbx').bounding_box(); d.check(e()['e'] == 't' and tb['width'] > tb['height'], 'docks along the top, as a strip'); d.shot('6_dock_top')
     grip(cx, L['y'] + L['height'] - 3); d.check(e()['e'] == 'b', 'docks along the bottom')
     grip(cx - 40, cy - 60 if d.h > 460 else cy - 75); d.check(e()['e'] == '', 'floats'); d.shot('7_float')
@@ -412,7 +412,8 @@ def boxes(d):
     d.check(has('#sbox [data-addt="slot"]') and not has('#sbox [data-addt="shLine"]') and ev("document.querySelectorAll('#sbox [data-t]').length") >= 44,
             'N-98: All tools shows a + on a tool not in your toolbox (Slot), none on one that is (Line)')
     d.shot('31_all_tools_plus'); d.tap_el('#sbox [data-addt="slot"]')
-    d.check(dock() == a0 + ['slot'] and g.is_visible('#sbox') and not has('#sbox [data-addt="slot"]') and 'toolbox' in ev('NAPKIN_DEBUG.status()'), 'N-98: one tap on + puts Slot at the end of the toolbox; All tools stays open')
+    mine = lambda L: [t for t in L if t != 'hand']          # Hand keeps its fixed spot after your tools (N-108)
+    d.check(mine(dock()) == mine(a0) + ['slot'] and dock()[-1:] == a0[-1:] and g.is_visible('#sbox') and not has('#sbox [data-addt="slot"]') and 'toolbox' in ev('NAPKIN_DEBUG.status()'), 'N-98: one tap on + puts Slot at the end of the toolbox; All tools stays open')
     d.tap_el('#sbox [data-t="slot"]'); d.check(ev('NAPKIN_DEBUG.tool()') == 'slot' and g.is_hidden('#sbox'), 'N-98: the tool itself still picks it')
     d.box(); d.tap_el('#sEdit'); badge = lambda t: ev("t => document.querySelector('[data-add=\"' + t + '\"] .ebadge').textContent", t)
     d.check(badge('slot') == '\u2713' and badge('polygon') == '+', 'N-98: in Your toolbox the list marks what is in it (check) and what can go in (+)')

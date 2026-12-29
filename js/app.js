@@ -3022,6 +3022,7 @@ function markNew(k) {
 const paneDesc = () => { const L = PL(); return L.full ? 'full ' + L.full : N.paneHalves(L) ? L.a + ' | ' + L.b : L.one; };   // for the watch-me log
 // ---------- the strip: grip, minimize, Full screen, a swipe across it ----------
 let swipedAt = 0; const swipedLately = () => performance.now() - swipedAt < 400;
+addEventListener('pointerdown', () => { swipedAt = 0; }, true);   // a new press is a new gesture: only the tap a swipe ends with is swallowed
 const paneDrop = $('paneDrop');
 function dropHint(side) {
   if (!paneDrop) return;
@@ -3167,7 +3168,8 @@ tb = N.makeToolbox({ numPad: o => openOptEdit(o), numPadDone: () => { if (optEdi
   addLayer: () => { if (!room || !room.canDraw()) return; let L = 1; while (layers().some(y => y.L === L)) L++; room.addShape({ k: 'Y', p: [], L, nm: 'Layer ' + L }); curLayer = L; tb.options(true); },
   placeLayers: () => lwinPlace(), history: () => histList_(room.code), restore: h => { if (room && room.canDraw()) { room.restore(h.data, 'Restore'); status('Restored. Undo goes back to how it was.'); } }, thumb: histThumb,
   holdButton, clear: () => { if (!room || !room.canDraw()) return; draft.cancel(); wipeDo('clear'); } });
-function refreshPenButtons() { const mine = !!(room && room.canDraw()); for (const b of document.querySelectorAll('#pens [data-t], #pens [data-mu]')) { b.disabled = !mine; b.hidden = !toolAllowed(b.dataset.t || b.dataset.mu); } }
+// M-1: without the pen every tool shows greyed (disabled), never hidden; Reset view stays (it only changes this device's view)
+function refreshPenButtons() { const mine = !!(room && room.canDraw()); for (const b of document.querySelectorAll('#pens [data-t], #pens [data-mu]')) { b.disabled = !mine; b.hidden = !toolAllowed(b.dataset.t || b.dataset.mu); } for (const id of ['snap', 'boxBtn']) if ($(id)) $(id).disabled = !mine; }
 $('edgesBtn').onclick = () => { setEdges(!edgesOn); savePrefsSoon(); status(edgesOn ? 'Edge lines on: dark lines where faces meet.' : 'Edge lines off.'); };
 setEdges(edgesOn);
 $('sectBtn').onclick = () => { setSection(!sect.on); if (sect.on) status('Section view on: cut across ' + sect.axis.toUpperCase() + '. Slide to move the cut, Flip for the other half, X to stop.'); else if (model.children.length) status('Section view off: the whole model again.'); };
@@ -3308,7 +3310,7 @@ window.NAPKIN_DEBUG = {
   prefs: () => viewNow(), flushPrefs: () => flushPrefs(), pendingCam: () => pendingCam,
   pip: () => ({ box: null, pad: [pad.width, pad.height], dpr: devicePixelRatio || 1,
     view: [renderer.domElement.clientWidth, renderer.domElement.clientHeight], aspect: cam.aspect }), mode: () => (erasing ? 'erase' : typing ? 'type' : moving ? 'move' : dimming ? 'dim' : holing ? 'hole' : /^sh/.test(drafting || '') ? 'shape' : drafting ? 'draft' : handing ? 'hand' : 'draw'),
-  shapes: () => shapes().filter(N.isDrawn).map(x => ({ id: x.id, k: x.k, p: x.p.map(q => q.slice()), c: x.c })), shapeKind: () => ({ shLine: 'l', shRect: 'r', shCircle: 'c' })[drafting] || null, tool: () => toolNow(), picked: () => draft.picked(), points: () => draft.points(), tb: () => tb, opts: () => opts, stage: () => lay.three ? (PL().full || PL().one || null) : null, panes: () => lay.three ? JSON.parse(JSON.stringify(PL())) : null, paneOp: (op, ...a) => { setL(N['pane' + op](PL(), ...a)); return JSON.parse(JSON.stringify(PL())); }, paneUse: () => paneUse, paneLayout: L => { if (lay.three) setL(L); }, curLayer: () => curLayer, layerList: () => layers(), history: () => histList_(room.code), marks: () => draft.marks(), full: () => shapes(), pay: () => N.shapesPayload(payShapes(), unit, layerName), snap: () => snapOn, unit: () => unit,
+  shapes: () => shapes().filter(N.isDrawn).map(x => ({ id: x.id, k: x.k, p: x.p.map(q => q.slice()), c: x.c })), shapeKind: () => ({ shLine: 'l', shRect: 'r', shCircle: 'c' })[drafting] || null, tool: () => toolNow(), picked: () => draft.picked(), points: () => draft.points(), tb: () => tb, opts: () => opts, stage: () => lay.three ? (PL().full || PL().one || null) : null, panes: () => lay.three ? JSON.parse(JSON.stringify(PL())) : null, paneOp: (op, ...a) => { setL(N['pane' + op](PL(), ...a)); return JSON.parse(JSON.stringify(PL())); }, paneUse: () => paneUse, paneLayout: L => { if (lay.three) setL(L); }, paneTab: (k, e, at) => { const w = winState(k); w.e = e; w.at = at; paneApply(); }, curLayer: () => curLayer, layerList: () => layers(), history: () => histList_(room.code), marks: () => draft.marks(), full: () => shapes(), pay: () => N.shapesPayload(payShapes(), unit, layerName), snap: () => snapOn, unit: () => unit,
   shapesPayload: () => N.shapesPayload(shapes(), unit), pens: () => [...document.querySelectorAll('#pens button')].filter(b => b.classList.contains('go')).map(b => b.id),
   holes: () => holes().map(h => ({ id: h.id, k: h.k, s: h.s, f: h.f, d: h.d, x: h.x, y: h.y, g: h.g })), callouts: () => N.holeCallouts(holes()).map(c => c.text),
   holeSet: () => Object.assign({ edit: holeEdit, depthKeys: holeDepth }, holeSet), labelEdit: () => labelEdit && Object.assign({ text: typed }, labelEdit),
