@@ -83,8 +83,9 @@ def start(ctx, who, tap=False):
 
 
 def menu(pg, sel, tap=False):
-    """the View menu item sel: open the menu first"""
-    if pg.evaluate('document.querySelector(%s).closest(".menu").hidden' % json.dumps(sel)): (pg.tap if tap else pg.click)('#viewBtn')
+    """a 3D tool sel (N-107: in the 3D toolbar; a menu item: its menu first)"""
+    m = pg.evaluate('(() => { const e = document.querySelector(%s), m = e && e.closest(".menu"); return m && m.hidden ? m.id : ""; })()' % json.dumps(sel))
+    if m: (pg.tap if tap else pg.click)('[data-menu="%s"]' % m)
     (pg.tap if tap else pg.click)(sel)
 
 

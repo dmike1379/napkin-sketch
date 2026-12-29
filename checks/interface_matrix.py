@@ -1,24 +1,23 @@
 """Napkin Sketch - interface matrix (N-106 Move parts, N-109 watch-me, undo and bring back): every window, in every layout,
 on a phone and a tablet, does the common-sense thing.
 Who runs it: by hand or with the other checks, from v2:
-    python checks/interface_matrix.py [--panes 3d,2d,chat,pip] [--screens phone_p,phone_l,tab_l] [--base URL] [--shots DIR]
+    python checks/interface_matrix.py [--panes 3d,2d,chat,half] [--screens phone_p,phone_l,tab_l] [--base URL] [--shots DIR]
   --base URL: run against another address (e.g. the live site); it still only uses ?fake=1, the in-memory test database.
 Served locally with the in-memory test database (?fake=1); every request to the real database is stopped and counted (must be 0).
 
 The matrix: 4 starting panes x 3 screens = 12 runs, all with a finger (touch events, no mouse).
-  panes:   3d   3 panels, the 3D view fills the page        2d   3 panels, the sketch fills the page
-           chat 3 panels, the chat fills the page            pip  picture in picture: the sketch big, the 3D view small
+  panes:   3d   the 3D pane fills the page                   2d   the sketch fills the page
+           chat the chat fills the page                     half 2D and 3D in halves (N-107; top and bottom when tall)
   screens: phone_p 390 x 844 (phone, portrait)   phone_l 844 x 390 (phone, landscape)   tab_l 1280 x 800 (Galaxy Tab A9+)
 Every run takes the same steps from its pane; the common-sense result expected is printed with each step (EXPECT) and each
 PASS/FAIL line says what was seen. Steps:
    1. Claude posts a 3-part model (Base, Brush slid in, Cap).      EXPECT it loads; the Parts list has 3 rows.
-   2. Go to the 3D view the way this pane does it (3D tab; Swap in picture in picture).
-      pip only, before Swap: Move parts on while the 3D view is small.   EXPECT no move bar, a tap selects nothing, the status says Swap.
+   2. Go to the 3D view the way this pane does it (its tab in the dock; in halves it is already there).
    3. Open a file from this device (N-103: a 2-part GLB).          EXPECT it shows instead, "Your file", 2 parts, only here.
       On the file: Move parts on, pick Left, +, Send.              EXPECT it moves here; Send says a file from this device cannot
                                                                    be sent, no request. Then Claude posts again: EXPECT Claude's
                                                                    model is back (3 parts) and replaces the file.
-   4. Move parts on (View menu).                                   EXPECT the move bar, nothing picked yet, no handles.
+   4. Move parts on (3D toolbar).                                   EXPECT the move bar, nothing picked yet, no handles.
    5. Tap Brush slid in.                                           EXPECT it is picked: its name in the bar, the handles on it.
    6. Drag its X arrow.                                            EXPECT it slides along X only, a whole number of mm.
    7. Step 2 mm, axis Y, + twice.                                  EXPECT exactly Y +4 mm more; X unchanged.
@@ -29,7 +28,7 @@ PASS/FAIL line says what was seen. Steps:
       second finger lands mid-drag.                                       not jump.
   10. Put this part back.                                          EXPECT exactly where it started (same matrix), nothing moved.
   11. Move Brush (+ along X), pick Cap from the Parts list, + Y.   EXPECT the list picks (does not isolate); 2 parts moved.
-  12. Section on (View menu), then nudge Brush.                    EXPECT the cut is on; Brush's gray cut face moves with it.
+  12. Section on (3D toolbar), then nudge Brush.                    EXPECT the cut is on; Brush's gray cut face moves with it.
   13. Switch to this run's pane and back to the 3D view.           EXPECT both moves kept, the cut still on, Brush still picked.
   14. Section off.                                                 EXPECT the cut is off; the moves are kept.
   15. Turn the device (portrait <-> landscape), and back.          EXPECT moves kept, the bar on screen inside the 3D pane,
@@ -48,9 +47,9 @@ PASS/FAIL line says what was seen. Steps:
                                                                    request goes out; when Claude's PC posts it, the model is back
                                                                    (and this device's moves with it). The chat stays cleared.
   21. (N-109) Start over, then "Bring back Claude's last model".   EXPECT a request; the model comes back, the sketch stays blank.
-  22. (N-109) Reset zoom (View) looks and sits apart from Clear / Start over (room menu, red, fenced off at the bottom).
+  22. (N-109, N-107) Reset view (2D toolbar) sits apart from Clear (2D menu) and Start over (room menu), each red, fenced off at the bottom.
   23. (N-109) Record my taps (room menu; this run's account owns the room): yes, then open and back out of the View
-      menu, switch panes, tap Section view twice, type in the chat box, Stop, Send.   EXPECT the badge says Recording,
+      3D menu, switch panes, tap Section view twice, type in the chat box, Stop, Send.   EXPECT the badge says Recording,
       then Recorded; one request (ask, sub watch, no chat line, no "Claude is building"): the button names, the menu
       opened and backed out of, the pane switches; no sketch and no typed text anywhere in it.
 Steps 19-22 run only when the page has N-109 (NAPKIN_DEBUG.wipe); otherwise they print SKIP.
@@ -67,14 +66,14 @@ sys.path.insert(0, ROOT)
 import cad_kit
 fails, passes, LIVE_HITS = [], [0], []
 arg = lambda k, d: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
-PANES = [x for x in arg('--panes', '3d,2d,chat,pip').split(',') if x in ('3d', '2d', 'chat', 'pip')]   # --panes none: only R
+PANES = [x for x in arg('--panes', '3d,2d,chat,half').split(',') if x in ('3d', '2d', 'chat', 'half')]   # --panes none: only R
 SCREENS = {'phone_p': (390, 844), 'phone_l': (844, 390), 'tab_l': (1280, 800)}
 RUN_SCREENS = arg('--screens', ','.join(SCREENS)).split(',')
 BASE = arg('--base', None)
 SHOTS = arg('--shots', None)
-MENU_OF = {'moveBtn': 'viewBtn', 'sectBtn': 'viewBtn', 'layout': 'viewBtn', 'swap': 'viewBtn', 'fit': 'viewBtn', 'three': 'viewBtn', 'fit3d': 'viewBtn',
-           'clear': 'moreBtn', 'startOver': 'moreBtn', 'leave': 'moreBtn', 'bringBack': 'moreBtn', 'watchBtn': 'moreBtn', 'histBtn2': 'moreBtn',
-           'openModel': 'fileBtn', 'stl': 'fileBtn'}
+M2D, M3D = '#left > .pipbar .pname', '#right > .pipbar .pname'      # N-107: a pane's name opens its menu
+MENU_OF = {'clear': M2D, 'unit': M2D, 'layersBtn': M2D, 'edgesBtn': M3D, 'bringBack': M3D,
+           'startOver': '#moreBtn', 'leave': '#moreBtn', 'watchBtn': '#moreBtn', 'histBtn2': '#moreBtn', 'open': '#fileBtn', 'stl': '#fileBtn'}
 
 
 def log(m): print(m, flush=True)
@@ -116,8 +115,7 @@ for spec, out in (('Base=%s:#1f4fd8,Brush slid in=%s:#ffffff,Cap=%s:#e2463c' % (
 DOG = {'name': 'Dog dispenser', 'note': 'three parts', 'units': 'mm', 'mesh': {'format': 'glb', 'data': base64.b64encode(open(P('dog.glb'), 'rb').read()).decode()}}
 DOG2 = dict(DOG, mesh={'format': 'glb', 'data': base64.b64encode(open(P('dog2.glb'), 'rb').read()).decode()})   # same name, same parts, Brush rebuilt
 POST = '''([code, m]) => window.__napkinFakeStore.client().ref('napkin/rooms/' + code).update({wait: null, model: Object.assign({}, m, {posted_at: Date.now()})})'''
-LAYOUT = {'3d': {'three': True, 'stage': '3d'}, '2d': {'three': True, 'stage': '2d'}, 'chat': {'three': True, 'stage': 'chat'},
-          'pip': {'three': False, 'pip': True, 'big': 'left'}}
+LAYOUT = {'3d': {'one': '3d'}, '2d': {'one': '2d'}, 'chat': {'one': 'chat'}, 'half': {'a': '2d', 'b': '3d', 'sw': 'b'}}   # napkin_panes, both turns
 
 
 class Run:
@@ -127,7 +125,7 @@ class Run:
         self.problems = []
         self.ctx = br.new_context(viewport={'width': self.w, 'height': self.h}, has_touch=True, is_mobile=True, device_scale_factor=1, accept_downloads=True)
         self.ctx.add_init_script("try { if (window.SpeechSynthesis) SpeechSynthesis.prototype.speak = function (u) { setTimeout(() => { u.onend && u.onend(); }, 5); }; } catch (e) {}")
-        self.ctx.add_init_script("try { if (!localStorage.getItem('napkin_layout')) localStorage.setItem('napkin_layout', %s); } catch (e) {}" % json.dumps(json.dumps(LAYOUT[pane])))
+        self.ctx.add_init_script("try { if (!localStorage.getItem('napkin_panes')) localStorage.setItem('napkin_panes', %s); } catch (e) {}" % json.dumps(json.dumps({'land': LAYOUT[pane], 'port': LAYOUT[pane]})))
         self.ctx.add_init_script("try { const d = sessionStorage.getItem('napkin_matrix_seed'); if (d !== null) { sessionStorage.setItem('napkin_fake_data', d); sessionStorage.removeItem('napkin_matrix_seed'); } } catch (e) {}")
         self.ctx.route(re.compile(r'firebaseio\.com|firebasedatabase\.app'), lambda route: (LIVE_HITS.append(route.request.url[:80]), route.abort()))
         self.code = None
@@ -178,7 +176,12 @@ class Run:
     def tap(self, sel):
         btn = MENU_OF.get(sel.lstrip('#'))
         if btn and self.ev('document.querySelector(%s).closest(".menu").hidden' % json.dumps(sel)):
-            self.tap_one('#' + btn); self.frame(2)
+            self.tap_one(btn); self.frame(2)
+        if self.ev('(s) => { const e = document.querySelector(s), t = document.getElementById("tb3d"); return !!(e && t && t.contains(e) && t.hidden); }', sel):
+            self.tap_one('#tb3dMini'); self.frame(2)        # the 3D toolbar folded (by hand, or by itself in a small pane)
+        if sel == '#clear':                                  # press and hold (N-107: no question; Undo brings it back)
+            at = self.ev('() => { const r = document.getElementById("clear").getBoundingClientRect(); return [r.left + 20, r.top + r.height / 2]; }')
+            self.finger('touchStart', [tuple(at)]); self.pg.wait_for_timeout(1100); self.finger('touchEnd', []); self.frame(3); return
         self.tap_one(sel); self.frame()
 
     def tap_one(self, sel, timeout=20):
@@ -213,19 +216,16 @@ class Run:
     def big3d(self):      # is the 3D view the big one (where parts can be picked)?
         return self.ev('!document.getElementById("right").classList.contains("small") && document.getElementById("right").offsetWidth > 0')
 
-    def go3d(self):
-        if self.pane == 'pip':
-            if not self.big3d(): self.tap('#swap')
-        else:
-            self.tap('#stagebar [data-st="3d"]')
+    def go3d(self):       # its tab in the dock brings the 3D pane back where it was
+        if not self.big3d(): self.tap('#tab_3d')
         return wait_until(self.pg, '!document.getElementById("right").classList.contains("small") && document.getElementById("right").offsetWidth > 100', 6)
 
-    def go_pane(self):    # to this run's own pane (for 3d: away to the sketch first)
-        if self.pane == 'pip':
-            if self.big3d(): self.tap('#swap')
-            return wait_until(self.pg, 'document.getElementById("right").classList.contains("small")', 6)
+    def go_pane(self):    # to this run's own pane (for 3d: away to the sketch first; for half: the 3D half switched to Chat)
+        if self.pane == 'half':
+            self.tap('#right .pswitch [data-pane="chat"]')
+            return wait_until(self.pg, 'NAPKIN_DEBUG.panes().b === "chat" && !document.getElementById("right").offsetWidth', 6)
         st = '2d' if self.pane == '3d' else self.pane
-        self.tap('#stagebar [data-st="%s"]' % st)
+        self.tap('#tab_' + st)
         return wait_until(self.pg, 'NAPKIN_DEBUG.stage() === %s' % json.dumps(st), 6)
 
     def part_at(self, name):
@@ -263,22 +263,14 @@ class Run:
         self.step(1, 'Claude posts a 3-part model', 'it loads; the Parts list has 3 rows')
         self.check(self.post_dog(), "Claude's model loaded with 3 parts: %s" % [r['name'] for r in (self.ev('NAPKIN_DEBUG.parts()') or {}).get('rows', [])])
 
-        if self.pane == 'pip':
-            self.step('2p', 'Move parts on while the 3D view is the small window', 'no move bar, a tap selects nothing, the status says to make it big (Swap)')
-            self.tap('#moveBtn')
-            st = self.mv(); x, y = self.part_at(BRUSH)
-            self.check(st['on'] and not pg.is_visible('#mvbar') and 'Swap' in self.ev('NAPKIN_DEBUG.status()'), 'Move parts on, the bar hidden in the small window, the status says Swap: "%s"' % self.ev('NAPKIN_DEBUG.status()'))
-            self.tap_at(x, y)
-            self.check(self.mv()['sel'] == -1, 'a tap on the small window picks nothing')
-            self.tap('#moveBtn'); self.check(not self.mv()['on'], 'Move parts off again')
-        self.step(2, 'go to the 3D view (%s)' % ('Swap' if self.pane == 'pip' else 'the 3D tab'), 'the 3D view is big')
+        self.step(2, 'go to the 3D view (%s)' % ('already in its half' if self.pane == 'half' else 'the 3D tab'), 'the 3D view is big')
         self.check(self.go3d(), 'the 3D view is the big one')
 
         self.step(3, 'open a 2-part GLB from this device, then Claude posts again', 'the file shows instead (2 parts, "Your file"); then Claude\'s model replaces it')
         try:
             self.tap_one('#fileBtn'); self.frame(2)
             with pg.expect_file_chooser() as fc:
-                self.tap_one('#openModel')
+                self.tap_one('#open')
             fc.value.set_files(P('file.glb'))
             ok = wait_until(pg, 'NAPKIN_DEBUG.opened().state === "done"', 30)
             rows = (self.ev('NAPKIN_DEBUG.parts()') or {}).get('rows', [])
@@ -301,7 +293,7 @@ class Run:
             self.tap('#mvdone')
         self.check(self.post_dog(), "Claude's model again replaces the file (3 parts)")
 
-        self.step(4, 'Move parts on (View menu)', 'the move bar shows, nothing picked, no handles')
+        self.step(4, 'Move parts on (3D toolbar)', 'the move bar shows, nothing picked, no handles')
         self.tap('#moveBtn'); st = self.mv()
         self.check(st['on'] and st['sel'] == -1 and not st['gizmo'] and pg.is_visible('#mvbar') and self.ev('document.getElementById("moveBtn").getAttribute("aria-pressed")') == 'true',
                    'on: bar shown, nothing picked, View menu says on')
@@ -402,7 +394,7 @@ class Run:
         st = self.mv(); m = {x['name']: x['d'] for x in st['moved']}
         self.check(m.get(BRUSH) == [6, 0, 0] and m.get(CAP) == [0, 2, 0] and st['selName'] == BRUSH, 'Brush X +6, Cap Y +2, Brush picked: %s' % m)
 
-        self.step(12, 'Section on (View menu), then nudge Brush', "the cut is on; Brush's gray cut face moves with it")
+        self.step(12, 'Section on (3D toolbar), then nudge Brush', "the cut is on; Brush's gray cut face moves with it")
         self.tap('#sectBtn'); s = self.ev('NAPKIN_DEBUG.section()')
         self.check(s['on'] and s['bar'] and pg.is_visible('#mvbar'), 'the cut is on, the move bar still there')
         self.tap('#mvbar [data-mvaxis="x"]'); self.tap('#mvplus')
@@ -495,7 +487,7 @@ class Run:
         moved = self.mv()['moved']
 
         self.step(19, 'Clear the sketch, then Undo in the notice', 'gone for everyone, then back (same lines)')
-        self.tap('#clear'); self.check(pg.is_visible('#confirm'), 'Clear asks first'); self.tap_one('#cyes'); self.frame(4)
+        self.tap('#clear'); self.check(not pg.is_visible('#confirm'), 'Clear (2D menu, held) asks nothing'); self.frame(4)
         w = self.ev('NAPKIN_DEBUG.wipe()')
         self.check(lines() == 0 and w['shown'] and w['kind'] == 'clear' and w['left'] >= 30, 'cleared; the notice offers Undo for %s s' % w.get('left'))
         self.tap('#wipeUndo'); ok = wait_until(pg, '%s.strokeList("s").length >= 2' % room, 6)
@@ -532,15 +524,12 @@ class Run:
         self.tap_one('#moreBtn'); self.frame(2)
         self.check(not pg.is_visible('#bringBack'), 'with a model on screen the menu has no Bring back'); self.tap_one('#moreBtn'); self.frame(2)
 
-        self.step(22, 'Reset zoom vs Clear / Start over', 'Reset in the View menu; Clear and Start over red, in their own fenced group at the bottom of the room menu')
-        self.tap_one('#moreBtn'); self.frame(2)
-        info = self.ev('''() => { const c = document.getElementById('clear'), s = document.getElementById('startOver'), g = c.closest('.danger'), m = document.getElementById('moreMenu');
-          const items = [...m.querySelectorAll('button')].filter(b => b.offsetWidth);
-          return { grouped: !!g && g === s.closest('.danger'), last: !!g && items.slice(-2).every(b => g.contains(b)), red: getComputedStyle(c).color, fit: !!document.getElementById('fit').closest('#viewMenu'),
-                   fitRed: !!document.getElementById('fit').closest('.danger') }; }''')
-        rgb = [int(v) for v in re.findall(r'\d+', info['red'])[:3]]
-        self.check(info['grouped'] and info['last'] and info['fit'] and not info['fitRed'] and rgb[0] > 200 and rgb[1] < 160, 'Clear and Start over fenced off, last, red %s; Reset zoom in the View menu, not red' % info['red'])
-        self.tap_one('#moreBtn')
+        self.step(22, 'Reset view vs Clear / Start over', 'Reset view in the 2D toolbar; Clear last in the 2D menu and Start over last in the room menu, each red and fenced off')
+        info = self.ev('''() => { const c = document.getElementById('clear'), s = document.getElementById('startOver'), last = (b, m) => { const g = b.closest('.danger'); return !!g && !!g.closest('#' + m) && [...g.querySelectorAll('button')].pop() === b && [...document.getElementById(m).children].pop() === g; };
+          return { clear: last(c, 'menu2d'), start: last(s, 'moreMenu'), red: getComputedStyle(c).color, red2: getComputedStyle(s).color, fit: !!document.getElementById('fit').closest('#pens'), fitRed: !!document.getElementById('fit').closest('.danger') }; }''')
+        rgb, rgb2 = [[int(v) for v in re.findall(r'\d+', info[k])[:3]] for k in ('red', 'red2')]
+        self.check(info['clear'] and info['start'] and info['fit'] and not info['fitRed'] and rgb[0] > 200 and rgb[1] < 160 and rgb2[0] > 200 and rgb2[1] < 160,
+                   'Clear last in the 2D menu, Start over last in the room menu, both fenced off and red (%s, %s); Reset view in the 2D toolbar, not red' % (info['red'], info['red2']))
 
         self.step(23, 'Record my taps: start, use the page, Stop, Send', 'Recording, then one ask (sub watch) with names only: no sketch, no typed text')
         self.tap_one('#moreBtn'); self.frame(2)
@@ -552,7 +541,7 @@ class Run:
         self.check(pg.is_visible('#confirm') and 'Not the sketch' in pg.inner_text('#cmsg'), 'it asks first and says what is and is not recorded')
         self.tap_one('#cyes'); self.frame(3)
         self.check(pg.is_visible('#watchBadge') and 'Recording' in self.ev('document.getElementById("watchText").textContent') and pg.is_visible('#watchStop'), 'the badge: %s' % self.ev('document.getElementById("watchText").textContent'))
-        self.tap_one('#viewBtn'); self.frame(2); self.tap_one('#viewBtn'); self.frame(2)          # open the View menu and back out
+        self.go3d(); self.tap_one(M3D); self.frame(2); self.tap_one(M3D); self.frame(2)          # open the 3D menu and back out
         self.go_pane(); self.go3d()
         self.tap('#sectBtn'); self.tap('#sectBtn')
         typed = pg.is_visible('#cin')
@@ -567,10 +556,10 @@ class Run:
         req = self.last_req(n0)
         w = (req or {}).get('watch') or {}
         names, kinds, ev = w.get('names') or [], w.get('kinds') or [], w.get('ev') or []
-        self.check(req and req.get('sub') == 'watch' and '#viewBtn' in names and '#sectBtn' in names and 'viewMenu' in names, 'one ask, sub watch, with the button names: %s' % names[:14])
+        self.check(req and req.get('sub') == 'watch' and '[menu=menu3d]' in names and '#sectBtn' in names and 'menu3d' in names, 'one ask, sub watch, with the button names: %s' % names[:14])
         rows = [(kinds[ev[i + 1]], names[ev[i + 2]]) for i in range(0, len(ev) - 3, 4) if ev[i + 1] < len(kinds) and ev[i + 2] < len(names)]
         backs = [n for k, n in rows if k == 'back']; panes_seen = [n for k, n in rows if k == 'pane']
-        self.check('viewMenu' in backs and len(panes_seen) >= 2, 'the View menu opened and backed out of %s; pane switches %s' % (backs, panes_seen))
+        self.check('menu3d' in backs and len(panes_seen) >= 2, 'the 3D menu opened and backed out of %s; pane switches %s' % (backs, panes_seen))
         raw = json.dumps(w)
         self.check('secret' not in raw and 'Dog dispenser' not in raw and '200' not in [str(x) for x in names], 'no typed text, no sketch, nothing about the model in the log%s' % ('' if typed else ' (no chat box on this screen)'))
         self.check(self.ev('(c) => window.__napkinFakeStore.get("napkin/rooms/" + c + "/wait")', self.code) == wait0 and nchat() == chat0 and not pg.is_visible('#watchBadge'),

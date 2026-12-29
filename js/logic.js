@@ -915,5 +915,174 @@
     return N.boxClamp({ x: b.x, y: b.y, w: s.w, h: s.h }, mw, mh, N.PIP_MIN_W, N.PIP_MIN_H, s.w, s.h);
   };
 
+  // ---------- N-107 panes: 3D, 2D and Chat share the screen; one layout per orientation, kept on this device only ----------
+  // A layout L (app.js draws it, these only decide):
+  //   one   the pane that fills the space when there are no halves
+  //   a, b  the two halves (left and right on a wide screen, top and bottom on a tall one); one of them may be 'pick',
+  //         the open-half picker that offers the other panes by name
+  //   sw    the half whose strip carries the 2-way switch ('a' | 'b'), only while there are halves
+  //   split where the line between the halves sits, 15..85 (% of the width or height)
+  //   fl    {pane: true} for each pane floating over the rest
+  //   was   {pane: 'one' | 'a' | 'b' | 'f'}: where a pane in the dock goes back to when its tab is tapped
+  //   full  the pane in Full screen, or null; before = the layout Full screen goes back to
+  // A pane that is in none of one, a, b and fl waits in the dock. One pane always fills the space (P-8).
+  N.PANES = ['3d', '2d', 'chat'];
+  var PANE_OK = function (k) { return N.PANES.indexOf(k) >= 0; };
+  var otherSide = function (s) { return s === 'a' ? 'b' : 'a'; };
+  function paneCopy(L) {
+    L = L && typeof L === 'object' ? L : {};
+    var fl = {}, was = {};
+    N.PANES.forEach(function (k) {
+      if (L.fl && L.fl[k] === true) fl[k] = true;
+      if (L.was && ['one', 'a', 'b', 'f'].indexOf(L.was[k]) >= 0) was[k] = L.was[k];
+    });
+    return { one: L.one || null, a: L.a || null, b: L.b || null, sw: L.sw || null, split: L.split, fl: fl, was: was, full: L.full || null, before: L.before || null };
+  }
+  // where pane k is now: 'one' | 'a' | 'b' | 'f' (floating) | 'd' (the dock)
+  N.paneWhere = function (L, k) { return L.one === k ? 'one' : L.a === k ? 'a' : L.b === k ? 'b' : L.fl && L.fl[k] ? 'f' : 'd'; };
+  N.paneHalves = function (L) { return !!(L && L.a && L.b); };
+  N.paneShown = function (L) { return N.PANES.filter(function (k) { return N.paneWhere(L, k) !== 'd'; }); };
+  // the next pane after k (in 3D, 2D, Chat order) to fill a space that k leaves: one from the dock first, else a floating one
+  function paneNextFree(L, k) {
+    var i = N.PANES.indexOf(k), order = [1, 2].map(function (d) { return N.PANES[(i + d + 3) % 3]; });
+    var dock = order.filter(function (p) { return N.paneWhere(L, p) === 'd'; });
+    return dock.length ? dock[0] : order.filter(function (p) { return N.paneWhere(L, p) === 'f'; })[0] || null;
+  }
+  // any saved or changed layout -> a sound one (unknown names dropped, no pane in two places, one pane always fills)
+  N.paneClean = function (L0) {
+    var L = paneCopy(L0), seen = {};
+    var take = function (v, pickOk) { if (v === 'pick' && pickOk) return v; if (!PANE_OK(v) || seen[v]) return null; seen[v] = 1; return v; };
+    L.a = take(L.a, true); L.b = take(L.b, true);
+    if (L.a === 'pick' && L.b === 'pick') L.a = L.b = null;
+    if (L.a && L.b) L.one = null;
+    else { var single = L.a && L.a !== 'pick' ? L.a : L.b && L.b !== 'pick' ? L.b : null; if (single) delete seen[single]; L.a = L.b = null; L.one = take(L.one) || take(single); }
+    N.PANES.forEach(function (k) { if (seen[k]) delete L.fl[k]; });
+    if (!L.a && !L.one) { L.one = ['2d', '3d', 'chat'].filter(function (p) { return N.paneWhere(L, p) === 'd'; })[0] || '2d'; delete L.fl[L.one]; }
+    L.sw = L.a && L.b ? (L.sw === 'a' || L.sw === 'b' ? L.sw : L.a === 'pick' ? 'a' : 'b') : null;
+    L.split = isFinite(+L.split) && L.split !== null && L.split !== '' ? Math.min(85, Math.max(15, +L.split)) : 50;
+    if (PANE_OK(L.full) && L.before) {
+      var B = paneCopy(L.before); B.full = null; B.before = null; L.before = N.paneClean(B);
+      L.one = L.full; L.a = L.b = null; L.sw = null; L.fl = {};
+    } else { L.full = null; L.before = null; }
+    return L;
+  };
+  // Full screen off: the layout from before it, as it was
+  function paneUnfull(L) { if (!L.full || !L.before) return paneCopy(L); var R = paneCopy(L.before); R.full = null; R.before = null; return R; }
+  // pane k goes into space s ('one' | 'a' | 'b'): the pane that was there waits in the dock (and comes back there);
+  // k leaves wherever it was (the other half: the two swap)
+  N.paneSet = function (L0, s, k) {
+    var L = paneUnfull(N.paneClean(L0));
+    if (!PANE_OK(k)) return N.paneClean(L);
+    if (s === 'one') {
+      if (N.paneHalves(L)) return N.paneSet(L, L.sw || 'b', k);
+      var old = L.one; if (old === k) return N.paneClean(L);
+      L.one = k; delete L.fl[k]; if (old) L.was[old] = 'one';
+      return N.paneClean(L);
+    }
+    if (!N.paneHalves(L)) return N.paneSnap(L, k, s);
+    var o = otherSide(s);
+    if (L[s] === k) return N.paneClean(L);
+    if (L[o] === k) { L[o] = L[s]; L[s] = k; }
+    else { var was = L[s]; L[s] = k; delete L.fl[k]; if (was && was !== 'pick') L.was[was] = s; }
+    return N.paneClean(L);
+  };
+  // the grip of pane k let go at the side edge s ('a' = left or top, 'b' = right or bottom): k takes that half.
+  // From one pane: the pane that filled the space keeps the other half, or (k was that pane) the other half shows the picker.
+  N.paneSnap = function (L0, k, s) {
+    var L = paneUnfull(N.paneClean(L0)), o = otherSide(s);
+    if (!PANE_OK(k) || (s !== 'a' && s !== 'b')) return N.paneClean(L);
+    if (N.paneHalves(L)) {
+      if (L[s] === k) return N.paneClean(L);
+      if (L[o] === k) { L[o] = L[s]; L[s] = k; }
+      else { var old = L[s]; L[s] = k; delete L.fl[k]; if (old !== 'pick') L.was[old] = s; }
+    } else {
+      var X = L.one; L.one = null; L[s] = k; delete L.fl[k];
+      L[o] = X && X !== k ? X : 'pick';
+    }
+    L.sw = o;
+    return N.paneClean(L);
+  };
+  // pane k leaves its space: 'f' = it floats, 'd' = minimize to the dock (it comes back where it was). The space it left:
+  // the other half's pane fills it all, else the next pane comes up (P-8).
+  function paneLeave(L0, k, to) {
+    var L = paneUnfull(N.paneClean(L0)), w = N.paneWhere(L, k);
+    if (!PANE_OK(k) || w === to) return N.paneClean(L);
+    if (to === 'd') L.was[k] = w;
+    if (w === 'f') delete L.fl[k];
+    else if (w === 'one') { L.one = null; var n = paneNextFree(L, k); L.one = n; if (n) delete L.fl[n]; }
+    else if (w === 'a' || w === 'b') { var X = L[otherSide(w)]; L.a = L.b = null; L.sw = null; L.one = X && X !== 'pick' ? X : null; if (!L.one) { L.one = paneNextFree(L, k); delete L.fl[L.one]; } }
+    if (to === 'f') L.fl[k] = true;
+    if (!L.one && !L.a) { L.one = k; delete L.fl[k]; }      // nothing else to show: it stays
+    return N.paneClean(L);
+  }
+  N.paneFloat = function (L, k) { return paneLeave(L, k, 'f'); };
+  N.paneDock = function (L, k) { return paneLeave(L, k, 'd'); };
+  // a tab in the dock tapped: the pane comes back where it was. narrow (phone portrait, P-9): it fills the screen and the
+  // one there goes to the dock. In Full screen: Full screen ends first.
+  N.paneOpen = function (L0, k, narrow) {
+    var L = N.paneClean(L0);
+    if (L.full) { L = N.paneClean(paneUnfull(L)); if (N.paneWhere(L, k) !== 'd') return L; }
+    if (!PANE_OK(k) || N.paneWhere(L, k) !== 'd') return L;
+    var back = L.was[k] || 'one';
+    if (back === 'f' && !narrow) { L.fl[k] = true; return N.paneClean(L); }
+    if (N.paneHalves(L)) return N.paneSet(L, back === 'a' || back === 'b' ? back : L.a === 'pick' ? 'a' : L.b === 'pick' ? 'b' : L.sw || 'b', k);
+    if (!narrow && (back === 'a' || back === 'b') && L.one) { var o = otherSide(back); L[back] = k; L[o] = L.one; L.one = null; L.sw = o; return N.paneClean(L); }
+    return N.paneSet(L, 'one', k);
+  };
+  // Full screen: k fills everything, the other two wait in the dock; again = the layout from before (P-7)
+  N.paneFull = function (L0, k) {
+    var L = N.paneClean(L0);
+    if (L.full === k) return N.paneClean(paneUnfull(L));
+    var base = L.full ? L.before : paneCopy(L); base = paneCopy(base); base.full = null; base.before = null;
+    return N.paneClean({ one: k, split: base.split, was: base.was, full: k, before: base });
+  };
+  // a swipe across a strip, or Q / Shift+Q: the next (by = 1) or the one before (by = -1) in that space. A half cycles through
+  // the panes that are not in the other half; in Full screen the next pane takes Full screen.
+  N.paneNext = function (L0, s, by) {
+    var L = N.paneClean(L0); by = by < 0 ? -1 : 1;
+    if (L.full) { var f = N.PANES[(N.PANES.indexOf(L.full) + by + 3) % 3]; L.full = f; L.one = f; return N.paneClean(L); }
+    if (s !== 'one' && !N.paneHalves(L)) s = 'one';
+    if (s === 'one' && N.paneHalves(L)) s = L.sw || 'b';
+    var cur = s === 'one' ? L.one : L[s], C = s === 'one' ? N.PANES.slice() : N.PANES.filter(function (p) { return p !== L[otherSide(s)]; });
+    var n = cur === 'pick' || C.indexOf(cur) < 0 ? C[by > 0 ? 0 : C.length - 1] : C[(C.indexOf(cur) + by + C.length) % C.length];
+    return N.paneSet(L, s, n);
+  };
+  // the two panes the 2-way switch (or the picker) of half s offers: the ones not in the other half
+  N.paneChoices = function (L, s) { var o = L[otherSide(s)]; return N.PANES.filter(function (p) { return p !== o; }); };
+  // a fresh device: wide = 2D on the left, 3D on the right (its switch: 3D | Chat); tall = 2D fills, 3D and Chat in the dock
+  N.paneStart = function (portrait) { return N.paneClean(portrait ? { one: '2d' } : { a: '2d', b: '3d', sw: 'b' }); };
+  // the device turned: this orientation's own layout, with the pane in use in front (P-10). The first time on a wide screen
+  // the pane in use takes the left half and the right half shows the picker; on a tall one it fills the screen.
+  N.paneTurn = function (saved, portrait, use) {
+    use = PANE_OK(use) ? use : '2d';
+    if (saved && typeof saved === 'object') { var L = N.paneClean(saved); return N.paneWhere(L, use) === 'd' ? N.paneOpen(L, use, portrait) : L; }
+    return N.paneClean(portrait ? { one: use } : { a: use, b: 'pick', sw: 'b' });
+  };
+  // a grip let go at (x, y) in a W x H space: the half it snaps to ('a' | 'b'), or '' = it floats there.
+  // Wide: the left or right edge; tall: the top or bottom edge (P-2, P-9). zone = how close counts as the edge, px.
+  N.paneSide = function (x, y, W, H, portrait, zone) {
+    zone = zone || 40;
+    if (portrait) return y <= zone ? 'a' : y >= H - zone ? 'b' : '';
+    return x <= zone ? 'a' : x >= W - zone ? 'b' : '';
+  };
+
+  // ---------- N-108: the most-used strip (up to 6 tools, by how often and how lately this person uses them, per pane) ----------
+  // counts = {tool: score}; every use multiplies the others by 0.97 (older use counts less) and adds 1 to the tool used
+  N.USE_FADE = 0.97;
+  N.useBump = function (counts, id) {
+    var o = {}, c = counts && typeof counts === 'object' ? counts : {};
+    Object.keys(c).forEach(function (k) { var v = +c[k] * N.USE_FADE; if (isFinite(v) && v >= 0.05 && /^[A-Za-z0-9_]{1,24}$/.test(k)) o[k] = Math.round(v * 1000) / 1000; });
+    if (/^[A-Za-z0-9_]{1,24}$/.test(String(id))) o[id] = Math.round(((o[id] || 0) + 1) * 1000) / 1000;
+    return o;
+  };
+  // the strip: tools in `allowed` (in their own order for ties), used at least twice lately (score >= 1.5), most used first
+  N.mostUsed = function (counts, allowed, max) {
+    var c = counts && typeof counts === 'object' ? counts : {}, A = Array.isArray(allowed) ? allowed : [];
+    return A.filter(function (id) { return +c[id] >= 1.5; })
+      .map(function (id, i) { return { id: id, s: +c[id], i: i }; })
+      .sort(function (x, y) { return y.s - x.s || x.i - y.i; })
+      .slice(0, max === undefined ? 6 : max).map(function (x) { return x.id; });
+  };
+
   if (typeof module !== 'undefined' && module.exports) { module.exports = N; require('./sketch2d.js'); }   // the drafting geometry (its own <script> in the page)
 })(typeof globalThis !== 'undefined' ? globalThis : this);

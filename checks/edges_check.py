@@ -117,13 +117,13 @@ try:
             pg.click('#fpclose')
 
         log('4. View > Edge lines: off and back on, remembered on this device')
-        pg.click('#viewBtn'); pg.click('#edgesBtn')
+        pg.click('#right > .pipbar .pname'); pg.click('#edgesBtn')
         e = pg.evaluate('NAPKIN_DEBUG.edges()')
         check(not e['on'] and e['shown'] == 0 and e['lines'] >= 1 and e['label'] == 'Edge lines: off', 'off: lines hidden, menu says "%s"' % e['label'])
         check(pg.evaluate('localStorage.getItem("napkin_edges")') == 'off' and pg.evaluate('NAPKIN_DEBUG.prefs().edges') is False, 'off is saved (this device and the account prefs)')
         pg.evaluate(POST, [code, {'name': 'box', 'note': 'box again', 'units': 'mm', 'mesh': {'format': 'stl', 'data': BOX}}])
         check(wait_until(pg, 'NAPKIN_DEBUG.note() === "box again"', 10) and pg.evaluate('NAPKIN_DEBUG.edges()')['shown'] == 0, 'a new model while off: its lines stay hidden')
-        pg.click('#viewBtn'); pg.click('#edgesBtn')
+        pg.click('#right > .pipbar .pname'); pg.click('#edgesBtn')
         e = pg.evaluate('NAPKIN_DEBUG.edges()')
         check(e['on'] and e['shown'] == e['lines'] == 1 and e['label'] == 'Edge lines: on', 'on again: lines shown')
 

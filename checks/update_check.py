@@ -103,6 +103,10 @@ if MARKS_ONLY:
     sys.exit(1 if fails else 0)
 OLD_PAGE, OLD_CODE, STL = git_old('index.html'), git_old('js/app.js'), box_stl()
 check('napkin-release' not in OLD_PAGE and 'id="openModel"' not in OLD_PAGE, 'the old page from %s has no release mark and no Open a model button' % OLD)
+V40 = '6bd7d7e'                                     # the last v40 commit (live 12/28): before the N-107 panes
+V40_PAGE = subprocess.run(['git', 'show', V40 + ':index.html'], cwd=ROOT, capture_output=True).stdout.decode('utf-8')
+V40_CODE = subprocess.run(['git', 'show', V40 + ':js/app.js'], cwd=ROOT, capture_output=True).stdout.decode('utf-8')
+check('content="v40"' in V40_PAGE and "const RELEASE = 'v40';" in V40_CODE, 'the v40 page and code from %s are at hand' % V40)
 V37_PAGE = re.sub(r'(<meta name="napkin-release" content=")[^"]+', r'\g<1>v37', text('index.html'))   # a different old page
 
 
@@ -171,7 +175,7 @@ try:
         log('3. the old page once, then the new one')
         ctx, pg, n, rel, started, shows = run(br, 'fresh', page=OLD_PAGE, first_only=True)
         check(n == 2 and rel and rel['page'] == code_mark, 'one reload brings the matching page (%d loads, %s)' % (n, rel))
-        check(started and shows and pg.evaluate('!!document.getElementById("openModel")'), 'the app starts, the model shows and Open a model is there')
+        check(started and shows and pg.evaluate('!!document.getElementById("open") && !!document.querySelector("#right > .pipbar .pipbig")'), 'the app starts, the model shows, and Open and the pane strips are there')
         ctx.close()
 
         log('4. the old page with no sessionStorage')
@@ -182,6 +186,16 @@ try:
         log('5. the new page with the older code (no release check in it)')
         ctx, pg, n, rel, started, shows = run(br, 'oldcode', code=OLD_CODE)
         check(n == 1 and started and rel is None and shows, 'the page loads once and the older code starts and shows the model (%d loads)' % n)
+        ctx.close()
+
+        log('5b. the new page with the v40 code (N-107 removed buttons it looks up: the hidden old ids keep it going)')
+        ctx, pg, n, rel, started, shows = run(br, 'v40code', code=V40_CODE)
+        check(n == 2 and started and shows and rel and rel['code'] == 'v40', 'one reload, then the v40 code starts in the new page anyway and shows the model (%d loads, %s)' % (n, rel))
+        ctx.close()
+
+        log('5c. the v40 page (before the panes) with the new code')
+        ctx, pg, n, rel, started, shows = run(br, 'v40page', page=V40_PAGE)
+        check(n == 2 and started and shows and rel and rel['page'] == 'v40' and rel['code'] == code_mark, 'one reload, then the new code starts in the v40 page and shows the model (%d loads, %s)' % (n, rel))
         ctx.close()
 
         log('6. different old pages in turn (v36, a page marked v37, v36, ...)')

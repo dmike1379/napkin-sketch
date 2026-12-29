@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <!-- release mark: equals RELEASE in js/app.js and VERSION in sw.js (bump all three together); js/app.js reloads once when they differ -->
-<meta name="napkin-release" content="v40">
+<meta name="napkin-release" content="v41">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Napkin Sketch</title>
 <meta name="theme-color" content="#1d2126">
@@ -95,62 +95,58 @@
     <button id="takePen" class="warn" hidden>Take the pen</button>
     <button id="reqPen" class="warn" hidden>Request pen</button>
     <span class="sep"></span>
-    <label class="thick"><span class="long">Thick</span> <input id="depth" class="tool" type="number" value="10" min="0.01" step="any"> <span id="depthUnit">mm</span></label>
-    <button id="go" class="go tool">Make it 3D</button>
-    <button id="freeze" class="tool"><span class="long">Freeze and draw</span><span class="short">Freeze</span></button>
-    <button id="send" class="go tool" hidden>Send</button>
-    <button id="unfreeze" class="tool" hidden>Close still</button>
-    <button id="fileBtn" class="mbtn" data-menu="fileMenu" aria-haspopup="true" title="Photo, Open, Open a model, Paste, Set scale, Save STL">File &#9662;</button>
-    <button id="viewBtn" class="mbtn" data-menu="viewMenu" aria-haspopup="true" title="Reset zoom, Picture in picture, Full screen">View &#9662;</button>
-    <button id="moreBtn" class="mbtn" data-menu="moreMenu" aria-haspopup="true" title="Room: Clear, Start over, Leave">&#8943;</button>
+    <!-- Make it 3D carries the thickness it uses (tap the number to type it); while a still is up, Send marks takes its place -->
+    <span id="goWrap"><button id="go" class="go tool">Make it 3D</button><button id="send" class="go tool" hidden>Send marks</button><label class="thick" title="Thickness Make it 3D uses"><input id="depth" class="tool" type="number" value="10" min="0.01" step="any" aria-label="Thickness"> <span id="depthUnit">mm</span></label></span>
+    <button id="fileBtn" class="mbtn" data-menu="fileMenu" aria-haspopup="true" title="Open, Photo, Paste, Save STL">File &#9662;</button>
     <!-- the status line lives in the bar's leftover space (no row of its own); tap it to read all of it -->
     <div id="status" role="status" title="Tap to read all of it">Connecting...</div>
+    <button id="moreBtn" class="mbtn" data-menu="moreMenu" aria-haspopup="true" title="This room: History, Hide browser bars, Leave, Start over">&#8943;</button>
   </div>
   <div id="statusPop" hidden></div>
-  <!-- the bar's menus (File, View, and the room menu: Clear / Start over / Leave fenced off) -->
+  <!-- the menus. File and the Room menu (...) are room-wide, in the bar; the 2D and 3D menus open from each pane's name (N-107).
+       What wipes work for everyone sits last, red, below a line; view actions never share a menu with it -->
   <div id="fileMenu" class="menu" hidden>
+    <button id="open" title="Open a picture, a PDF drawing (in 2D) or a model: STL, 3MF, GLB (in 3D, on this device only)">Open...</button>
     <button id="photo" class="tool bgtool" title="Take a photo of a drawing (camera on phones)">Photo</button>
-    <button id="open" class="tool bgtool" title="Open a picture (PNG, JPG) or a PDF drawing">Open picture or PDF</button>
-    <button id="openModel" title="Open an STL, 3MF or GLB file from this device. Only you see it.">Open a model</button>
     <button id="paste" class="tool bgtool" title="Paste a picture from the clipboard (Ctrl+V also works)">Paste</button>
-    <button id="setScale" class="tool" hidden title="Tap 2 points on the drawing, then type the real distance">Set scale</button>
-    <button id="removeBg" class="tool" hidden>Remove background</button>
-    <button id="stl">Save STL</button>
-  </div>
-  <div id="viewMenu" class="menu" hidden>
-    <button id="fit">Reset zoom</button>
-    <button id="layout">Picture in picture</button>
-    <button id="swap" hidden>Swap</button>
-    <button id="three">Split view</button>
-    <button id="fs">Full screen</button>
-    <button id="edgesBtn">Edge lines: on</button>
-    <button id="sectBtn" aria-pressed="false">Section view: off</button>
-    <button id="toolsBtn" class="tool">Your toolbox...</button>
-    <button id="layersBtn">Layers...</button>
-    <button id="snapsBtn" class="tool">Snap settings...</button>
+    <button id="stl" title="Save the parts that show as an STL file">Save STL</button>
   </div>
   <div id="moreMenu" class="menu" hidden>
     <button id="histBtn2">History of this room...</button>
-    <button id="bringBack" class="tool" hidden>Bring back Claude's last model</button>
+    <button id="fs">Hide browser bars</button>
     <button id="watchBtn" hidden>Record my taps for Claude...</button>
     <button id="leave">Leave room</button>
     <div class="danger" role="group" aria-label="Wipes it for everyone">
-      <div class="dcap">Wipes it for everyone</div>
-      <button id="clear" class="tool">Clear sketch...</button>
       <button id="startOver" class="tool">Start over...</button>
     </div>
   </div>
+  <div id="menu2d" class="menu" hidden>
+    <button id="unit" title="Lengths in inches or mm (holes stay metric)">Lengths: <span data-u="in">in</span> | <span data-u="mm">mm</span></button>
+    <button id="layersBtn">Layers...</button>
+    <button id="snapsBtn" class="tool">Snap settings...</button>
+    <button id="setScale" class="tool" hidden title="Tap 2 points on the drawing, then type the real distance">Set scale</button>
+    <button id="removeBg" class="tool" hidden>Remove background</button>
+    <button id="unfreeze" class="tool" hidden>Close still</button>
+    <div class="danger" role="group" aria-label="Wipes it for everyone">
+      <button id="clear" class="tool hold" title="Press and hold: clears the sketch for everyone. Undo brings it back"><span>Clear sketch (hold)</span></button>
+    </div>
+  </div>
+  <div id="menu3d" class="menu" hidden>
+    <button id="edgesBtn">Edge lines: on</button>
+    <button id="bringBack" class="tool" hidden>Bring back Claude's last model</button>
+  </div>
   <div id="main">
     <div id="left"><canvas id="pad"></canvas><div class="tag" id="lefttag">Sketch</div>
-      <div class="pipbar"><div class="pipsize" title="Drag to make the window bigger or smaller"></div><div class="pipgrip" title="Drag to move the window anywhere">&#10303; 2D</div><button class="pipmin" type="button" title="Fold to a tab at the edge" aria-label="Fold to a tab">&#8211;</button><button class="pipbig" type="button" title="Fill the page with this" aria-label="Fill the page">&#9974;</button><button class="pipdock" type="button" hidden title="Put the picture back in the corner">Dock</button></div>
-      <!-- the toolbox (toolbox.js): the tools you chose, then Undo, Redo, Snap / Freeform, in | mm, all tools, Clear. It floats, snaps to an edge, or folds to one button -->
+      <div class="pipbar"><div class="pipsize" title="Drag to make the window bigger or smaller"></div><div class="pipgrip" title="Drag: to a side edge to fill that half, or away to float" aria-label="Move the 2D pane">&#10303;</div><button class="pname mbtn" type="button" data-menu="menu2d" aria-haspopup="true" title="2D menu">2D &#9662;</button><div class="pswitch" role="group" aria-label="This half shows" hidden></div><div class="pfill"></div><button class="pipmin" type="button" title="Minimize: to a tab at the edge" aria-label="Minimize">&#8211;</button><button class="pipbig" type="button" title="Full screen: this pane fills the page" aria-label="Full screen" aria-pressed="false">&#9974;</button></div>
+      <!-- the 2D toolbar (toolbox.js, N-108): fixed Undo, Redo, Reset view; the most-used strip; your tools; fixed Hand, Snap, Tools.
+           It floats, docks to an edge, or folds to one button. Kid rooms: their 6 tools, Undo, Redo, Clear -->
       <div id="tbx" class="dk">
         <div class="dkbar"><div id="tbxGrip" class="dkgrip" title="Drag the toolbox: it floats, or snaps to an edge">&#10303;</div><button id="tbxMin" class="dkmin" type="button" title="Fold the toolbox to one button" aria-label="Fold the toolbox">&#8211;</button></div>
         <div id="pens">
           <button id="undo" class="pill big tool" title="Undo the last change, whatever tool made it (Ctrl+Z)">&#8630;<span class="lbl"> Undo</span></button>
           <button id="redo" class="pill big tool" title="Redo: put back what Undo took (Ctrl+Y)" disabled>&#8631;<span class="lbl"> Redo</span></button>
+          <button id="fit" class="pen" type="button" title="Reset view: the whole drawing in view" aria-label="Reset view"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5"/><rect x="8" y="8" width="8" height="8"/></svg><span class="word">Reset</span></button>
           <button id="snap" class="pill tool" title="Shapes snap to the grid (tap for Freeform)">Snap</button>
-          <button id="unit" class="pill" title="Lengths in inches or mm (holes stay metric)"><span data-u="in">in</span> | <span data-u="mm">mm</span></button>
           <button id="boxBtn" class="pill tool" type="button" title="All tools, and choose which are in the box (S, or press and hold on the sketch)">Tools</button>
           <button id="clearHold" class="pill tool" type="button" title="Clear the sketch: press and hold. Undo brings it back" aria-label="Clear: press and hold"><span>Clear</span></button>
         </div>
@@ -186,9 +182,25 @@
     </div>
     <div id="divider" title="Drag to resize"></div>
     <div id="right"><div class="tag" id="viewtag">3D</div>
-      <!-- this half shows the 3D view or the chat (remembered per room on this device) -->
-      <div id="half" role="group" aria-label="This half shows"><button id="half3d" type="button" aria-pressed="true">3D</button><button id="halfChat" type="button" aria-pressed="false">Chat</button></div>
-      <div class="pipbar"><div class="pipsize" title="Drag to make the window bigger or smaller"></div><div class="pipgrip" title="Drag to move the window anywhere">&#10303; 3D</div><button class="pipmin" type="button" title="Fold to a tab at the edge" aria-label="Fold to a tab">&#8211;</button><button class="pipbig" type="button" title="Fill the page with this" aria-label="Fill the page">&#9974;</button><button class="pipdock" type="button" hidden title="Put the picture back in the corner">Dock</button></div>
+      <div class="pipbar"><div class="pipsize" title="Drag to make the window bigger or smaller"></div><div class="pipgrip" title="Drag: to a side edge to fill that half, or away to float" aria-label="Move the 3D pane">&#10303;</div><button class="pname mbtn" type="button" data-menu="menu3d" aria-haspopup="true" title="3D menu">3D &#9662;</button><div class="pswitch" role="group" aria-label="This half shows" hidden></div><div class="pfill"></div><button class="pipmin" type="button" title="Minimize: to a tab at the edge" aria-label="Minimize">&#8211;</button><button class="pipbig" type="button" title="Full screen: this pane fills the page" aria-label="Full screen" aria-pressed="false">&#9974;</button></div>
+      <!-- the 3D toolbar (N-107): fixed Reset view and Views first; it folds to one button, by itself when the pane is small -->
+      <div id="tb3d" role="toolbar" aria-label="3D tools">
+        <button id="fit3d" type="button" title="Reset view: ISO, the whole model in view"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5"/><path d="M12 7l5 3v5l-5 3-5-3v-5z"/></svg><span class="long">Reset view</span><span class="short">Reset</span></button>
+        <div id="vcube">
+          <div id="vmenu" hidden>
+            <span></span><button type="button" data-view="top">Top</button><button type="button" data-view="iso">ISO</button>
+            <button type="button" data-view="left">Left</button><button type="button" data-view="front">Front</button><button type="button" data-view="right">Right</button>
+            <span></span><button type="button" data-view="bottom">Bottom</button><button type="button" data-view="back">Back</button>
+          </div>
+          <button id="vbtn" type="button" title="Views: Front, Top, Right, ISO..." aria-label="Views" aria-expanded="false"><canvas id="vtriad"></canvas><span>Views</span></button>
+        </div>
+        <button id="sectBtn" type="button" aria-pressed="false" title="Section view: cut the model to see inside"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8l8-5 8 5v8l-8 5-8-5z"/><path d="M12 3v18" stroke-dasharray="2.5 2"/></svg><span>Section</span></button>
+        <button id="partsBtn" type="button" aria-pressed="false" title="Parts: the list of the model's parts, each with show and hide"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="7" height="7" rx="1"/><rect x="14" y="4" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 17.5h7"/></svg><span>Parts</span></button>
+        <button id="featBtn" type="button" aria-pressed="false" title="Features: how Claude built the model; tap one to talk about it"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4v16M5 7h6M5 13h6M5 19h6"/><circle cx="15" cy="7" r="2"/><circle cx="15" cy="13" r="2"/><circle cx="15" cy="19" r="2"/></svg><span>Features</span></button>
+        <button id="freeze" class="tool" type="button" title="Mark up this view: a still of the 3D opens in 2D to draw on, then Send marks"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 15l6-6 2 2-6 6H8z"/></svg><span class="long">Mark up this view</span><span class="short">Mark up</span></button>
+        <button id="tb3dFold" type="button" title="Fold the 3D tools to one button" aria-label="Fold the 3D tools">&#8211;</button>
+      </div>
+      <button id="tb3dMini" type="button" hidden title="3D tools: Reset view, Views, Section, Parts, Features, Mark up, Move" aria-label="Open the 3D tools">3D tools</button>
       <div id="fdock">
         <div id="ftree" hidden><button id="fthead" type="button" aria-expanded="true">Features <span id="ftarrow">&#9662;</span></button><ol id="ftlist"></ol></div>
         <div id="fprop" hidden>
@@ -203,14 +215,6 @@
         <!-- N-96: the parts of a multi-part model (color, name, eye); filled by showParts in js/app.js -->
         <div id="pview" hidden><div id="pvhead"><button id="pvtoggle" type="button" aria-expanded="true">Parts <span id="pvcount"></span> <span id="pvarrow">&#9662;</span></button><button id="pvall" type="button" title="Show every part">Show all</button></div><ol id="pvlist"></ol></div>
       </div>
-      <div id="vcube">
-        <div id="vmenu" hidden>
-          <span></span><button type="button" data-view="top">Top</button><button type="button" data-view="iso">ISO</button>
-          <button type="button" data-view="left">Left</button><button type="button" data-view="front">Front</button><button type="button" data-view="right">Right</button>
-          <span></span><button type="button" data-view="bottom">Bottom</button><button type="button" data-view="back">Back</button>
-        </div>
-        <button id="vbtn" type="button" title="Views: Front, Top, Right, ISO..." aria-label="Views" aria-expanded="false"><canvas id="vtriad"></canvas></button>
-      </div>
       <div id="building" hidden><div id="bspin"></div><div id="btext">Claude is building...</div><div id="btime"></div></div>
       <div id="bdock">
         <!-- N-101 section view: the cut's axis, where it is, which half shows (js/app.js setSection) -->
@@ -222,9 +226,14 @@
       </div>
     </div>
     <!-- the chat as a panel of its own (3 panels: sketch, 3D view, chat) -->
-    <div id="chatpane" class="chatbig narrow" hidden><div class="pipbar"><div class="pipsize" title="Drag to make the window bigger or smaller"></div><div class="pipgrip" title="Drag to move the window anywhere">&#10303; Chat</div><button class="pipmin" type="button" title="Fold to a tab at the edge" aria-label="Fold to a tab">&#8211;</button><button class="pipbig" type="button" title="Fill the page with this" aria-label="Fill the page">&#9974;</button><button class="pipdock" type="button" hidden title="Put the picture back in the corner">Dock</button></div><div id="chathome"></div></div>
+    <div id="chatpane" class="chatbig narrow" hidden><div class="pipbar"><div class="pipsize" title="Drag to make the window bigger or smaller"></div><div class="pipgrip" title="Drag: to a side edge to fill that half, or away to float" aria-label="Move the Chat pane">&#10303;</div><span class="pname">Chat</span><div class="pswitch" role="group" aria-label="This half shows" hidden></div><div class="pfill"></div><button class="pipmin" type="button" title="Minimize: to a tab at the edge" aria-label="Minimize">&#8211;</button><button class="pipbig" type="button" title="Full screen: this pane fills the page" aria-label="Full screen" aria-pressed="false">&#9974;</button></div><div id="chathome"></div></div>
     <div id="tab_3d" class="wtab" role="button" tabindex="0" hidden title="Open the 3D window (drag along the edge)">3D</div><div id="tab_2d" class="wtab" role="button" tabindex="0" hidden title="Open the sketch window (drag along the edge)">2D</div><div id="tab_chat" class="wtab" role="button" tabindex="0" hidden title="Open the chat window (drag along the edge)">Chat</div>
-    <div id="stagebar" role="group" aria-label="What fills the page" hidden><button data-st="3d" type="button" aria-pressed="false">3D</button><button data-st="2d" type="button" aria-pressed="true">2D</button><button data-st="chat" type="button" aria-pressed="false">Chat</button><button id="stageNext" type="button" title="Next panel (Q, or swipe here)" aria-label="Next panel">&#10132;</button></div>
+    <!-- the open half (N-107 P-3): the other panes by name; tap one and it fills this half -->
+    <div id="panePick" hidden role="group" aria-label="Show in this half"><p>Show here:</p><div id="pickBtns"></div></div>
+    <!-- buttons this page no longer has (N-107), kept empty and always hidden: an older js/app.js that meets this page during
+         an update (a stale cache) still starts instead of stopping, and the next open brings the matching code -->
+    <div id="oldIds" hidden aria-hidden="true"><button id="layout"></button><button id="swap"></button><button id="three"></button><button id="toolsBtn"></button><button id="half3d"></button><button id="halfChat"></button><div id="stagebar"><button id="stageNext"></button></div></div>
+    <div id="paneDrop" hidden></div>
     <div id="asks" hidden></div>
   </div>
   <div id="sbox" hidden role="dialog" aria-label="Toolbox"></div>

@@ -298,7 +298,7 @@ def open_file(pg, path, mobile=False, t=40):
     n0 = pg.evaluate('NAPKIN_DEBUG.opened().n')
     (pg.tap if mobile else pg.click)('#fileBtn')
     with pg.expect_file_chooser() as fc:
-        (pg.tap if mobile else pg.click)('#openModel')
+        (pg.tap if mobile else pg.click)('#open')
     t0 = time.time()
     fc.value.set_files(path)
     wait_until(pg, 'NAPKIN_DEBUG.opened().n > %d && NAPKIN_DEBUG.opened().state !== "busy"' % n0, t)
@@ -350,8 +350,8 @@ try:
         pg, code = start(ctx, 'desk')
 
         log('1. files that open')
-        check(pg.is_visible('#fileBtn') and pg.evaluate("!document.getElementById('openModel').classList.contains('tool') && !document.getElementById('modelIn').hasAttribute('accept')"),
-              'File > Open a model is there for everyone in the room (not a pen tool), and the picker takes any file')
+        check(pg.is_visible('#fileBtn') and pg.evaluate("!document.getElementById('open').classList.contains('tool') && !document.getElementById('modelIn').hasAttribute('accept') && !document.getElementById('openModel')"),
+              'File > Open (one Open, N-107) is there for everyone in the room (not a pen tool), and the picker takes any file')
         o = open_file(pg, P('cube_text.stl')); v = view(pg)
         check(o['state'] == 'done' and o['kind'] == 'STL' and v['tris'] == 12 and near(v['size'], [20, 20, 20]) and abs(v['min'][2]) < 1e-4,
               'text STL: 12 triangles, 20 mm cube resting on z = 0 (%s, %s)' % (o.get('state'), v['size']))
@@ -423,7 +423,7 @@ try:
             pg.click('#fileBtn'); pg.click('#stl')
         data = open(dl.value.path(), 'rb').read()
         check(struct.unpack_from('<I', data, 80)[0] == 36, 'Save STL saves the opened model (%d triangles)' % struct.unpack_from('<I', data, 80)[0])
-        pg.click('#viewBtn'); pg.click('#sectBtn'); s = pg.evaluate('NAPKIN_DEBUG.section()')
+        pg.click('#sectBtn'); s = pg.evaluate('NAPKIN_DEBUG.section()')
         check(s['on'] and s['caps'] == 3, 'Section view cuts the opened model (%d cut faces)' % s['caps'])
         pg.click('#sectOff')
         check(pg.evaluate('NAPKIN_DEBUG.room().model') is None and view(pg)['tag'] == 'Your file', 'the room has no model from Claude and the file shows')
@@ -433,7 +433,7 @@ try:
         glbm = base64.b64encode(open(P('from_napkin.glb'), 'rb').read()).decode()
         pg.click('#fileBtn')
         with pg.expect_file_chooser():
-            pg.click('#openModel')                        # the picker is open; the bad file is handed over right after Claude's GLB starts
+            pg.click('#open')                             # the picker is open; the bad file is handed over right after Claude's GLB starts
         pg.evaluate('''([code, m, bytes]) => {
             const input = document.getElementById('modelIn'), dt = new DataTransfer();
             dt.items.add(new File([new Uint8Array(bytes)], 'notes.stl')); input.files = dt.files;
@@ -470,7 +470,7 @@ try:
         ctx.route('**/*', gate)
         pg, code = start(ctx, 'phone', mobile=True)
         mb = None
-        pg.tap('#fileBtn'); mb = pg.locator('#openModel').bounding_box(); pg.tap('#fileBtn')
+        pg.tap('#fileBtn'); mb = pg.locator('#open').bounding_box(); pg.tap('#fileBtn')
         check(mb and mb['height'] >= 34 and mb['x'] >= 0 and mb['x'] + mb['width'] <= 390, 'phone: Open a model is finger-sized and on the screen (%s)' % mb)
         o = open_file(pg, P('bambu_style.3mf'), mobile=True); v = view(pg)
         check(o['state'] == 'done' and len(v['parts']) == 3, 'phone: a tap opens the picker and the Bambu-style file comes in with 3 parts')

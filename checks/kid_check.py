@@ -111,7 +111,7 @@ try:
         check(pg.evaluate('window.__napkinFakeStore.get("napkin/rooms/%s/owner")' % code) == 'u_kid_one', 'made with the normal Start path: she owns it')
 
         log('2. the simple page: sketch + chat, no 3D or engineering tools')
-        for sel in ('#go', '#freeze', '#fileBtn', '#viewBtn', '#moreBtn', '#half', '#vcube', '#snap', '#unit', '#boxBtn', '#roomChip', '.thick', '#stagebar'):
+        for sel in ('#go', '#freeze', '#fileBtn', '#tb3d', '#moreBtn', '#panePick', '#vcube', '#snap', '#unit', '#boxBtn', '#roomChip', '.thick', '#fit', '.pipbar', '#tab_3d'):
             check(not shown(pg, sel), 'hidden: %s' % sel)
         tools = pg.evaluate('[...document.querySelectorAll("#pens [data-t]")].map(b => b.dataset.t)')
         check(tools == ['black', 'shLine', 'shRect', 'shCircle', 'polygon', 'erase'], 'tools: pen, line, rectangle (square), circle, polygon, eraser: %s' % tools)

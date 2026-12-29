@@ -9,12 +9,12 @@
 const MAX_MS = 30 * 60 * 1000;           // a session stops by itself after 30 minutes
 const MAX_CHARS = 17000;                 // and when the record would pass this (a request holds at most 20,000 characters)
 const KINDS = ['tap', 'drag', 'open', 'back', 'close', 'pane', 'tool', 'focus'];
-// data-* values that name a thing on the page, never content: tool, stage, axis, view, menu, dock side, unit
-const NAMED_DATA = ['t', 'st', 'mvaxis', 'view', 'menu', 'dk', 'axis', 'u'];
+// data-* values that name a thing on the page, never content: tool, most-used tool, pane, axis, view, menu, dock side, unit
+const NAMED_DATA = ['t', 'mu', 'pane', 'st', 'mvaxis', 'view', 'menu', 'dk', 'axis', 'u'];
 // menus, sheets and boxes whose opening and closing are noted (closing with no press inside = "back")
 const OVERLAY_IDS = ['confirm', 'people', 'history', 'pages', 'lwin', 'sbox', 'sheet', 'keys', 'statusPop', 'asks', 'wipe'];
 const PANES = [['.menu', 'menu'], ['#confirm', 'confirm'], ['#sbox', 'toolbox'], ['#tbx', 'toolbox'], ['#sheet', 'sheet'], ['#keys', 'keypad'],
-  ['#stagebar', 'stagebar'], ['#bar', 'bar'], ['#chatpane', 'chat'], ['#left', '2d'], ['#right', '3d'], ['#lwin', 'layers'], ['#people', 'people']];
+  ['.pipbar', 'strip'], ['#tb3d', '3d tools'], ['#panePick', 'picker'], ['.wtab', 'dock'], ['#bar', 'bar'], ['#chatpane', 'chat'], ['#left', '2d'], ['#right', '3d'], ['#lwin', 'layers'], ['#people', 'people']];
 
 export function makeWatch(A) {
   const W = { state: 'off' };            // off | on | done (stopped, waiting for Send or Throw away)

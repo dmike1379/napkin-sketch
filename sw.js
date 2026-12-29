@@ -6,7 +6,7 @@
    The logic is the shared one: shared/offline/sw_core.js (family-shared), way 'network-first': the page and our own code
    come from the network first, so an update shows on the next open. The PDF reader (shared/vendor/pdfjs-dist/) is not
    in the list: it is kept once it was used. */
-const VERSION = 'v40';
+const VERSION = 'v41';
 const PREFIX = 'napkin-';
 // shared-files: written by family-shared tools/sync.py from shared.json. Do not edit by hand.
 const SHARED_FILES = [

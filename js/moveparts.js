@@ -317,9 +317,10 @@ export function makeMover(A) {
   });
   stepIn.addEventListener('keydown', e => { if (e.key === 'Enter') stepIn.blur(); });
 
-  // the switch beside Section view in the View menu, and a Move button in the Parts panel
+  // the switch in the 3D toolbar (app.js puts it in its slot, N-107), and a Move button in the Parts panel
   const vbtn = document.createElement('button');
-  vbtn.id = 'moveBtn'; vbtn.type = 'button'; vbtn.setAttribute('aria-pressed', 'false'); vbtn.textContent = 'Move parts: off';
+  vbtn.id = 'moveBtn'; vbtn.type = 'button'; vbtn.setAttribute('aria-pressed', 'false'); vbtn.title = 'Move parts: tap a part, then drag it (only you see the moves)';
+  vbtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg><span class="long">Move parts</span><span class="short">Move</span>';
   vbtn.onclick = () => setOn(!M.on);
   if ($('sectBtn')) $('sectBtn').after(vbtn); else if ($('viewMenu')) $('viewMenu').append(vbtn);
   const pbtn = document.createElement('button');
@@ -345,7 +346,6 @@ export function makeMover(A) {
   }
   function refresh() {
     bar.hidden = !M.on;
-    vbtn.textContent = 'Move parts: ' + (M.on ? 'on' : 'off');
     vbtn.setAttribute('aria-pressed', M.on ? 'true' : 'false'); pbtn.setAttribute('aria-pressed', M.on ? 'true' : 'false');
     pbtn.classList.toggle('go', M.on);
     if (M.on && sel >= 0) boxH.setFromObject(parts()[sel].obj);
@@ -397,7 +397,7 @@ export function makeMover(A) {
     M.on = on;
     if (!on) { if (drag) endDrag(); if (press) { clearTimeout(press.lp); press = null; } sel = -1; }   // a held view goes free when that finger lifts
     refresh();
-    if (on) A.status(A.small() ? 'Move parts is on. Make the 3D view big (Swap), then tap a part.' : 'Move parts: tap a part, then drag an arrow, the part or its ring. Only you see the moves.');
+    if (on) A.status(A.small() ? 'Move parts is on. Snap the 3D pane to a half (drag its grip to a side) or tap its Full screen, then tap a part.' : 'Move parts: tap a part, then drag an arrow, the part or its ring. Only you see the moves.');
     else A.status(poses.some(moved) ? 'Move parts is off. Your moves stay on this device (Put all parts back to undo them).' : 'Move parts is off.');
   }
 
@@ -442,7 +442,7 @@ export function makeMover(A) {
     if (!M.on) return false;
     cancelDrag();
     const pt = parts()[i];
-    if (A.small()) A.status('Make the 3D view big (Swap), then pick a part.');
+    if (A.small()) A.status('Snap the 3D pane to a half (drag its grip to a side) or tap its Full screen, then pick a part.');
     else if (!pt || !pt.shown) A.status((pt ? pt.name : 'That part') + ' is hidden. Show it first (the eye).');
     else select(i);
     return true;

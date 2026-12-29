@@ -1,6 +1,8 @@
 /* Napkin Sketch - toolbox.js
    The toolbox: one set of tools you choose, shown three ways.
-     1. The dock (#tbx): floats, snaps to any edge of the sketch, or folds to one button.
+     1. The dock (#tbx), the 2D pane's toolbar: floats, snaps to any edge of the sketch, or folds to one button. N-108: fixed
+        slots first (Undo, Redo, Reset view) and last (Hand, Snap, Tools); between them the most-used strip (up to 6 copies of
+        the tools this person uses most here, read only when the 2D pane opens: strip()) and then your tools in your order.
      2. The pop-up (#sbox): the same tools in a small grid at the pointer. S on a keyboard, press and hold on a touch screen, or the Tools button.
      3. The editor (in #sheet): add, remove, put in order, pick a layout.
    Plus the Tool options panel (#topt: what the tool in hand can change; docks the same way), the Snaps and History lists, and the
@@ -33,10 +35,11 @@
     hole: ['Hole', 'Label', 'k', '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.500" fill="currentColor"/><path d="M12 1.500v3M12 19.500v3M1.500 12h3M19.500 12h3"/>', 'Tapped, clearance or dowel; tap where each goes'], type: ['Text', 'Label', 'w', '<path d="M5 8V5h14v3M12 5v14M9 19h6"/>', 'Type text, then tap where it goes'],
     leader: ['Leader note', 'Label', '', '<path d="M4 20l7-9h4M4 20l1-5M4 20l4.500-2.500"/><path d="M17 8h5M17 11h5M17 14h3" stroke-width="1.600"/>'], notes: ['Notes block', 'Label', '', '<rect x="4" y="3" width="16" height="18" rx="1.500"/><path d="M8 8h8M8 12h8M8 16h5"/>'], rel: ['Relations', 'Label', '', '<path d="M5 21V9M5 21h14"/><path d="M5 16h5v5"/><path d="M14 4l6 6M18 2l4 4" stroke-width="1.700"/>'],
     roomTool: ['Room', 'Label', '', '<path d="M3 21V8l9-5 9 5v13zM9 21v-7h6v7"/>', 'A photo sphere of a room becomes a floor plan on the napkin'],
-    hand: ['Hand', 'View', 'h', '<path d="M8 13V5.500a1.500 1.500 0 0 1 3 0V11V3.500a1.500 1.500 0 0 1 3 0V11V5a1.500 1.500 0 0 1 3 0v9.500A6.500 6.500 0 0 1 10.500 21C7 21 5.500 18 3.500 14a1.600 1.600 0 0 1 2.700-1.600z"/>', 'Look around: one finger pans, no ink'],
-    layers: ['Layers', 'View', '', '<path d="M12 3l10 5-10 5L2 8zM3 12.500l9 4.500 9-4.500M3 16.500l9 4.500 9-4.500"/>'], snaps: ['Snap settings', 'View', '', '<path d="M5 3v8a7 7 0 0 0 14 0V3h-5v8a2 2 0 0 1-4 0V3zM5 7h5M14 7h5"/>'], hist: ['History', 'View', '', '<path d="M3 12a9 9 0 1 0 3-6.700L3 8M3 3v5h5M12 7v5l4 2"/>'], fitAll: ['Fit the drawing', 'View', '', '<path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5"/><rect x="8" y="8" width="8" height="8"/>']
+    hand: ['Hand', 'View', 'h', '<path d="M8 13V5.500a1.500 1.500 0 0 1 3 0V11V3.500a1.500 1.500 0 0 1 3 0V11V5a1.500 1.500 0 0 1 3 0v9.500A6.500 6.500 0 0 1 10.500 21C7 21 5.500 18 3.500 14a1.600 1.600 0 0 1 2.700-1.600z"/>', 'Look around: one finger pans, no ink']
   };
-  const FIXED = ['undo', 'redo', 'snap', 'unit', 'boxBtn', 'clearHold'];
+  // N-107: Layers, Snap settings and History moved to the 2D menu and the Room menu; Fit the drawing is the fixed Reset view
+  // slot. Hand has a fixed slot of its own, so it is not one of "your tools" (an old saved toolbox may still list it).
+  const FIXED_TOOLS = ['hand'];
   // kid mode (rooms opened from Cutesy Town): only these, always, in this order; no editor, no full list
   N.KID_TOOLS = ['black', 'shLine', 'shRect', 'shCircle', 'polygon', 'erase'];
   N.TOOL_INFO = T;
@@ -46,7 +49,11 @@
     const load = (k, d) => { try { return Object.assign(d, JSON.parse(A.store.getItem(k) || '{}')); } catch (e) { return d; } }, save = (k, v) => { try { A.store.setItem(k, typeof v === 'string' ? v : JSON.stringify(v)); } catch (e) { /* ignore */ } };
     const BOX = 'napkin_box', DOCK = 'napkin_docks', text = (() => { try { return A.store.getItem(BOX); } catch (e) { return null; } })();
     let box = N.readBox(text, ALL, A.unit()), touched = (() => { try { return Object.keys((JSON.parse(text) || {}).lists || {}); } catch (e) { return []; } })();
-    const list = () => { if (A.kid) return N.KID_TOOLS.slice(); const L = box.lists[box.cur].filter(id => id !== 'roomTool' || A.hasRoom()); if (A.hasRoom() && !touched.includes(box.cur) && !L.includes('roomTool')) L.splice(Math.max(0, L.indexOf('hole') + 1), 0, 'roomTool'); return L; };
+    const list = () => { if (A.kid) return N.KID_TOOLS.slice(); const L = box.lists[box.cur].filter(id => (id !== 'roomTool' || A.hasRoom()) && !FIXED_TOOLS.includes(id)); if (A.hasRoom() && !touched.includes(box.cur) && !L.includes('roomTool')) L.splice(Math.max(0, L.indexOf('hole') + 1), 0, 'roomTool'); return L; };
+    // the most-used strip (N-108 T-3, T-4): taken when the 2D pane opens (strip()), never while it is in use; each is a copy,
+    // the tool keeps its own slot too. Kid rooms have none (T-10).
+    let most = [];
+    const mostNow = () => A.kid || !A.used ? [] : N.mostUsed(A.used(), ALL.filter(id => !FIXED_TOOLS.includes(id) && (id !== 'roomTool' || A.hasRoom())), 6);
     const keepBox = () => { const o = {}; touched.forEach(k => { o[k] = box.lists[k]; }); save(BOX, { cur: box.cur, lists: o }); };
     const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; if (tag === 'button') e.type = 'button'; return e; };
     const tip = id => T[id][0] + (T[id][4] ? ': ' + T[id][4] : A.draft.hint(id) ? ': ' + A.draft.hint(id).replace(/^[^:]*: /, '') : '') + (T[id][2] ? ' (' + T[id][2].toUpperCase() + ')' : '');
@@ -97,14 +104,22 @@
       if (inDock) b.id = ['black', 'red', 'shLine', 'shRect', 'shCircle', 'erase', 'type', 'move', 'dim', 'hole', 'hand', 'roomTool'].includes(id) ? id : 't_' + id;
       return b;
     }
+    // the dock's order: Undo, Redo, Reset view | the most-used strip | your tools | Hand, Snap, Tools (kid rooms: their 6, Undo, Redo, Clear)
     function fill() {
-      for (const b of [...grid.querySelectorAll('[data-t]')]) b.remove();
-      const f = $('undo'); list().forEach(id => { const b = toolButton(id, true); b.onclick = () => run(id); grid.insertBefore(b, f); });
+      for (const b of [...grid.querySelectorAll('[data-t], [data-mu]')]) b.remove();
+      if (A.kid) { const f = $('undo'); list().forEach(id => { const b = toolButton(id, true); b.onclick = () => run(id); grid.insertBefore(b, f); }); }
+      else {
+        const end = $('snap');
+        most.filter(id => T[id]).forEach((id, i) => { const b = toolButton(id); b.removeAttribute('data-t'); b.dataset.mu = id; b.classList.add('mu'); if (i === most.length - 1) b.classList.add('mulast'); b.title = 'Most used: ' + tip(id); b.onclick = () => run(id); grid.insertBefore(b, end); });
+        list().forEach(id => { const b = toolButton(id, true); b.onclick = () => run(id); grid.insertBefore(b, end); });
+        FIXED_TOOLS.forEach(id => { const b = toolButton(id, true); b.classList.add('fixed'); b.onclick = () => run(id); grid.insertBefore(b, end); });
+      }
       A.access(); refresh(); layout();
     }
+    function strip() { const m = mostNow(); if (m.join() !== most.join()) { most = m; fill(); } }
     function refresh() {
       const on = A.on();
-      for (const b of document.querySelectorAll('#pens [data-t], #sbox [data-t]')) { const go = b.dataset.t === on; b.classList.toggle('go', go); if (b.dataset.t === 'black') b.style.color = N.INKS[A.penInk()].hex; b.setAttribute('aria-pressed', go); }
+      for (const b of document.querySelectorAll('#pens [data-t], #pens [data-mu], #sbox [data-t]')) { const id = b.dataset.t || b.dataset.mu, go = id === on; b.classList.toggle('go', go); if (id === 'black') b.style.color = N.INKS[A.penInk()].hex; b.setAttribute('aria-pressed', go); }
       options();
     }
 
@@ -118,17 +133,17 @@
     const CELL = () => small() ? 45 : 52;
     function layout() {
       const W = host.clientWidth, H = host.clientHeight; if (!W || !H || host.classList.contains('small')) return;
-      const s = small(), cell = CELL(), top = 0, free = { t: 0, b: 0, l: 0, r: 0 };
+      const s = small(), cell = CELL(), top = 0, I = A.insets ? A.insets() : { t: 0, b: 0, l: 0, r: 0 }, ins = I.t, free = Object.assign({}, I);   // N-107: clear of the pane's strip and the dock tabs
       host.classList.toggle('tight', s);
       // the options panel first, so the toolbox can stay clear of it
       const op = panels.opt, od = dock.opt, shut = optShut(), has = A.canDraw() && !!$('toptBody').querySelector('.osec:not([hidden]), #erasebar:not([hidden]), #dimbar:not([hidden]), #holebar:not([hidden])');
       op.hidden = !has || shut; minis.opt.hidden = !has || !shut || !A.canDraw();
       if (!op.hidden) {
         op.dataset.e = od.e; const side = od.e === 'l' || od.e === 'r';
-        op.style.width = side ? Math.min(210, W * 0.45) + 'px' : od.e ? 'auto' : Math.min(330, W - 8) + 'px'; op.style.maxWidth = side || !od.e ? '' : W + 'px'; op.style.maxHeight = Math.max(90, side || !od.e ? H - (od.e ? 0 : 8) : H * 0.5) + 'px';
-        const w = op.offsetWidth, h = op.offsetHeight; put(op, od, w, h, W, H, 0);
-        if (od.e && !dragging) free[od.e] = side ? w : h;
-      } else if (!minis.opt.hidden) put(minis.opt, Object.assign({}, od, od.e ? {} : {}), 46, 46, W, H, 0);
+        op.style.width = side ? Math.min(210, W * 0.45) + 'px' : od.e ? 'auto' : Math.min(330, W - 8) + 'px'; op.style.maxWidth = side || !od.e ? '' : W + 'px'; op.style.maxHeight = Math.max(90, side || !od.e ? H - ins - (od.e ? 0 : 8) : H * 0.5) + 'px';
+        const w = op.offsetWidth, h = op.offsetHeight; put(op, od, w, h, W, H, 0, I);
+        if (od.e && !dragging) free[od.e] += side ? w : h;
+      } else if (!minis.opt.hidden) put(minis.opt, od, 46, 46, W, H, 0, I);
       const tb = panels.tbx, td = dock.tbx; tb.hidden = td.shut && A.canDraw(); minis.tbx.hidden = !td.shut || !A.canDraw();
       if (!tb.hidden) {
         tb.dataset.e = td.e; const side = td.e === 'l' || td.e === 'r', n = [...grid.children].filter(b => getComputedStyle(b).display !== 'none'), units = n.reduce((a, b) => a + (b.classList.contains('pill') && !(s && b.classList.contains('big')) ? 2 : 1), 0), bar = A.canDraw() ? 26 : 0;
@@ -145,8 +160,7 @@
       const f = free || { t: 0, b: 0, l: 0, r: 0 }, clamp = (x, a, b) => Math.max(a, Math.min(Math.max(a, b), x)), y0 = f.t, y1 = H - h - f.b; let x, y;
       if (d.e === 'l' || d.e === 'r') { x = d.e === 'l' ? f.l : W - w - f.r; y = clamp(y0 + d.at * (y1 - y0), y0, y1); }
       else if (d.e) { x = clamp(d.at * (W - w), 0, W - w); y = d.e === 't' ? f.t + (top || 0) : H - h - f.b; }
-      else { x = clamp(d.x * (W - w), 0, W - w); y = clamp(d.y * (H - h), 0, H - h); }
-      y = A.clearOf(x, w, y, h, H);
+      else { x = clamp(d.x * (W - w), 0, W - w); y = clamp(f.t + d.y * (H - h - f.t), f.t, H - h); }
       e.style.left = Math.round(x) + 'px'; e.style.top = Math.round(y) + 'px';
     }
     function drag(handle, name, e0) {
@@ -218,8 +232,8 @@
       L.forEach((id, i) => { const b = toolButton(id); b.classList.toggle('chosen', id === chosen); b.dataset.i = i; mine.append(b); reorder(b, id, mine); }); B.append(mine);
       const row = el('div', 'erow'), i = L.indexOf(chosen), mk = (id, t, f, off) => { const b = el('button', '', t); b.id = id; b.disabled = off; b.onclick = f; row.append(b); };
       mk('eLeft', '\u25C0 Earlier', () => setList(N.moveTool(L, chosen, i - 1)), i < 1); mk('eRight', 'Later \u25B6', () => setList(N.moveTool(L, chosen, i + 1)), i < 0 || i === L.length - 1); mk('eRemove', 'Remove', () => { const c = chosen; chosen = null; setList(L.filter(x => x !== c)); }, i < 0 || L.length < 2);
-      mk('eReset', 'Reset', () => { chosen = null; touched = touched.filter(k => k !== box.cur); box.lists[box.cur] = N.readBox(null, ALL).lists[box.cur]; keepBox(); fill(); editor(); }, false); B.append(row);
-      for (const grp of ['Draw', 'Change', 'Label', 'View']) { B.append(el('div', 'shead', grp)); const g = el('div', 'eall'); ALL.filter(id => T[id][1] === grp && (id !== 'roomTool' || A.hasRoom())).forEach(id => { const on = L.includes(id), b = el('button', 'eadd' + (on ? ' in' : ''), svg(T[id][3]) + `<span>${T[id][0]}</span><i class="ebadge" aria-hidden="true">${on ? '\u2713' : '+'}</i>`); b.dataset.add = id; b.title = (on ? T[id][0] + ' is in your toolbox (tap to take it out). ' : 'Tap to put it on your toolbox. ') + tip(id); b.setAttribute('aria-pressed', on); b.onclick = () => { if (on) { if (L.length > 1) { if (chosen === id) chosen = null; setList(L.filter(x => x !== id)); } } else { chosen = id; setList(L.concat(id)); A.status(T[id][0] + ' is on your toolbox now, at the end. Move it with Earlier or by dragging it.'); } }; g.append(b); }); B.append(g); }
+      mk('eReset', 'Default tools', () => { chosen = null; touched = touched.filter(k => k !== box.cur); box.lists[box.cur] = N.readBox(null, ALL).lists[box.cur]; keepBox(); fill(); editor(); }, false); B.append(row);
+      for (const grp of ['Draw', 'Change', 'Label']) { B.append(el('div', 'shead', grp)); const g = el('div', 'eall'); ALL.filter(id => T[id][1] === grp && (id !== 'roomTool' || A.hasRoom())).forEach(id => { const on = L.includes(id), b = el('button', 'eadd' + (on ? ' in' : ''), svg(T[id][3]) + `<span>${T[id][0]}</span><i class="ebadge" aria-hidden="true">${on ? '\u2713' : '+'}</i>`); b.dataset.add = id; b.title = (on ? T[id][0] + ' is in your toolbox (tap to take it out). ' : 'Tap to put it on your toolbox. ') + tip(id); b.setAttribute('aria-pressed', on); b.onclick = () => { if (on) { if (L.length > 1) { if (chosen === id) chosen = null; setList(L.filter(x => x !== id)); } } else { chosen = id; setList(L.concat(id)); A.status(T[id][0] + ' is on your toolbox now, at the end. Move it with Earlier or by dragging it.'); } }; g.append(b); }); B.append(g); }
       if (again) body.scrollTop = at;
     }
     function reorder(b, id, mine) {
@@ -312,12 +326,10 @@
     }
 
     // ---------- Clear: press and hold, so a stray tap does nothing; Undo brings it all back ----------
-    { const b = $('clearHold'); let t = 0; const stop = () => { if (!t) return; clearTimeout(t); t = 0; b.classList.remove('arm'); A.status('Hold Clear until it fills. A tap does nothing.'); };
-      b.addEventListener('pointerdown', e => { if (b.disabled) return; e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ } b.classList.add('arm'); t = setTimeout(() => { t = 0; b.classList.remove('arm'); A.clear(); }, 900); }); b.addEventListener('pointerup', stop); b.addEventListener('pointercancel', stop); }
+    if (A.holdButton) A.holdButton($('clearHold'), A.clear);
 
     fill();
-    return { refresh, options, layout: () => { layout(); layout(); }, fill, openBox, closeBox, editor, snapSheet, layerSheet, closeLayers, layersOpen: () => !lwin.hidden, histSheet, closeSheet, askText, setLayout, sheet: () => sheet.hidden ? '' : sheetKind, isOpen: () => !sbox.hidden, list, cur: () => box.cur, dock: () => JSON.parse(JSON.stringify(dock)), byKey: k => (A.kid ? N.KID_TOOLS : ALL).find(id => T[id][2] === k && (id !== 'roomTool' || A.hasRoom())) || null,
+    return { refresh, options, layout: () => { layout(); layout(); }, fill, strip, most: () => most.slice(), openBox, closeBox, editor, snapSheet, layerSheet, closeLayers, layersOpen: () => !lwin.hidden, histSheet, closeSheet, askText, setLayout, sheet: () => sheet.hidden ? '' : sheetKind, isOpen: () => !sbox.hidden, list, cur: () => box.cur, dock: () => JSON.parse(JSON.stringify(dock)), byKey: k => (A.kid ? N.KID_TOOLS : ALL).find(id => T[id][2] === k && (id !== 'roomTool' || A.hasRoom())) || null,
       state: () => ({ tbx: { shut: dock.tbx.shut, e: dock.tbx.e }, opt: { shown: !$('topt').hidden, e: dock.opt.e } }), tick: () => { if (!lwin.hidden) layerSheet(true); } };
   };
-  void FIXED;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

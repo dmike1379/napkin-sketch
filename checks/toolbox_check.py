@@ -108,7 +108,18 @@ class Dev:
         g.set_default_timeout(6000); g.on('pageerror', lambda e: self.problems.append('PAGEERROR ' + str(e)[:300]))
         g.on('console', lambda m: self.problems.append('console.%s %s' % (m.type, m.text[:200])) if m.type in ('error', 'warning') and 'GPU stall' not in m.text and 'GL Driver' not in m.text else None)
         g.goto(BASE + '?fake=1'); g.wait_for_function('!document.getElementById("gBtn").disabled'); g.click('#gBtn'); g.wait_for_selector('#newBtn', state='visible'); g.click('#newBtn'); g.wait_for_function('window.NAPKIN_DEBUG && NAPKIN_DEBUG.room()')
+        g.evaluate("NAPKIN_DEBUG.paneLayout({one: '2d'})")   # the tools draw on the whole page, as before N-107 (the panes have checks/panes_check.py)
         g.wait_for_timeout(200)
+
+    def menu2d(self, item):
+        """An item of the 2D menu (N-107: under the 2D pane's name)"""
+        if self.ev('document.getElementById("menu2d").hidden'): self.tap_el('#left > .pipbar .pname')
+        self.tap_el(item)
+
+    def hold_clear(self):
+        """Clear sketch in the 2D menu: press and hold until it fills (no question; Undo brings it back)"""
+        if self.ev('document.getElementById("menu2d").hidden'): self.tap_el('#left > .pipbar .pname')
+        r = self.g.locator('#clear').bounding_box(); self.press(r['x'] + 20, r['y'] + 12, hold=1100); self.g.wait_for_timeout(250)
 
     def check(self, ok, msg):
         print(('  PASS ' if ok else '  FAIL ') + self.name + ': ' + msg, flush=True)
@@ -252,32 +263,39 @@ def ui(d):
     ev("NAPKIN_DEBUG.opts().font = ''; NAPKIN_DEBUG.tb().refresh()"); d.tap_el('#toptGen .ink[data-c="k"]'); d.tap_el('#toptGen [data-f=""]')
     # Clear needs a hold
     if d.h < 460 and g.is_visible('#topt'): d.tap_el('#toptMin')
-    d.tap_el('#clearHold'); d.check(ev('NAPKIN_DEBUG.room().shapeList().length') == 1, 'a tap on Clear does nothing'); r = g.locator('#clearHold').bounding_box(); d.press(r['x'] + 20, r['y'] + 15, hold=1100); d.check(ev('NAPKIN_DEBUG.room().shapeList().length') == 0, 'holding it clears'); d.tap_el('#undo'); d.check(ev('NAPKIN_DEBUG.room().shapeList().length') == 1, 'one Undo brings it all back')
+    d.check(g.is_hidden('#clearHold'), 'no Clear in the toolbar (N-107: it is the last item of the 2D menu)')
+    d.menu2d('#clear'); d.check(ev('NAPKIN_DEBUG.room().shapeList().length') == 1 and g.is_visible('#clear'), 'a tap on Clear does nothing (the menu stays open)'); d.hold_clear(); d.check(ev('NAPKIN_DEBUG.room().shapeList().length') == 0 and ev('document.getElementById("menu2d").hidden'), 'holding it clears, no question, and the menu closes'); d.tap_el('#undo'); d.check(ev('NAPKIN_DEBUG.room().shapeList().length') == 1, 'one Undo brings it all back')
     # layers
-    d.box(); d.tap_el('#sAll'); d.tap_el('#sbox [data-t="layers"]'); d.tap_el('#layerAdd'); d.check(ev('NAPKIN_DEBUG.curLayer()') == 1, 'a new layer, in use'); d.tap_el('#lwinClose'); d.box(); d.tap_el('#sbox [data-t="shLine"]'); d.press(*d.at(X0, 200), *d.at(X0 + 120, 240)); d.check(ev('NAPKIN_DEBUG.room().shapeList().filter(s => s.k == "l").pop().L') == 1, 'a line lands on it')
+    d.menu2d('#layersBtn'); d.tap_el('#layerAdd'); d.check(ev('NAPKIN_DEBUG.curLayer()') == 1, 'a new layer, in use'); d.tap_el('#lwinClose'); d.box(); d.tap_el('#sbox [data-t="shLine"]'); d.press(*d.at(X0, 200), *d.at(X0 + 120, 240)); d.check(ev('NAPKIN_DEBUG.room().shapeList().filter(s => s.k == "l").pop().L') == 1, 'a line lands on it')
     ev("NAPKIN_DEBUG.tb().layerSheet()"); d.tap_el('[data-l="0"] .luse'); d.tap_el('[data-l="1"] .lcol'); d.tap_el('[data-l="1"] .leye'); d.shot('11_layers'); d.check(ev('NAPKIN_DEBUG.shapes().length') == 1 and ev('NAPKIN_DEBUG.pay().length') == 1, 'hidden: not shown, not sent to the PC'); d.tap_el('[data-l="1"] .leye'); d.tap_el('[data-l="1"] .llock'); d.tap_el('#lwinClose'); d.pick('del'); d.press(*d.at(X0 + 60, 220)); d.check(ev('NAPKIN_DEBUG.shapes().length') == 2, 'locked: it cannot be deleted'); g.keyboard.press('Escape')
     # history
-    n = ev('NAPKIN_DEBUG.room().shapeList().length'); g.click('#moreBtn'); g.click('#clear'); g.click('#cyes'); g.wait_for_timeout(250); d.check(ev('NAPKIN_DEBUG.shapes().length') == 0, 'Clear from the menu'); ev('NAPKIN_DEBUG.tb().histSheet()'); g.wait_for_selector('#sheetBody [data-h="1"]'); g.wait_for_timeout(150); d.shot('12_history'); d.tap_el('#sheetBody [data-h="1"]'); g.wait_for_timeout(300); d.check(ev('NAPKIN_DEBUG.room().shapeList().length') == n, 'History: Restore puts the sketch back'); d.tap_el('#sheetClose')
+    n = ev('NAPKIN_DEBUG.room().shapeList().length'); d.hold_clear(); d.check(ev('NAPKIN_DEBUG.shapes().length') == 0, 'Clear from the 2D menu'); ev('NAPKIN_DEBUG.tb().histSheet()'); g.wait_for_selector('#sheetBody [data-h="1"]'); g.wait_for_timeout(150); d.shot('12_history'); d.tap_el('#sheetBody [data-h="1"]'); g.wait_for_timeout(300); d.check(ev('NAPKIN_DEBUG.room().shapeList().length') == n, 'History: Restore puts the sketch back'); d.tap_el('#sheetClose')
     # snaps
     ev('NAPKIN_DEBUG.tb().snapSheet()'); d.shot('13_snaps'); d.tap_el('[data-snap="ortho"] input'); d.tap_el('#sheetClose'); d.box(); d.tap_el('#sbox [data-t="shLine"]'); d.press(*d.at(X0, 80), *d.at(X0 + 100, 100)); s = ev('NAPKIN_DEBUG.room().shapeList().pop()'); d.check(abs(s['p'][0][1] - s['p'][1][1]) < 0.01, 'Ortho: the line is dead level'); ev("NAPKIN_DEBUG.opts().snaps.ortho = false")
 
 
 def panels(d):
-    g, ev = d.g, d.ev; st = lambda: ev('NAPKIN_DEBUG.stage()'); vis = lambda s: ev('(s => { const e = document.querySelector(s); return !!(e && e.offsetWidth); })("%s")' % s)
-    d.check(st() == '2d' and g.is_visible('#stagebar'), '3 panels: the sketch fills the page, the control shows'); d.tap_el('#stageNext'); d.check(st() == 'chat' and g.is_visible('#cin'), 'next: Chat, ready to type'); d.shot('20_stage_chat'); d.tap_el('#stageNext'); d.check(st() == '3d', 'next: 3D'); d.shot('21_stage_3d'); d.tap_el('#stagebar [data-st="2d"]'); d.check(st() == '2d', 'a tap on 2D goes straight there')
-    r = g.locator('#stagebar').bounding_box(); y = r['y'] + r['height'] / 2; d.press(r['x'] + r['width'] - 60, y, r['x'] + 40, y); d.check(st() == 'chat', 'a swipe on the control goes on'); d.press(r['x'] + 40, y, r['x'] + r['width'] - 60, y); d.check(st() == '2d', 'and back')
-    if not d.touch: g.keyboard.press('Escape'); g.keyboard.press('q'); d.check(st() == 'chat', 'Q goes on too'); g.keyboard.press('Shift+Q'); d.check(st() == '2d', 'Shift Q goes back')
-    for k, el in (('3d', '#right'), ('chat', '#chatpane')):
-        if not vis(el): d.tap_el('#tab_' + k)
-        d.check(vis(el), k + ': the window is open'); b = g.locator(el + ' .pipgrip').bounding_box(); M = g.locator('#main').bounding_box()
-        d.press(b['x'] + 20, b['y'] + 12, M['x'] + M['width'] / 2, M['y'] + M['height'] - 40); w = g.locator(el).bounding_box(); d.check(abs(w['y'] + w['height'] - M['y'] - M['height']) < 2, k + ': dragged down, it snaps to the bottom edge')
-        z = g.locator(el + ' .pipsize').bounding_box(); d.press(z['x'] + 10, z['y'] + 10, z['x'] - 30, z['y'] - 20); w2 = g.locator(el).bounding_box(); d.check(w2['width'] > w['width'] + 10, k + ': its corner makes it bigger')
-        if k == 'chat': d.tap_el('#cin'); g.wait_for_timeout(120); g.keyboard.type('hello'); d.check(g.input_value('#cin') == 'hello', 'typing in the chat window'); g.fill('#cin', ''); ev('document.activeElement.blur()')
-        if k == '3d': d.shot('22_windows')
-        d.tap_el(el + ' .pipmin'); d.check(not vis(el) and g.is_visible('#tab_' + k), k + ': folds to a tab')
+    """N-107 panes on this device: the strip's switch, Full screen, minimize to a tab and back, a swipe across a strip, Q,
+    a window floating and its corner (the full set at 4 sizes: checks/panes_check.py)"""
+    g, ev = d.g, d.ev; P = lambda: ev('NAPKIN_DEBUG.panes()'); vis = lambda s: ev('(s => { const e = document.querySelector(s); return !!(e && e.offsetWidth); })("%s")' % s)
+    ev("NAPKIN_DEBUG.paneLayout({a: '2d', b: '3d', sw: 'b', split: 50})"); g.wait_for_timeout(150)
+    d.check(vis('#left') and vis('#right') and not vis('#chatpane') and vis('#tab_chat'), 'halves: 2D and 3D side by side, Chat waits as a tab')
+    d.tap_el('#right .pswitch [data-pane="chat"]'); d.check(P()['b'] == 'chat' and g.is_visible('#cin'), 'the switch on the right half: Chat, ready to type'); d.shot('20_half_chat')
+    d.tap_el('#chatpane .pswitch [data-pane="3d"]'); d.check(P()['b'] == '3d', 'and back to 3D')
+    r = g.locator('#right > .pipbar').bounding_box(); y = r['y'] + r['height'] / 2; d.press(r['x'] + r['width'] - 60, y, r['x'] + 60, y); d.check(P()['b'] == 'chat', 'a swipe across the 3D strip goes on to Chat')
+    r = g.locator('#chatpane > .pipbar').bounding_box(); d.press(r['x'] + 60, y, r['x'] + r['width'] - 60, y); d.check(P()['b'] == '3d', 'and a swipe back')
+    if not d.touch: g.keyboard.press('Escape'); g.mouse.click(r['x'] + r['width'] / 2, r['y'] + 200); g.keyboard.press('q'); d.check(P()['b'] == 'chat', 'Q: the next pane in the half in use'); g.keyboard.press('Shift+Q'); d.check(P()['b'] == '3d', 'Shift Q goes back')
+    d.tap_el('#right .pipbig'); d.check(P()['full'] == '3d' and vis('#right') and not vis('#left'), 'Full screen: 3D fills the page'); d.shot('21_full_3d')
+    d.tap_el('#right .pipbig'); d.check(P()['a'] == '2d' and P()['b'] == '3d' and not P()['full'], 'Full screen again: the halves as before')
+    d.tap_el('#right .pipmin'); d.check(P()['one'] == '2d' and vis('#tab_3d'), '3D minimized: 2D fills, 3D is a tab')
+    d.tap_el('#tab_3d'); d.check(P()['b'] == '3d', 'its tab brings it back to its half')
+    ev("NAPKIN_DEBUG.paneOp('Float', 'chat')"); g.wait_for_timeout(150); d.check(vis('#chatpane') and ev('document.getElementById("chatpane").classList.contains("win")'), 'Chat floats as a window')
+    w = g.locator('#chatpane').bounding_box(); z = g.locator('#chatpane .pipsize').bounding_box(); d.press(z['x'] + 10, z['y'] + 10, z['x'] - 40, z['y'] - 20); w2 = g.locator('#chatpane').bounding_box(); d.check(w2['width'] > w['width'] + 10, 'its corner makes it bigger')
+    d.tap_el('#cin'); g.wait_for_timeout(120); g.keyboard.type('hello'); d.check(g.input_value('#cin') == 'hello', 'typing in the chat window'); g.fill('#cin', ''); ev('document.activeElement.blur()'); d.shot('22_windows')
+    d.tap_el('#chatpane .pipmin'); d.check(not vis('#chatpane') and g.is_visible('#tab_chat'), 'Chat folds to a tab')
     t = g.locator('#tab_chat').bounding_box(); M = g.locator('#main').bounding_box(); d.press(t['x'] + 10, t['y'] + 10, M['x'] + M['width'] * 0.4, M['y'] + M['height'] - 5); t = g.locator('#tab_chat').bounding_box(); d.check(abs(t['y'] + t['height'] - M['y'] - M['height']) < 2 and g.is_visible('#tab_chat'), 'a tab slides to another edge'); d.shot('23_tabs')
-    d.tap_el('#tab_3d'); d.tap_el('#right .pipbig'); d.check(st() == '3d', 'the window button fills the page with it'); lay = ev('localStorage.getItem("napkin_layout")'); d.check('"stage":"3d"' in lay and '"chat"' in lay, 'remembered on this device')
-    g.click('#viewBtn'); g.click('#three'); d.check(ev('NAPKIN_DEBUG.stage()') is None and g.is_visible('#divider') and vis('#left') and vis('#right'), 'View: Split view is still there'); d.shot('24_split'); g.click('#viewBtn'); g.click('#three'); d.check(st() == '3d', 'and 3 panels again'); d.tap_el('#stagebar [data-st="2d"]')
+    kept = ev('localStorage.getItem("napkin_panes") || ""'); d.check('"a":"2d"' in kept and '"b":"3d"' in kept, 'the layout is kept on this device')
+    ev("NAPKIN_DEBUG.paneLayout({one: '2d'})")
 
 
 def optkeys(d):
@@ -409,7 +427,7 @@ def boxes(d):
     d.box(); d.tap_el('#sEdit'); d.tap_el('#eReset'); d.tap_el('#sheetClose'); d.check(dock() == a0, 'Reset: the preset again')
     # N-99: Layers floats
     if not ev('document.getElementById("tbx").hidden'): d.tap_el('#tbxMin')
-    d.box(); d.tap_el('#sAll'); d.tap_el('#sbox [data-t="layers"]')
+    d.menu2d('#layersBtn')
     d.check(g.is_visible('#lwin') and g.is_hidden('#sheet') and ev("document.querySelectorAll('#lwinBody .lrow').length") == 1, 'N-99: Layers opens as a floating window, no dimmed page behind it'); d.shot('32_layers_float')
     L = g.locator('#left').bounding_box(); W = g.locator('#lwin').bounding_box()
     gx, gy = (L['x'] + L['width'] * 0.8, L['y'] + L['height'] * 0.55) if W['x'] < L['x'] + L['width'] * 0.5 else (L['x'] + L['width'] * 0.2, L['y'] + L['height'] * 0.55)
@@ -430,7 +448,7 @@ def boxes(d):
     L2 = g.locator('#lwin').bounding_box(); d.check(L2['y'] + L2['height'] <= d.h + 1, 'N-99: with 3 layers it still fits on the screen (bottom %d of %d)' % (L2['y'] + L2['height'], d.h))
     d.tap_el('#lwinClose'); d.check(g.is_hidden('#lwin'), 'N-99: the X closes it')
     ev("NAPKIN_DEBUG.tb().layerSheet()"); W3 = g.locator('#lwin').bounding_box(); d.check(abs(W3['x'] - L2['x']) < 2 and abs(W3['y'] - L2['y']) < 2, 'N-99: it opens again where it was left (kept on the screen whole)')
-    d.tap_el('#lwinClose'); d.tap_el('#viewBtn'); d.tap_el('#layersBtn'); d.check(g.is_visible('#lwin'), 'N-99: View > Layers... opens the same window')
+    d.tap_el('#lwinClose'); ev("NAPKIN_DEBUG.tb().layerSheet()"); d.check(g.is_visible('#lwin'), 'N-99: the 2D menu\'s Layers... and the toolbox open the same window')
     ev("document.activeElement && document.activeElement.blur && document.activeElement.blur()"); g.keyboard.press('Escape'); d.check(g.is_hidden('#lwin'), 'N-99: Esc closes it')
     g.keyboard.press('Escape')
 

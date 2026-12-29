@@ -278,11 +278,12 @@ try:
         if pg.evaluate('!!window.__napkinRoom.frozen'):
             pg.click('#unfreeze'); wait_until(pg, '!window.__napkinRoom.frozen', 10)
         pg.click('#pvlist li:nth-child(2) .pveye')
-        menu(pg, '#viewBtn', '#layout')
-        check(wait_until(pg, 'NAPKIN_DEBUG.layout().pip', 5) and pg.is_hidden('#pview'), 'picture in picture: the small 3D window shows no Parts panel')
-        menu(pg, '#viewBtn', '#swap')
-        check(wait_until(pg, 'document.getElementById("pview").offsetParent !== null', 5), 'Swap: 3D big, the panel is back')
-        menu(pg, '#viewBtn', '#layout'); wait_until(pg, '!NAPKIN_DEBUG.layout().pip', 5)
+        L0 = pg.evaluate('NAPKIN_DEBUG.panes()')
+        pg.evaluate("NAPKIN_DEBUG.paneOp('Float', '3d')")
+        check(wait_until(pg, 'document.getElementById("right").classList.contains("small")', 5) and pg.is_hidden('#pview'), 'a floating (small) 3D window shows no Parts panel')
+        pg.click('#right > .pipbar .pipbig')
+        check(wait_until(pg, 'document.getElementById("pview").offsetParent !== null', 5), 'Full screen: 3D big, the panel is back')
+        pg.evaluate("(L) => NAPKIN_DEBUG.paneLayout(L)", L0)
 
         log('2. unchanged: a single-part GLB, an STL and a parts spec show no Parts panel')
         pg.evaluate(POST, [code, model(SINGLE, 'single', feats=POST_FEATS)])
