@@ -744,7 +744,8 @@ try:
         check(wait_until(pg, 'NAPKIN_DEBUG.building()', 5) and not overlap(box('#building'), box('#clist')) and inside(box('#building'), box('#chatpane')), '"Claude is thinking..." shows in the chat (the 3D is in the dock), not over the messages')
         shot(pg, 'desk_2k_chat_half_wait')
         pg.click('#chatpane .pswitch [data-pane="3d"]')
-        check(pg.is_visible('#vbtn') and pg.is_visible('#right') and inside(box('#building'), box('#right')), '3D: the view and its tools are back; "thinking" back in the 3D pane')
+        vb = wait_until(pg, '(() => { const v = document.getElementById("vbtn"); return !!v && v.getClientRects().length > 0; })()', 3)   # the toolbar unfolds when the pane has its size again (a ResizeObserver, next frame)
+        check(vb and pg.is_visible('#right') and inside(box('#building'), box('#right')), '3D: the view and its tools are back; "thinking" back in the 3D pane (Views %s, 3D %s, thinking in it %s)' % (vb, pg.is_visible('#right'), inside(box('#building'), box('#right'))))
         pg.evaluate('(L) => NAPKIN_DEBUG.paneLayout(L)', L0)
         pg.evaluate('''(code) => window.__napkinFakeStore.client().ref('napkin/rooms/' + code).update({chat: null, wait: null})''', code)
 
@@ -759,7 +760,7 @@ try:
         view0 = pg.evaluate('NAPKIN_DEBUG.view()')
         pg.click('#freeze')
         check(wait_until(pg, 'window.__remote.frozen && window.__remote.frozen.w > 100', 10), 'Freeze: the still reaches the other device (%s px wide)' % pg.evaluate('window.__remote.frozen && window.__remote.frozen.w'))
-        check(pg.text_content('#lefttag').startswith('3D still') and pg.is_visible('#send') and pg.is_visible('#unfreeze') and not pg.is_visible('#go'), 'left pane shows the still; Send and Close still buttons appear')
+        check(pg.text_content('#lefttag').startswith('3D still') and pg.is_visible('#send') and not pg.evaluate('document.getElementById("unfreeze").hidden') and not pg.is_visible('#go'), 'left pane shows the still; Send appears, Close still is in the 2D menu')
         check(pg.evaluate('NAPKIN_DEBUG.modelParts()') == 1, 'the live 3D stays on the right')
         check(pg.evaluate('window.__remote.frozen.src.startsWith("data:image/jpeg")') and pg.evaluate('window.__remote.frozen.src.length') < 400000, 'still is a small JPEG (%d characters)' % pg.evaluate('window.__remote.frozen.src.length'))
         pg.click('#red')
@@ -781,7 +782,7 @@ try:
         check(mreq['type'] == 'markup' and mreq['png'] == 'data:image/png;base64,' and mreq['j']['strokes'][0]['c'] == 'r', 'Send: request %d of type markup, PNG with the red mark' % n)
         check(mreq['j']['model'] and mreq['j']['model']['note'] == 'Read as a 40 mm ring', 'markup request says which model it marks up')
         check(pg.evaluate('NAPKIN_DEBUG.viewTag()').startswith('Cleaned'), 'Send leaves the blue model in place')
-        pg.click('#unfreeze')
+        mclick(pg, '#unfreeze')     # N-107: Close still is in the 2D menu
         check(wait_until(pg, '!window.__remote.frozen', 5) and pg.text_content('#lefttag') == 'Sketch' and pg.is_visible('#go'), 'Close still: back to the sketch for everyone')
         check(pg.evaluate('JSON.stringify(window.__remote.strokeList())') == sketch0 and not pg.evaluate('window.__napkinFakeStore.get("napkin/rooms/%s/fs")' % code), 'sketch exactly as it was; marks on the still are gone')
         check(pg.evaluate('NAPKIN_DEBUG.view()') == view0, 'same zoom and position as before the freeze')
