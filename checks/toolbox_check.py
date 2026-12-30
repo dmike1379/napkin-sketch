@@ -250,7 +250,8 @@ def ui(d):
     def soon(js):
         try: g.wait_for_function(js, timeout=2000); return True
         except Exception: return False
-    d.tap_el('#tbxMin'); d.check(soon('() => { const m = document.getElementById("tbxMini"); return document.getElementById("tbx").hidden && m && !m.hidden && m.offsetWidth > 0; }'), 'folds to one button'); d.shot('8_folded')
+    at_min = ev('''(() => { const b = document.getElementById('tbxMin').getBoundingClientRect(), e = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2); return e ? (e.id || e.className || e.tagName) + ' at ' + Math.round(b.x) + ',' + Math.round(b.y) : 'nothing'; })()''')
+    d.tap_el('#tbxMin'); d.check(soon('() => { const m = document.getElementById("tbxMini"); return document.getElementById("tbx").hidden && m && !m.hidden && m.offsetWidth > 0; }'), 'folds to one button (under the finger: %s)' % at_min); d.shot('8_folded')
     d.tap_el('#tbxMini'); d.check(soon('() => !document.getElementById("tbx").hidden && document.getElementById("tbx").offsetWidth > 0'), 'one tap opens it again')
     grip(L['x'] + L['width'] - 3, L['y'] + 30); d.check(e()['e'] == 'r', 'docks right')
     # tool options

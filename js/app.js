@@ -3047,6 +3047,8 @@ function setL(L2, turning) {
 }
 // bring pane k to the screen if it waits in the dock (a still to mark up, a tap on Claude's note, a file opened)
 function paneShow(k) { if (lay.three && N.paneWhere(PL(), k) === 'd') setL(N.paneOpen(PL(), k, portrait())); }
+// a tab tapped: its pane comes back where it was; the 3D pane coming back too short while Move parts is on takes Full screen again
+function tabOpen(k) { setL(N.paneOpen(PL(), k, portrait())); if (k === '3d' && mover && mover.on) moveRoom(true); }
 // a dot on a pane that has news and is not on screen: its tab, or its button in a 2-way switch
 function markNew(k) {
   if (!lay.three || !shownInitial) return;
@@ -3115,9 +3117,9 @@ for (const k of STAGES) {
   const t = $('tab_' + k); let st = null;      // the tab in the dock: tap = the pane comes back where it was; drag it along any edge
   t.addEventListener('pointerdown', e => { e.preventDefault(); try { t.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ } st = { x: e.clientX, y: e.clientY, moved: false }; });
   t.addEventListener('pointermove', e => { if (!st) return; if (!st.moved && Math.hypot(e.clientX - st.x, e.clientY - st.y) < 8) return; st.moved = true; const r = mainEl.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, w = winState(k); w.e = N.edgeOf({ x, y, w: 0, h: 0 }, r.width, r.height, 1e9); w.at = Math.max(0, Math.min(1, 'lr'.includes(w.e) ? y / r.height : x / r.width)); paneApply(); });
-  const end = e => { const s = st; st = null; if (!s) return; if (s.moved) savePanes(); else if (e.type === 'pointerup') setL(N.paneOpen(PL(), k, portrait())); };
+  const end = e => { const s = st; st = null; if (!s) return; if (s.moved) savePanes(); else if (e.type === 'pointerup') tabOpen(k); };
   t.addEventListener('pointerup', end); t.addEventListener('pointercancel', end);
-  t.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setL(N.paneOpen(PL(), k, portrait())); } });
+  t.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tabOpen(k); } });
 }
 // the device turned: that orientation's own layout, the pane in use in front (P-10); nothing in progress is put away
 function turned() {
