@@ -254,8 +254,8 @@ def ui(d):
     ev("(() => { window.__minEv = []; for (const t of ['pointerdown', 'pointerup', 'click', 'touchstart', 'touchend']) document.getElementById('tbxMin').addEventListener(t, e => window.__minEv.push(t + (e.defaultPrevented ? '!' : '')), true); })()")
     FOLDED = '() => { const m = document.getElementById("tbxMini"); return document.getElementById("tbx").hidden && m && !m.hidden && m.offsetWidth > 0; }'
     d.tap_el('#tbxMin'); ok_fold = soon(FOLDED); evs = ev('window.__minEv'); again = ''
-    # the test's synthetic touch tap sometimes gets no click from Chrome right after the drag (about 1 run in 3 here, with the
-    # toolbox code before N-107 too); then one more tap, and the message says so
+    # OPEN: the test's synthetic touch tap on Fold right after the drag sometimes gets no click (about half the targeted phonetouch
+    # runs on 12/30; cause not found; also seen with this branch's toolbox.js from before the review fixes); one more tap, said in the message
     if not ok_fold and 'click' not in evs: d.tap_el('#tbxMin'); ok_fold = soon(FOLDED); again = '; no click on the first tap, folded on the second'
     d.check(ok_fold, 'folds to one button (under the finger: %s; events %s; shut %s%s)' % (at_min, evs, ev('NAPKIN_DEBUG.tb().dock().tbx.shut'), again)); d.shot('8_folded')
     d.tap_el('#tbxMini'); d.check(soon('() => !document.getElementById("tbx").hidden && document.getElementById("tbx").offsetWidth > 0'), 'one tap opens it again')

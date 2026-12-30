@@ -392,7 +392,17 @@ try:
         pg.tap('#tab_3d'); pg.wait_for_timeout(250)
         check(pg.evaluate(PANES)['one'] == '3d' and shown(pg, '#tab_2d') and shown(pg, '#tab_chat'), 'phone: the 3D tab: 3D fills, 2D and Chat wait in the dock')
         shot(pg, 'panes_phone_3d')
-        pg.tap('#tab_2d'); pg.wait_for_timeout(250)
+        # Mark up this view with 2D in the dock: the 2D pane comes forward first, then the still is fitted to it (not to a 0 px pane)
+        pg.evaluate('''() => window.__napkinFakeStore.client().ref('napkin/rooms/' + window.__napkinRoom.code).update({model: {name: 'blk', note: 'block for the still',
+            parts: [{type: 'extrude', outline: [[0, 0], [40, 0], [40, 20], [0, 20]], depth: 10}]}})''')
+        wait_until(pg, 'NAPKIN_DEBUG.note() === "block for the still"', 10); pg.wait_for_timeout(300)
+        pg.tap('#freeze')
+        ok_f = wait_until(pg, '!!(window.__napkinRoom && window.__napkinRoom.frozen)', 10); pg.wait_for_timeout(250)
+        fw = pg.evaluate('(() => { const f = window.__napkinRoom.frozen, v = NAPKIN_DEBUG.view(); return {drawn: Math.round(v.s * f.w), pad: document.getElementById("pad").clientWidth}; })()') if ok_f else {}
+        check(ok_f and where(pg, '2d') != 'd' and fw['drawn'] >= fw['pad'] * 0.5, 'phone, 2D in the dock: Mark up this view brings 2D forward and the still fills it (%s)' % fw)
+        mclick_ok = pg.evaluate('!!document.getElementById("unfreeze")')
+        if ok_f and mclick_ok: pg.evaluate('window.__napkinRoom.unfreeze()'); pg.wait_for_timeout(200)
+        if where(pg, '2d') != 'one': pg.tap('#tab_2d'); pg.wait_for_timeout(250)
         check(pg.evaluate(PANES)['one'] == '2d', 'phone: back to 2D')
         ctx.close()
 
