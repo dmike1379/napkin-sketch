@@ -2051,9 +2051,11 @@ function coverTop() {
   const bar = right.querySelector(':scope > .pipbar'), tb = $('tb3d');
   return ((bar && bar.offsetHeight) || 0) + ((tb && !tb.hidden && tb.offsetHeight) || 0);
 }
+// The Move parts bar covers the bottom: moveparts.js asks for the picture to go up by half of that (setLift). One offset for both.
+let liftUp = 0;
 function viewShift() {
-  const w = right.clientWidth, h = right.clientHeight, t = Math.min(h * 0.45, coverTop());
-  if (w && h && t > 0) cam.setViewOffset(w, h, 0, -t / 2, w, h); else cam.clearViewOffset();
+  const w = right.clientWidth, h = right.clientHeight, t = Math.min(h * 0.45, coverTop()), oy = Math.round(liftUp - t / 2);
+  if (w && h && oy) cam.setViewOffset(w, h, 0, oy, w, h); else cam.clearViewOffset();
   cam.updateProjectionMatrix();
 }
 function shapeFrom(outline, holes) {
@@ -2367,7 +2369,7 @@ function textHash(t) {
 const modelSig = m => m && m.mesh && typeof m.mesh.data === 'string' ? [m.name || '', m.mesh.format, m.mesh.data.length, textHash(m.mesh.data)].join('|') : null;
 mover = makeMover({ N, scene, cam, controls, canvas: renderer.domElement, right, kid: KID, status,
   store: store || { getItem: () => null, setItem: () => {}, removeItem: () => {} },
-  parts: () => parts, unit: () => unit, snapOn: () => snapOn, small: () => right.classList.contains('small'),
+  parts: () => parts, unit: () => unit, snapOn: () => snapOn, small: () => right.classList.contains('small'), setLift: up => { if (up !== liftUp) { liftUp = up; viewShift(); } },
   key: () => (room ? 'napkin_moves_' + room.code : null),
   pickPart: (x, y) => { const h = pickAt(x, y), p = h && partOf(h.obj); return p ? parts.indexOf(p) : -1; },
   surfacePick: (x, y) => pickSurface(x, y), moved: () => sectFollow(),
@@ -3194,9 +3196,13 @@ $('sectOff').onclick = () => { setSection(false); status('Section view off: the 
 // It folds to one button, and folds by itself while the 3D pane is too small for it (T-6); a fold is kept on this device.
 const TB3_KEY = 'napkin_tb3d';
 let tb3Shut = (() => { try { return !!store && store.getItem(TB3_KEY) === 'shut'; } catch (e) { return false; } })(), tb3Peek = false;
+// T-6: the 3D toolbar folds to one button by itself in a short or narrow 3D pane (a phone on its side, a top/bottom half on a
+// phone, a small window), where its row would cover a third of the model. Its button opens it until a tool in it is used.
+const TB3_MIN = { h: 400, w: 300 };
+const tb3Tiny = () => right.clientHeight < TB3_MIN.h || right.clientWidth < TB3_MIN.w;
 function tb3Apply() {
   const bar = $('tb3d'), mini = $('tb3dMini'); if (!bar || !mini) return;
-  const tiny = right.clientHeight < 240 || right.clientWidth < 300, shut = (tb3Shut || tiny) && !tb3Peek;
+  const tiny = tb3Tiny(), shut = (tb3Shut || tiny) && !tb3Peek;
   bar.hidden = shut; mini.hidden = !shut;
   bar.classList.remove('compact'); if (!shut && bar.scrollWidth > bar.clientWidth + 2) bar.classList.add('compact');   // too long: icon over a short word (T-7)
   right.style.setProperty('--tb3', shut ? (mini.offsetHeight + 6) + 'px' : bar.offsetHeight + 'px');   // what sits under it moves down by this much
@@ -3206,8 +3212,12 @@ if ($('fit3d')) $('fit3d').onclick = () => { if (frameModel()) { savePrefsSoon()
 if ($('partsBtn')) $('partsBtn').onclick = () => $('pvtoggle').click();
 if ($('featBtn')) $('featBtn').onclick = () => $('fthead').click();
 if ($('tb3dFold')) $('tb3dFold').onclick = () => { tb3Shut = true; tb3Peek = false; try { if (store) store.setItem(TB3_KEY, 'shut'); } catch (e) { /* ignore */ } tb3Apply(); };
-if ($('tb3dMini')) $('tb3dMini').onclick = () => { const tiny = right.clientHeight < 240 || right.clientWidth < 300; if (tiny) tb3Peek = true; else { tb3Shut = false; try { if (store) store.removeItem(TB3_KEY); } catch (e) { /* ignore */ } } tb3Apply(); };
-new ResizeObserver(() => { if (tb3Peek && (right.clientHeight >= 240 && right.clientWidth >= 300)) tb3Peek = false; tb3Apply(); }).observe(right);
+if ($('tb3dMini')) $('tb3dMini').onclick = () => { const tiny = tb3Tiny(); if (tiny) tb3Peek = true; else { tb3Shut = false; try { if (store) store.removeItem(TB3_KEY); } catch (e) { /* ignore */ } } tb3Apply(); };
+new ResizeObserver(() => { if (tb3Peek && !tb3Tiny()) tb3Peek = false; tb3Apply(); }).observe(right);
+if ($('tb3d')) $('tb3d').addEventListener('click', e => {      // opened by its button in a small pane: it folds again once a tool is used
+  const b = e.target.closest('button'); if (!tb3Peek || !b || b.id === 'vbtn' || b.id === 'tb3dFold') return;
+  setTimeout(() => { tb3Peek = false; tb3Apply(); }, 0);
+});
 if ($('moveBtn') && $('tb3d')) $('tb3d').insertBefore($('moveBtn'), $('tb3dFold'));     // N-106 makes it beside Section; its slot is after Mark up
 partsApply(); ftApply(); tb3Apply();
 $('layersBtn').onclick = () => tb.layerSheet(); $('snapsBtn').onclick = () => tb.snapSheet(); $('histBtn2').onclick = () => tb.histSheet();

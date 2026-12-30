@@ -190,7 +190,7 @@ try:
 
             log('3. %s: the 3D toolbar' % tag)
             r3 = box(pg, '#right'); t3 = box(pg, '#tb3d')
-            tiny = r3['h'] < 240 or r3['w'] < 300
+            tiny = r3['h'] < 400 or r3['w'] < 300          # app.js TB3_MIN
             if tiny:
                 check(shown(pg, '#tb3dMini') and not shown(pg, '#tb3d'), '%s: a small 3D pane folds its toolbar to one button by itself' % tag)
             else:

@@ -38,7 +38,7 @@ def wait_until(page, js, t=10):
 LIVE_HITS = []
 CLASSIC = '''try { if (!localStorage.getItem('napkin_panes')) {
   const W = innerWidth, H = innerHeight - (innerWidth < 700 ? 96 : 56), tall = innerHeight > innerWidth, L = { a: '2d', b: '3d', sw: 'b', split: 50, fl: { chat: true } };
-  const chat = tall ? { x: 8, y: Math.round(H * 0.74), w: W - 16, h: Math.round(H * 0.25), e: 'r', at: 0.7 } : { x: Math.round(W / 2 + 80), y: Math.round(H * 0.58), w: Math.round(W / 2 - 96), h: Math.round(H * 0.4), e: 'l', at: 0.7 };
+  const chat = tall ? { x: 8, y: Math.round(H * 0.74), w: W - 16, h: Math.round(H * 0.25), e: 'r', at: 0.7 } : { x: Math.round(W * 0.74), y: Math.round(H * 0.6), w: W - Math.round(W * 0.74) - 8, h: Math.round(H * 0.33), e: 'l', at: 0.7 };   // low in the 3D half's right corner, clear of the note
   localStorage.setItem('napkin_panes', JSON.stringify({ land: L, port: L, box: { land: tall ? {} : { chat }, port: tall ? { chat } : {} } })); } } catch (e) {}'''
 def no_live_db(ctx):
     # these checks were written for the split view: 2D | 3D with the chat at the bottom of the 3D side. N-107 (panes) gives that
@@ -636,7 +636,7 @@ try:
 
         log('4a4. chat reply box and answer buttons')
         pg.evaluate('''(code) => window.__napkinFakeStore.client().ref('napkin/rooms/' + code).update({chat: null, wait: null})''', code)
-        check(wait_until(pg, 'NAPKIN_DEBUG.chat() === null', 5) and pg.is_visible('#note'), 'no chat lines: the chat is hidden, the blue note shows')
+        check(wait_until(pg, 'NAPKIN_DEBUG.chat() !== null && NAPKIN_DEBUG.chat().items.length === 0', 5) and pg.is_visible('#note'), 'no chat lines: the Chat pane stays, empty (its own pane, N-107); the blue note shows')
         pg.click('#note')
         rp = pg.evaluate('NAPKIN_DEBUG.reply()')
         check(pg.is_visible('#chat') and rp['box'] and rp['focused'] and not rp['hint'], 'tapping Claude\'s blue note opens the chat with the reply box focused')
@@ -1703,10 +1703,14 @@ try:
         shot(pp, 'phone_3_viewer')
         pp.evaluate('window.__remote.passPen(window.__napkinRoom.me.id)')
         check(pp.is_visible('#black') and pp.is_hidden('#reqPen'), '390 px: full toolbar back with the pen')
-        pp.tap('#vbtn'); pp.tap('#vmenu button[data-view="top"]')
-        check(wait_until(pp, '!NAPKIN_DEBUG.camView().moving && NAPKIN_DEBUG.camView().dir[2] > 0.99', 3), 'phone: tap the cube, tap Top: the view turns (touch)')
+        folded = pp.is_visible('#tb3dMini')        # a short 3D half on a phone: the 3D toolbar starts folded to one button (T-6)
+        check(folded == (pp.evaluate('document.getElementById("right").clientHeight') < 400), 'phone: the 3D toolbar folds by itself only when the 3D pane is short')
+        if folded: pp.tap('#tb3dMini')
         vbp, rbp = pp.locator('#vbtn').bounding_box(), pp.locator('#right').bounding_box()
         check(vbp['y'] - rbp['y'] < 110 and not overlap(vbp, pp.locator('#chat').bounding_box()), 'phone: Views sits in the 3D toolbar at the top, clear of the chat')
+        pp.tap('#vbtn'); pp.tap('#vmenu button[data-view="top"]')
+        check(wait_until(pp, '!NAPKIN_DEBUG.camView().moving && NAPKIN_DEBUG.camView().dir[2] > 0.99', 3), 'phone: tap the cube, tap Top: the view turns (touch)')
+        if folded: check(wait_until(pp, '!!document.getElementById("tb3d").hidden', 2), 'phone: opened by its button, the 3D toolbar folds again once a view is picked')
         shot(pp, 'phone_4_viewcube')
         L0p = pp.evaluate('NAPKIN_DEBUG.panes()')
         pp.evaluate("NAPKIN_DEBUG.paneLayout({one: '2d', fl: {'3d': true}})")

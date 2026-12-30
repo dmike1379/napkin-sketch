@@ -527,6 +527,8 @@ body.kid #kidOld[hidden] { display: none; }
 /* ===== N-107 panes (js/app.js paneApply): every pane sits in #main by itself; .stage fills it, .half is one half, .win floats ===== */
 #main { --strip: 44px; }
 #main.three #left, #main.three #right, #main.three #chatpane { position: absolute; }
+/* each pane stacks its own strip, toolbars and windows, so a floating pane covers all of the pane under it, strip included (P-5) */
+#main.three :is(#left, #right, #chatpane) { z-index: 1; } #main.three :is(#left, #right, #chatpane).win { z-index: 5; } #main.three.wintop :is(#left, #right, #chatpane).win { z-index: 7; }
 #main.three #divider { position: absolute; z-index: 4; cursor: col-resize; touch-action: none; }
 #main.three #divider.rows { cursor: row-resize; }
 #main.three #divider.rows::after { left: 50%; right: auto; width: 48px; margin-left: -24px; top: 5px; bottom: 5px; height: auto; margin-top: 0; }

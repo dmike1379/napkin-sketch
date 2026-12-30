@@ -551,7 +551,7 @@ class Run:
         self.tap_one('#cyes'); self.frame(3)
         self.check(pg.is_visible('#watchBadge') and 'Recording' in self.ev('document.getElementById("watchText").textContent') and pg.is_visible('#watchStop'), 'the badge: %s' % self.ev('document.getElementById("watchText").textContent'))
         self.go3d(); self.tap_one(M3D); self.frame(2); self.tap_one(M3D); self.frame(2)          # open the 3D menu and back out
-        self.go_pane(); self.go3d()
+        self.go_pane(); self.pg.wait_for_timeout(700); self.go3d()          # the recorder looks at the big pane twice a second
         self.tap('#sectBtn'); self.tap('#sectBtn')
         typed = pg.is_visible('#cin')
         if typed: pg.fill('#cin', 'secret words 123')

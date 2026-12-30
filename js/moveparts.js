@@ -475,7 +475,8 @@ export function makeMover(A) {
     const key = up ? w + 'x' + h + '+' + up : '';
     if (key === lift) return;
     lift = key;
-    if (up) A.cam.setViewOffset(w, h, 0, up, w, h); else A.cam.clearViewOffset();
+    if (A.setLift) A.setLift(up);                                      // app.js adds it to its own offset (the strip and 3D toolbar above)
+    else if (up) A.cam.setViewOffset(w, h, 0, up, w, h); else A.cam.clearViewOffset();
   }
   M.frame = () => {
     liftView();
