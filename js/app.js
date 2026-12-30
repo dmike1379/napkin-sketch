@@ -3094,8 +3094,14 @@ function gripDrag(k, g) {
   g.addEventListener('pointerdown', e => { if (e.button > 0) return; e.preventDefault(); e.stopPropagation(); try { g.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ } st = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, side: '', L0: JSON.parse(JSON.stringify(PL())) }; });
   g.addEventListener('pointermove', e => {
     if (!st || st.id !== e.pointerId) return;
-    if (!st.moved && Math.hypot(e.clientX - st.x, e.clientY - st.y) < 8) return;
-    const m = mainEl.getBoundingClientRect();
+    // an edge counts once the finger has been away from the edges in this drag, or when it is pushed right up to that edge (within
+    // 6 px of it, 3 px or more toward it). A pane filling the screen has its grip in the 40 px edge zone, its middle 22 px from the
+    // edge: a 12 px slip toward the edge ends 10 px from it and does not snap; a push to the edge does, from anywhere on the grip,
+    // even a press 4 px from the edge that can't travel the 8 px a drag needs to start (P-2, P-12)
+    const m = mainEl.getBoundingClientRect(), px = e.clientX - m.left, py = e.clientY - m.top, side = N.paneSide(px, py, m.width, m.height, portrait(), 40);
+    const pushed = side && N.paneSide(px, py, m.width, m.height, portrait(), 6) === side
+      && (portrait() ? (side === 'a' ? st.y - e.clientY : e.clientY - st.y) : (side === 'a' ? st.x - e.clientX : e.clientX - st.x)) >= 3;
+    if (!st.moved && !pushed && Math.hypot(e.clientX - st.x, e.clientY - st.y) < 8) return;
     if (!st.moved) {                     // pulled out of its space: it floats under the finger, grip in hand
       st.moved = true;
       const r = paneEl[k].getBoundingClientRect();
@@ -3103,12 +3109,7 @@ function gripDrag(k, g) {
       else { st.ox = 20; st.oy = 16; PS[ori] = N.paneFloat(PL(), k); applyLayout(); }
     }
     const s = winState(k); s.x = e.clientX - m.left - st.ox; s.y = e.clientY - m.top - st.oy;
-    // an edge counts once the finger has been away from the edges in this drag, or when it is pushed right up to that edge
-    // (within 12 px, 10 px or more toward it): a pane filling the screen has its grip in the 40 px edge zone, so a small slip
-    // does not snap, and a push straight to the edge does (P-2, P-12)
-    const px = e.clientX - m.left, py = e.clientY - m.top, side = N.paneSide(px, py, m.width, m.height, portrait(), 40); if (!side) st.out = true;
-    const pushed = side && N.paneSide(px, py, m.width, m.height, portrait(), 12) === side
-      && (portrait() ? (side === 'a' ? st.y - e.clientY : e.clientY - st.y) : (side === 'a' ? st.x - e.clientX : e.clientX - st.x)) >= 10;
+    if (!side) st.out = true;
     st.side = st.out || pushed ? side : ''; dropHint(st.side);
     paneApply();
   });

@@ -488,13 +488,16 @@ try:
         fdrag(gx, gy, gx + 12, gy + 2, 4); L = pg.evaluate(PANES)
         check('pick' not in (L.get('a'), L.get('b')), 'finger: a 12 px slip to the right on the grip of a full pane does not snap: %s' % L)
         pg.evaluate("NAPKIN_DEBUG.paneLayout({one: '2d'})"); pg.wait_for_timeout(200)
+        fdrag(gx, gy, gx - 12, gy + 2, 4); L = pg.evaluate(PANES)
+        check('pick' not in (L.get('a'), L.get('b')), 'finger: a 12 px slip toward the near (left) edge does not snap either (the grip middle is %d px from it): %s' % (gx - M['x'], L))
+        pg.evaluate("NAPKIN_DEBUG.paneLayout({one: '2d'})"); pg.wait_for_timeout(200)
         fdrag(gx, gy, M['x'] + 2, gy); L = pg.evaluate(PANES)
         check(L.get('a') == '2d' and L.get('b') == 'pick' and shown(pg, '#panePick'), 'finger: a full pane pushed straight to the left edge takes the left half, the picker in the other: %s' % L)
         pg.tap('#pickClose'); pg.wait_for_timeout(250); L = pg.evaluate(PANES)
         check(L.get('one') == '2d' and not shown(pg, '#panePick'), 'finger: the picker close (x) puts the full pane back: %s' % L)
         # the whole 44 px grip takes a finger's press (check New-1: its right third went to the "2D" name button beside it): a 22 px
         # wide finger pressed at 4, 22 and 40 px across the dots and pushed to the left edge snaps the pane to the left half each time
-        for off in (22, 40):   # 4 px: with the edge rule, next commit
+        for off in (4, 22, 40):
             pg.evaluate("NAPKIN_DEBUG.paneLayout({one: '2d'})"); pg.wait_for_timeout(200)
             g = box(pg, '#left > .pipbar .pipgrip'); gy2 = g['y'] + g['h'] / 2
             fdrag(g['x'] + off, gy2, M['x'] + 1, gy2, r=11); L = pg.evaluate(PANES)
@@ -556,6 +559,10 @@ try:
         g, M = box(pg, '#left > .pipbar .pipgrip'), box(pg, '#main'); gx, gy = g['x'] + g['w'] / 2, g['y'] + g['h'] / 2
         fdrag(gx, gy, gx, M['y'] + 2); L = pg.evaluate(PANES)
         check(L.get('a') == '2d' and L.get('b') == 'pick', 'finger, upright: a full pane pushed straight to the top edge takes the top half: %s' % L)
+        pg.evaluate("NAPKIN_DEBUG.paneLayout({one: '2d'})"); pg.wait_for_timeout(200)
+        g = box(pg, '#left > .pipbar .pipgrip'); gx, gy = g['x'] + g['w'] / 2, g['y'] + g['h'] / 2
+        fdrag(gx, gy, gx + 2, gy - 12, 4); L = pg.evaluate(PANES)
+        check('pick' not in (L.get('a'), L.get('b')), 'finger, upright: a 12 px slip toward the top edge does not snap (the grip middle is %d px from it): %s' % (gy - M['y'], L))
         ctx.close()
         # Must-2: phone, a new drawing, Chat in the dock: Claude's line gives the Chat tab a dot and its words in the status line
         ctx = context(br, 390, 844, True); pg = page(ctx, 'f_phone')
