@@ -1873,10 +1873,14 @@ try:
             if w != 1280: shot(up, 'signin_2b_fit_%d' % w)
         up.set_viewport_size({'width': 1280, 'height': 800})
         up.evaluate('(t) => document.getElementById("reopen").textContent = t', t_keep)
+        # the page turned between upright and flat above; it saves this device's layout as its resize watcher catches up, so let that
+        # finish before clearing (a late save after the clear wrote the old divider back)
+        up.evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 300))))')
         up.evaluate('for (const k of ["napkin_layout", "napkin_panes", "napkin_keys", "napkin_chat", "napkin_ftree", "napkin_unit"]) localStorage.removeItem(k)')   # as on another device
+        up.wait_for_timeout(300); left = up.evaluate('localStorage.getItem("napkin_panes")')
         up.reload(wait_until='load')
-        check(wait_until(up, '!document.getElementById("reopen").hidden', 10) and wait_until(up, 'NAPKIN_DEBUG.panes() && NAPKIN_DEBUG.panes().split === 50', 5),
-              'signed in on a fresh device: the divider starts in the middle, not this device\'s %s%% (the layout stays on each device, P-11)' % lay0['split'])
+        ok_mid = wait_until(up, '!document.getElementById("reopen").hidden', 10) and wait_until(up, 'NAPKIN_DEBUG.panes() && NAPKIN_DEBUG.panes().split === 50', 5)
+        check(ok_mid, 'signed in on a fresh device: the divider starts in the middle, not this device\'s %s%% (the layout stays on each device, P-11)%s' % (lay0['split'], '' if ok_mid else ' (now %s; saved layout before the reload: %s)' % (up.evaluate('NAPKIN_DEBUG.panes() && NAPKIN_DEBUG.panes().split'), (left or 'none')[:80])))
         check(wait_until(up, 'NAPKIN_DEBUG.unit() === "in"', 5) and up.evaluate('localStorage.getItem("napkin_unit")') == 'in', 'signed in on a fresh device: inches come back from the account (sticky)')
         up.click('#reopen')
         check(wait_until(up, R + ' && %s.code === "%s" && typeof NAPKIN_DEBUG !== "undefined" && NAPKIN_DEBUG.modelParts() === 1' % (R, c1), 15)
