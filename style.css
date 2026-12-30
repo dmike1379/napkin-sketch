@@ -137,7 +137,7 @@ canvas#pad { width: 100%; height: 100%; display: block; background: #fff; touch-
 #main.pip .small #vcube, #right.narrow.picking #vcube { display: none; }
 
 /* typing keypad (over the 3D view, as in v1) */
-#keys { position: fixed; inset: auto 0 0 0; max-width: 640px; margin: 0 auto; background: #2a2f36ee; padding: 8px; border-top: 2px solid #2f7de1; z-index: 4; }
+#keys { position: fixed; inset: auto 0 0 0; max-width: 640px; margin: 0 auto; background: #2a2f36ee; padding: 8px; border-top: 2px solid #2f7de1; z-index: 8; }   /* N-107 H-5: a pop-up, over the panes and a floating pane (5-7) */
 #keys.top { z-index: 9; }   /* typing a tool option (N-93): above the floating Tools and Tool options windows, which it would sit under */
 body:has(#mvbar:not([hidden])) #keys { z-index: 9; }   /* over the Move parts bar (8) too; its own rule: a browser without :has drops only this one */
 #ktop { display: flex; gap: 8px; }

@@ -446,7 +446,8 @@ try:
         want = ['Revolve1 - profile, 360\u00b0', 'Draft1 - 2\u00b0', 'Chamfer1 - 0.5 mm', 'Fillet1 - R2', 'Hole1 - \u00d86.4 THRU']
         check(ft and ft['open'] and [t[1:] for t in ft['items']] == want, 'feature tree lists the cad_kit features in order, with icons: %s' % (ft and ft['items']))
         fb, rb1 = pg.locator('#ftree').bounding_box(), pg.locator('#right').bounding_box()
-        check(fb['x'] - rb1['x'] < 20 and fb['y'] - rb1['y'] < 60 and fb['width'] < rb1['width'] / 2, 'feature tree sits in the upper left of the 3D pane')
+        t3 = pg.locator('#tb3d').bounding_box()
+        check(fb['x'] - rb1['x'] < 20 and t3 and -1 <= fb['y'] - (t3['y'] + t3['height']) < 30 and fb['width'] < rb1['width'] / 2, 'feature tree sits in the upper left of the 3D pane, just under the 3D toolbar (N-107): %s' % fb)
         check(pg.evaluate('''(() => { const li = document.querySelector('#ftlist li').getBoundingClientRect();
             return !!document.elementFromPoint(li.x + li.width / 2, li.y + li.height / 2).closest('#ftlist li'); })()'''), 'feature rows take the tap (they open the property panel)')
         check(pg.evaluate('''(() => { const t = document.getElementById('ftree').getBoundingClientRect(), r = document.getElementById('right').getBoundingClientRect();
@@ -509,12 +510,12 @@ try:
         check(wait_until(pg, 'NAPKIN_DEBUG.chat().items.length === 3', 5) and pg.evaluate('NAPKIN_DEBUG.chat().items[2]') == 'Claude: R3 fits: the flange is 5 mm thick. \u00b7 Fillet1', "Claude's reply shows in the chat: %s" % pg.evaluate('NAPKIN_DEBUG.chat().items[2]'))
         check(wait_until(pg, 'NAPKIN_DEBUG.building() === null', 5), 'the reply clears "Claude is thinking..."')
         cb, nb = pg.locator('#chat').bounding_box(), pg.locator('#note').bounding_box()
-        check(cb['y'] + cb['height'] <= nb['y'] + 1 and cb['y'] > rpb['y'] + rpb['height'] / 2 and cb['x'] >= rpb['x'], 'chat sits at the bottom of the 3D pane, above the note')
+        check(cb['y'] > rpb['y'] + rpb['height'] / 2 and cb['x'] >= rpb['x'] and not overlap(cb, nb), 'the chat window floats low over the 3D half, clear of the note (N-107): chat %s, note %s' % (cb, nb))
         shot(pg, 'desk_2e_chat')
-        pg.click('#chead')
-        check(not pg.evaluate('NAPKIN_DEBUG.chat().open') and pg.is_hidden('#clist') and pg.evaluate('localStorage.getItem("napkin_chat")') == 'shut', 'chat header folds it (remembered)')
-        pg.click('#chead')
-        check(pg.evaluate('NAPKIN_DEBUG.chat().open'), 'and opens it again')
+        cw0 = pg.locator('#chatpane').bounding_box(); pg.click('#chatpane .pipmin')        # N-107: the Chat pane's own minimize folds it (P-6)
+        check(pg.is_hidden('#clist') and pg.is_visible('#tab_chat'), 'minimize folds the chat window to its tab in the dock')
+        pg.click('#tab_chat'); cw1 = pg.locator('#chatpane').bounding_box()
+        check(pg.is_visible('#clist') and cw1 and abs(cw1['x'] - cw0['x']) < 2 and abs(cw1['y'] - cw0['y']) < 2, 'its tab brings it back where it was (floating)')
         pg.click('#type'); pg.focus('#fpask'); pg.keyboard.type('xy')
         check(pg.input_value('#fpask') == 'xy' and pg.text_content('#kshow').strip() == '', 'typing in the chat box does not type on the sketch (Type mode on)')
         pg.fill('#fpask', ''); pg.click('#keys button[data-k="close"]'); pen(pg)
