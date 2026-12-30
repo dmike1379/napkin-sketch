@@ -448,6 +448,7 @@ async function enter(mode) {
     $('roomCode').textContent = room.code;
     setHalf(KID ? 'chat' : '3d'); curLayer = 0; histOpen(room);
     sizePad(); sizeView(); refreshAll(); camBack(); savePrefsSoon();
+    newsReady = false; { const r0 = room; setTimeout(() => { if (room === r0) newsReady = true; }, 1500); }   // what arrives in the first moments was already there
     status(room.canDraw() ? `Room ${room.code} is ready. Share the code. You have the pen: draw a shape (grid = ${N.gridSpec(unit).name}).`
       : `Joined room ${room.code}. ${room.penName() || 'Someone'} has the pen. Pinch or wheel to zoom; drag to look around.`);
     if (room.reclaimed) status('Welcome back: the pen is yours again.');   // the pen came back while joining
@@ -517,7 +518,7 @@ $('leave').onclick = async () => {
   tb.closeSheet(); tb.closeBox(); tb.closeLayers(); setSection(false);
   try { await r.leave(); } catch (e) { /* ignore */ }
   setMode('draw');
-  shownInitial = false; lastPen = null; declinedSeen = false; clearTimeout(declineTimer); $('asks').hidden = true; wasFrozen = false; sketchView = null; stillSrc = null; bgSrc = null; bgImg = null; pdfDoc = null; $('pages').hidden = true; v.s = 1; v.x = 0; v.y = 0; show({ parts: [] }, '#9aa3ad', '3D', null); waitDone = 0; showBuilding(null); selId = null; showProp(); chatForce = false; $('cin').value = ''; replyAnswers = null; $('vmenu').hidden = true; showChat();
+  shownInitial = false; newsReady = false; lastPen = null; declinedSeen = false; clearTimeout(declineTimer); $('asks').hidden = true; wasFrozen = false; sketchView = null; stillSrc = null; bgSrc = null; bgImg = null; pdfDoc = null; $('pages').hidden = true; v.s = 1; v.x = 0; v.y = 0; show({ parts: [] }, '#9aa3ad', '3D', null); waitDone = 0; showBuilding(null); selId = null; showProp(); chatForce = false; $('cin').value = ''; replyAnswers = null; $('vmenu').hidden = true; showChat();
   $('app').hidden = true; $('start').hidden = false; $('startMsg').textContent = 'You left the room. Its sketch stays.';
   try { const u = new URL(location.href); u.searchParams.delete('room'); history.replaceState(null, '', u); } catch (e) { /* ignore */ }   // a reload stays out
   closeMenus();
@@ -3006,7 +3007,7 @@ function paneApply() {
     el.classList.toggle('stage', w === 'one'); el.classList.toggle('half', w === 'a' || w === 'b'); el.classList.toggle('win', w === 'f'); el.classList.toggle('small', w === 'f');
     el.dataset.place = w; el.style.display = b ? '' : 'none'; if (b) put(el, b);
     const t = $('tab_' + k); t.hidden = w !== 'd';
-    if (t.hidden) t.classList.remove('new');
+    if (t.hidden) { t.classList.remove('new'); for (const sb of document.querySelectorAll('.pswitch [data-pane="' + k + '"].new')) sb.classList.remove('new'); }   // on screen: no news dot anywhere
     else { const s = winState(k), a = s.at, tw = t.offsetWidth, th = t.offsetHeight; t.dataset.e = s.e; t.style.left = ('lr'.includes(s.e) ? (s.e === 'l' ? 0 : W - tw) : a * (W - tw)) + 'px'; t.style.top = ('lr'.includes(s.e) ? a * (H - th) : s.e === 't' ? 0 : H - th) + 'px'; }
     stripFill(k, w, L);
   }
@@ -3050,11 +3051,17 @@ function paneShow(k) { if (lay.three && N.paneWhere(PL(), k) === 'd') setL(N.pan
 // a tab tapped: its pane comes back where it was; the 3D pane coming back too short while Move parts is on takes Full screen again
 function tabOpen(k) { setL(N.paneOpen(PL(), k, portrait())); if (k === '3d' && mover && mover.on) moveRoom(true); }
 // a dot on a pane that has news and is not on screen: its tab, or its button in a 2-way switch
+// news: lines and models that arrive after the room has loaded (newsReady), not the ones already there when it opens
+let newsReady = false;
 function markNew(k) {
-  if (!lay.three || !shownInitial) return;
+  if (!lay.three || !(newsReady || shownInitial)) return;
   const L = PL(); if (N.paneWhere(L, k) !== 'd') return;
   $('tab_' + k).classList.add('new');
   if (N.paneHalves(L) && L[L.sw] && L[L.sw] !== 'pick') { const b = paneEl[L[L.sw]].querySelector('.pswitch [data-pane="' + k + '"]'); if (b) b.classList.add('new'); }
+  if (k === 'chat' && room) {     // Chat is out of sight: Claude's newest words go to the status line too
+    const l = room.chatList(), m = l[l.length - 1];
+    if (m && m.who === 'Claude' && m.text) status('Claude in Chat: "' + (m.text.length > 70 ? m.text.slice(0, 67) + '...' : m.text) + '" Tap the Chat tab.');
+  }
 }
 const paneDesc = () => { const L = PL(); return L.full ? 'full ' + L.full : N.paneHalves(L) ? L.a + ' | ' + L.b : L.one; };   // for the watch-me log
 // ---------- the strip: grip, minimize, Full screen, a swipe across it ----------
