@@ -597,14 +597,19 @@ function showBuilding(st) {
   $('btime').textContent = st.state === 'late' ? '' : (st.secs < 60 ? st.secs + ' s' : Math.floor(st.secs / 60) + ' min ' + (st.secs % 60) + ' s');
   if (!buildTimer) buildTimer = setInterval(refreshBuilding, 1000);
 }
-let wasFrozen = false, sketchView = null;
+let wasFrozen = false, sketchView = null, stillFit = null;
+function fitStill() {           // the still, fitted to the 2D pane (95%, centered); remembered so a resize can fit it again
+  const W = pad.clientWidth || 1, H = pad.clientHeight || 1, k = Math.min(W / room.frozen.w, H / room.frozen.h) * 0.95;
+  v.s = k; v.x = (W - room.frozen.w * k) / 2; v.y = (H - room.frozen.h * k) / 2; stillFit = { s: v.s, x: v.x, y: v.y, W, H };
+}
 function frozenChanged() {
   const f = !!(room && room.frozen);
   if (f && !wasFrozen) {          // show the still, fitted to the pane; remember the sketch view
     sketchView = { s: v.s, x: v.x, y: v.y };
+    // a floating 2D window is for looking only: the still needs 2D in a real space to be marked up
+    if (lay.three && N.paneWhere(PL(), '2d') === 'f') setL(N.paneOpen(N.paneDock(PL(), '2d'), '2d', true));
     paneShow('2d');               // first: a 2D pane waiting in the dock measures 0 px, and the still would fit a 1 px box
-    const W = pad.clientWidth || 1, H = pad.clientHeight || 1, k = Math.min(W / room.frozen.w, H / room.frozen.h) * 0.95;
-    v.s = k; v.x = (W - room.frozen.w * k) / 2; v.y = (H - room.frozen.h * k) / 2;
+    stillFit = null; fitStill();
     if (!room.canDraw()) status((room.frozen.by || 'Someone') + ' froze the 3D view to mark it up.');
   } else if (!f && wasFrozen) {   // back to the hand sketch, same zoom as before
     if (sketchView) Object.assign(v, sketchView);
@@ -797,7 +802,10 @@ function bgPic() {
 }
 function sizePad() {
   const r = pad.getBoundingClientRect(), d = devicePixelRatio || 1;
-  pad.width = Math.max(1, r.width * d); pad.height = Math.max(1, r.height * d); redraw();
+  pad.width = Math.max(1, r.width * d); pad.height = Math.max(1, r.height * d);
+  // a still that nobody has zoomed or moved is fitted again when its pane changes size (Full screen, a half, the divider)
+  if (room && room.frozen && stillFit && v.s === stillFit.s && v.x === stillFit.x && v.y === stillFit.y && (pad.clientWidth !== stillFit.W || pad.clientHeight !== stillFit.H)) fitStill();
+  redraw();
 }
 // bgp: the background drawing (under the grid and the marks), or null; D: dimensions (hand sketch only)
 // gu: the grid's unit ('in' = 1/4 in squares, heavier every 1 in; else 10 mm squares). Only the screen follows the
