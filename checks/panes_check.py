@@ -476,6 +476,9 @@ try:
                 T('touchStart', [(x0, y0)], r)
                 for i in range(1, steps + 1): T('touchMove', [(x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps)], r); pg.wait_for_timeout(16)
                 T('touchEnd', []); pg.wait_for_timeout(250)
+            def ftap(x, y, r=0):
+                T('touchStart', [(x, y)], r); pg.wait_for_timeout(30); T('touchEnd', [])
+            fdrag.tap = ftap
             return fdrag
         SAY = "([c, t]) => window.__napkinFakeStore.client().ref('napkin/rooms/' + c).update({['chat/c' + Date.now() + 'q']: {who: 'Claude', text: t, at: Date.now()}})"
         MODEL = "(c) => window.__napkinFakeStore.client().ref('napkin/rooms/' + c).update({model: {name: 'blk', note: 'block to mark up', parts: [{type: 'extrude', outline: [[0, 0], [40, 0], [40, 20], [0, 20]], depth: 10}]}})"
@@ -573,6 +576,22 @@ try:
         st = pg.evaluate('NAPKIN_DEBUG.status()')
         check(pg.evaluate('document.getElementById("tab_chat").classList.contains("new")') and 'Claude in Chat' in st and '6 mm' in st, 'phone, new drawing: the Chat tab gets a dot and the status line shows the words from Claude: "%s"' % st)
         ctx.close()
+        # check New-4: the line between the halves by finger at all 3 touch sizes (upright and on the phone the press went to the 3D
+        # strip under it): a 22 px wide finger drags it, and a double-tap puts it back in the middle
+        for nm, w, h in (('tablet flat', 1280, 800), ('tablet upright', 800, 1280), ('phone', 390, 844)):
+            ctx = context(br, w, h, True); pg = page(ctx, 'f_div_%d' % w); fdrag = fingers(pg, ctx)
+            check(new_room(pg, 'Dee Divider'), 'in a room (%s, touch)' % nm)
+            pg.evaluate("NAPKIN_DEBUG.paneLayout({a: '2d', b: '3d', sw: 'b', split: 50})"); pg.wait_for_timeout(300)
+            d, M = box(pg, '#divider'), box(pg, '#main'); dx, dy = d['x'] + d['w'] / 2, d['y'] + d['h'] / 2; up = h > w
+            fdrag(dx, dy, dx if up else M['x'] + M['w'] * 0.3, M['y'] + M['h'] * 0.3 if up else dy, r=11)
+            sp = pg.evaluate(PANES)['split']
+            check(25 <= sp <= 35, 'finger (22 px wide), %s: dragging the line between the halves resizes them (%s%%; line %s)' % (nm, sp, d))
+            pg.evaluate("NAPKIN_DEBUG.paneLayout({a: '2d', b: '3d', sw: 'b', split: 30})"); pg.wait_for_timeout(300); sp0 = pg.evaluate(PANES)['split']
+            d = box(pg, '#divider'); dx, dy = d['x'] + d['w'] / 2, d['y'] + d['h'] / 2
+            fdrag.tap(dx, dy, 11); pg.wait_for_timeout(120); fdrag.tap(dx, dy, 11); pg.wait_for_timeout(250)
+            sp = pg.evaluate(PANES)['split']
+            check(sp0 == 30 and sp == 50, 'finger, %s: a double-tap on the line at %s%% puts it back in the middle (%s%%)' % (nm, sp0, sp))
+            ctx.close()
 
         br.close()
 finally:

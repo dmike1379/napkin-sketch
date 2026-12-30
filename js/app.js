@@ -3186,6 +3186,9 @@ divider.addEventListener('pointermove', e => {
 });
 const divEnd = e => { if (divDrag === e.pointerId) divDrag = null; };
 divider.addEventListener('pointerup', divEnd); divider.addEventListener('pointercancel', divEnd);
+// as on the pane grips: a finger press on the 14 px line went to the strip under it (upright and on a phone), because the browser moves a
+// finger's press to the nearest thing it thinks takes taps and pointer listeners alone don't count; a click listener makes the line one
+divider.addEventListener('click', () => {});
 applyLayout();
 
 // =====================================================================
