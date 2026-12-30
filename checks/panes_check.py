@@ -469,10 +469,12 @@ try:
         log('10. by finger: a full pane pushed to an edge, news in a new room, Mark up from a floating 2D, the folded toolbox, the picker close')
         def fingers(pg, ctx):
             cdp = ctx.new_cdp_session(pg)
-            T = lambda kind, q: cdp.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': [{'x': x, 'y': y, 'id': 0} for x, y in q]})
-            def fdrag(x0, y0, x1, y1, steps=10):
-                T('touchStart', [(x0, y0)])
-                for i in range(1, steps + 1): T('touchMove', [(x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps)]); pg.wait_for_timeout(16)
+            # r: the finger's contact radius in px (0 = a point); a real finger is about 22 px wide, and the browser may move its press
+            # to the nearest thing it thinks takes taps (touch adjustment), so the grip tests use r=11
+            T = lambda kind, q, r=0: cdp.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': [dict({'x': x, 'y': y, 'id': 0}, **({'radiusX': r, 'radiusY': r} if r else {})) for x, y in q]})
+            def fdrag(x0, y0, x1, y1, steps=10, r=0):
+                T('touchStart', [(x0, y0)], r)
+                for i in range(1, steps + 1): T('touchMove', [(x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps)], r); pg.wait_for_timeout(16)
                 T('touchEnd', []); pg.wait_for_timeout(250)
             return fdrag
         SAY = "([c, t]) => window.__napkinFakeStore.client().ref('napkin/rooms/' + c).update({['chat/c' + Date.now() + 'q']: {who: 'Claude', text: t, at: Date.now()}})"
@@ -490,6 +492,13 @@ try:
         check(L.get('a') == '2d' and L.get('b') == 'pick' and shown(pg, '#panePick'), 'finger: a full pane pushed straight to the left edge takes the left half, the picker in the other: %s' % L)
         pg.tap('#pickClose'); pg.wait_for_timeout(250); L = pg.evaluate(PANES)
         check(L.get('one') == '2d' and not shown(pg, '#panePick'), 'finger: the picker close (x) puts the full pane back: %s' % L)
+        # the whole 44 px grip takes a finger's press (check New-1: its right third went to the "2D" name button beside it): a 22 px
+        # wide finger pressed at 4, 22 and 40 px across the dots and pushed to the left edge snaps the pane to the left half each time
+        for off in (22, 40):   # 4 px: with the edge rule, next commit
+            pg.evaluate("NAPKIN_DEBUG.paneLayout({one: '2d'})"); pg.wait_for_timeout(200)
+            g = box(pg, '#left > .pipbar .pipgrip'); gy2 = g['y'] + g['h'] / 2
+            fdrag(g['x'] + off, gy2, M['x'] + 1, gy2, r=11); L = pg.evaluate(PANES)
+            check(L.get('a') == '2d' and L.get('b') == 'pick', 'finger (22 px wide): pressed %d px across the grip dots (%d px wide, %d px from the edge) and pushed to the left edge, the pane takes the left half: %s' % (off, g['w'], g['x'] - M['x'], L))
         # a floating 2D window: a finger on it says how to draw
         pg.evaluate("NAPKIN_DEBUG.paneLayout({one: '3d', fl: {'2d': true}})"); pg.wait_for_timeout(250)
         lb = box(pg, '#left'); pg.tap('#pad', position={'x': lb['w'] / 2, 'y': lb['h'] / 2}); pg.wait_for_timeout(150)

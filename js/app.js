@@ -3118,8 +3118,11 @@ function gripDrag(k, g) {
     if (s.side && e.type === 'pointerup') setL(N.paneSnap(s.L0, k, s.side)); else { Object.assign(winState(k), winClamp(k, winState(k))); setL(PL()); }
   };
   g.addEventListener('pointerup', end); g.addEventListener('pointercancel', end);
+  // a finger press near the "2D" name button beside the grip went to that button (the browser moves a finger's press to the nearest
+  // thing it thinks takes taps, and pointer listeners alone don't count): a click listener makes the whole 44 px grip one of those
+  g.addEventListener('click', () => {});
 }
-let swipe = null;                        // a swipe across a strip (away from its grip): {id, x, y, k}
+let swipe = null;                       // a swipe across a strip (away from its grip): {id, x, y, k}
 addEventListener('pointerup', e => {
   const s = swipe; if (!s || s.id !== e.pointerId) return; swipe = null;
   const dx = e.clientX - s.x, w = N.paneWhere(PL(), s.k);
