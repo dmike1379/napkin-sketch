@@ -335,7 +335,7 @@ let prefsReady = false, prefsTimer = 0, pendingCam = null, myView = {};
 function viewNow() {
   const st = N.readPrefs(myView);
   // the saved camera belongs to the saved room: a new room without a model yet has none (no stale view)
-  const o = { room: room ? room.code : st.room, cam: room && room.code !== st.room ? null : st.cam, split: lay.three ? PL().split : lay.split, pip: { on: false, big: 'left', box: null }, kb, chat: chatOpen, ftree: ftOpen, unit, snap: snapOn, edges: edgesOn };
+  const o = { room: room ? room.code : st.room, cam: room && room.code !== st.room ? null : st.cam, split: lay.three ? undefined : lay.split, pip: { on: false, big: 'left', box: null }, kb, chat: chatOpen, ftree: ftOpen, unit, snap: snapOn, edges: edgesOn };
   if (room && model.children.length) o.cam = { p: cam.position.toArray(), t: controls.target.toArray() };
   return N.viewPrefs(o);
 }

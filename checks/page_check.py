@@ -1620,9 +1620,12 @@ try:
             return window.__napkinFakeStore.client().ref('napkin/rooms/' + c).update(u); }''')
         wait_until(pp, 'NAPKIN_DEBUG.chat() && NAPKIN_DEBUG.chat().items.length === 4', 5)
         pp.wait_for_timeout(300)
-        free = pp.evaluate('''() => ['fpapply', 'fpsend', 'fpask', 'chead'].map(id => { const r = document.getElementById(id).getBoundingClientRect();
-            const el = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return id + ':' + !!(el && (el.id === id || el.closest('#' + id))); })''')
-        check(all(x.endswith(':true') for x in free), 'phone with the chat open: Apply, the chat box, Send and the chat header are all reachable (%s)' % free)
+        if not pp.is_visible('#chatpane'):     # the chat was minimized for the keypad: float it low again, as at the start
+            pp.evaluate("NAPKIN_DEBUG.paneOp('Float', 'chat')")
+            pp.evaluate("(() => { const H = innerHeight - 96; NAPKIN_DEBUG.paneBox('chat', {x: 8, y: Math.round(H * 0.74), w: innerWidth - 16, h: Math.round(H * 0.25)}); })()"); pp.wait_for_timeout(250)
+        free = pp.evaluate('''() => [['fpapply', '#fpapply'], ['fpsend', '#fpsend'], ['fpask', '#fpask'], ['chat strip', '#chatpane > .pipbar .pipmin']].map(([n, s]) => { const e0 = document.querySelector(s), r = e0.getBoundingClientRect();
+            const el = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return n + ':' + !!(el && (el === e0 || e0.contains(el))); })''')
+        check(all(x.endswith(':true') for x in free), 'phone with the chat open: Apply, the chat box, Send and the chat window\'s strip are all reachable (%s)' % free)
         shot(pp, 'phone_1f_panel_and_chat')
         pp.click('#fpclose')
         check(pp.is_visible('#ftree'), 'phone: closing the panel brings the tree back')
@@ -1849,10 +1852,10 @@ try:
         wait_until(up, '!NAPKIN_DEBUG.camView().moving', 3)
         db = up.locator('#divider').bounding_box(); up.mouse.move(db['x'] + 7, db['y'] + 200); up.mouse.down(); up.mouse.move(db['x'] - 293, db['y'] + 200, steps=5); up.mouse.up()
         split0 = up.evaluate('NAPKIN_DEBUG.panes().split')
-        check(split0 < 40 and wait_until(up, '(window.__napkinFakeStore.get("napkin/people/u_pat_lee/prefs") || {}).split === %s' % json.dumps(split0), 6), 'a change (the divider) is saved to my account about 2 s later')
-        pf = up.evaluate('window.__napkinFakeStore.get("napkin/people/u_pat_lee/prefs")')
-        check(pf['room'] == c1 and pf['pip'].startswith('0,L') and len(pf['cam'].split(',')) == 6 and isinstance(pf['split'], (int, float)) and pf['kb'] and isinstance(pf['chat'], bool),
-              'prefs: last room, camera, divider, keyboard, chat fold; the old picture in picture is always off (the panes stay on this device) (%s)' % pf)
+        check(split0 < 40 and wait_until(up, '!!window.__napkinFakeStore.get("napkin/people/u_pat_lee/prefs")', 6), 'a change (the Top view) is saved to my account about 2 s later')
+        up.evaluate('NAPKIN_DEBUG.flushPrefs()'); pf = up.evaluate('window.__napkinFakeStore.get("napkin/people/u_pat_lee/prefs")')
+        check(pf['room'] == c1 and pf['pip'].startswith('0,L') and len(pf['cam'].split(',')) == 6 and 'split' not in pf and pf['kb'] and isinstance(pf['chat'], bool),
+              'prefs: last room, camera, keyboard, chat fold; no divider and the old picture in picture always off (the pane layout stays on this device, P-11) (%s)' % pf)
         check(up.evaluate('NAPKIN.prefsOk(window.__napkinFakeStore.get("napkin/people/u_pat_lee/prefs"))'), 'every pref fits the live database rule (key letters/digits/_, number, true/false or text <= 200)')
         mclick(up, '#unit'); up.evaluate('NAPKIN_DEBUG.flushPrefs()')
         check(wait_until(up, '(window.__napkinFakeStore.get("napkin/people/u_pat_lee/prefs") || {}).unit === "in"', 5), 'the in | mm toggle is saved to my account (unit "in")')
@@ -1875,8 +1878,8 @@ try:
         up.evaluate('(t) => document.getElementById("reopen").textContent = t', t_keep)
         up.evaluate('for (const k of ["napkin_layout", "napkin_panes", "napkin_keys", "napkin_chat", "napkin_ftree", "napkin_unit"]) localStorage.removeItem(k)')   # as on another device
         up.reload(wait_until='load')
-        check(wait_until(up, '!document.getElementById("reopen").hidden', 10) and wait_until(up, 'NAPKIN_DEBUG.panes() && NAPKIN_DEBUG.panes().split === %s' % json.dumps(lay0['split']), 5),
-              'signed in on a fresh device: the divider comes back from the account (%s%%)' % lay0['split'])
+        check(wait_until(up, '!document.getElementById("reopen").hidden', 10) and wait_until(up, 'NAPKIN_DEBUG.panes() && NAPKIN_DEBUG.panes().split === 50', 5),
+              'signed in on a fresh device: the divider starts in the middle, not this device\'s %s%% (the layout stays on each device, P-11)' % lay0['split'])
         check(wait_until(up, 'NAPKIN_DEBUG.unit() === "in"', 5) and up.evaluate('localStorage.getItem("napkin_unit")') == 'in', 'signed in on a fresh device: inches come back from the account (sticky)')
         up.click('#reopen')
         check(wait_until(up, R + ' && %s.code === "%s" && typeof NAPKIN_DEBUG !== "undefined" && NAPKIN_DEBUG.modelParts() === 1' % (R, c1), 15)
