@@ -552,6 +552,7 @@ body.kid #kidOld[hidden] { display: none; }
 #main.three #chatpane .pipbar #cread { position: static; min-height: 0; height: 34px; padding: 0 12px; font-size: 14px; border-radius: 8px; }
 /* the open half (P-3): the other two panes by name */
 #panePick { position: absolute; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: #1b222b; border: 2px dashed #48505b; }
+#pickClose { position: absolute; top: 8px; right: 8px; min-width: 46px; min-height: 46px; font-size: 20px; border-radius: 10px; }
 #panePick[hidden] { display: none; } #panePick p { margin: 0; font-size: 18px; color: #b9c4d0; }
 #pickBtns { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; } #pickBtns button { min-width: 120px; min-height: 64px; font-size: 22px; font-weight: 700; border-radius: 14px; }
 /* where a dragged pane will snap (P-2) */

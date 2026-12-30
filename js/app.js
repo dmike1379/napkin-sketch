@@ -1046,7 +1046,10 @@ pad.addEventListener('pointerdown', e => {
     clearTimeout(lpTimer); lpTimer = setTimeout(() => { if (ptrs.size !== 1 || !ptrs.has(e.pointerId)) return; dropTouch(); tb.openBox(e.clientX, e.clientY, false, true); }, 550);
   }
   // Hand, a viewer, or the sketch is the small picture-in-picture window: look around only (pan; two fingers / wheel zoom), no ink, no tools
-  if (!room.canDraw() || e.button === 1 || handing || $('left').classList.contains('small')) { pan = { x: e.clientX, y: e.clientY }; return; }
+  if (!room.canDraw() || e.button === 1 || handing || $('left').classList.contains('small')) {
+    if (room.canDraw() && !handing && e.button !== 1 && $('left').classList.contains('small')) status('This window is for looking: drag its grip to a side, or tap its Full screen, to draw.');
+    pan = { x: e.clientX, y: e.clientY }; return;
+  }
   // "Set scale": 2 taps on the drawing, then the keypad for the real distance.
   // A tap counts when the finger lifts, so a two-finger pinch to zoom in first does not leave a point.
   if (scaling) { if (scaling.pts.length < 2) scaling.down = { id: e.pointerId, p: toWorld(e) }; return; }
@@ -3047,6 +3050,8 @@ function fillPicker(s, L) {
   box.dataset.key = key; box.textContent = '';
   for (const p of c) { const b = document.createElement('button'); b.type = 'button'; b.className = 'go'; b.dataset.pane = p; b.textContent = STAGE_NAME[p]; b.onclick = () => setL(N.paneSet(PL(), s, p)); box.append(b); }
 }
+// the picker's close: the pane beside it fills the page again (as before it was dragged to a side); the others stay in the dock
+if ($('pickClose')) $('pickClose').onclick = () => { const L = PL(), k = L.a === 'pick' ? L.b : L.b === 'pick' ? L.a : null; if (k && k !== 'pick') setL(N.paneClean({ one: k, split: L.split, was: L.was, fl: L.fl })); };
 // a new layout: drawn, kept, and what lives in a pane that just left the screen is put away
 function setL(L2, turning) {
   PS[ori] = N.paneClean(L2); applyLayout();
