@@ -178,7 +178,7 @@
         if (!s.moved) { if (e.type === 'pointerup' && e0) open(name); return; }
         const W = host.clientWidth, H = host.clientHeight, w = s.el.offsetWidth, h = s.el.offsetHeight, d = dock[name], fx = W > w ? s.el.offsetLeft / (W - w) : 0, f = s.el._free || { t: 0, b: 0 },
           fy = H - h - f.t > 0 ? Math.max(0, s.el.offsetTop - f.t) / (H - h - f.t) : 0, fa = H - h - f.t - f.b > 0 ? Math.max(0, s.el.offsetTop - f.t) / (H - h - f.t - f.b) : 0;
-        d.e = s.e || ''; d.x = fx; d.y = fy; d.at = d.e === 'l' || d.e === 'r' ? Math.min(1, fa) : fx;   // put() places it from the insets (the strip on top): no jump on drop keepDock(); layout(); layout();
+        d.e = s.e || ''; d.x = fx; d.y = fy; d.at = d.e === 'l' || d.e === 'r' ? Math.min(1, fa) : fx; keepDock(); layout(); layout();   // put() places it from the insets (the strip on top): no jump on drop
       };
       handle.addEventListener('pointerup', end); handle.addEventListener('pointercancel', end);
     }
