@@ -389,9 +389,11 @@ try:
         draw_loop(pg, 0.35, 0.5, 0.25)
         draw_loop(pg, 0.35, 0.5, 0.08)
         check(pg.evaluate('NAPKIN_DEBUG.working()')['text'] == 'Make it 3D', 'Make it 3D button at rest')
+        # the pulse lasts 450 ms: watch for it as it starts (a slow, loaded test machine may read it later than that)
+        pg.evaluate('''() => { window.__goSeen = ''; const g = document.getElementById('go'); new MutationObserver(() => { if (g.classList.contains('pressed') && !window.__goSeen) window.__goSeen = getComputedStyle(g).animationName; }).observe(g, {attributes: true, attributeFilter: ['class']}); }''')
         pg.click('#go')
-        wk = pg.evaluate('NAPKIN_DEBUG.working()')
-        check(wk['pressed'] and 'gopress' in wk['anim'], 'pressing Make it 3D gives an instant pulse (%s)' % wk['anim'])
+        seen = pg.evaluate('window.__goSeen')
+        check('gopress' in (seen or ''), 'pressing Make it 3D gives an instant pulse (%s)' % seen)
         check(wait_until(pg, 'NAPKIN_DEBUG.building() && NAPKIN_DEBUG.building().text === "Claude is building..."', 10), 'Make it 3D: "Claude is building..." shows in the 3D pane')
         pg.wait_for_timeout(500)
         wk = pg.evaluate('NAPKIN_DEBUG.working()')
@@ -901,7 +903,7 @@ try:
               and pg.evaluate('window.__remote.strokeList().length') == 2, 'the eraser removes that whole dim (only it), lines stay')
         # pen rule
         pg.evaluate('window.__napkinRoom.passPen("dRemote")')
-        check(pg.is_hidden('#dim') and pg.is_hidden('#dimbar'), 'without the pen there is no Dim button')
+        check((pg.is_hidden('#dim') or pg.is_disabled('#dim')) and pg.is_hidden('#dimbar'), 'without the pen the Dim button is greyed (M-1) and there is no dim bar')
         check(len(pg.evaluate('NAPKIN_DEBUG.dims()')) == 6, 'a viewer still sees the dims')
         pg.evaluate('window.__remote.addDim({k: "a", p: [[100, 400], [300, 200]], q: [150, 250], z: 22})')
         check(wait_until(pg, 'NAPKIN_DEBUG.dims().length === 7', 5), "the other pen holder's new dim shows here live")
@@ -1061,7 +1063,9 @@ try:
             return pg.evaluate('(() => { const r = window.__napkinFakeStore.get("napkin/rooms/%s/req/%d"); return {png: r.png, j: JSON.parse(r.j)}; })()' % (code, n))
         mclick(pg, '#startOver'); pg.click('#cyes'); mclick(pg, '#fit')
         pb, lb = pg.locator('#pens').bounding_box(), pg.locator('#left').bounding_box()
-        check(pb['x'] + pb['width'] <= lb['x'] + lb['width'] + 1 and pb['x'] > lb['x'] + lb['width'] / 2 and pb['y'] < lb['y'] + 30, 'the pen section is in the upper right of the sketch')
+        top2d = pg.evaluate("parseFloat(getComputedStyle(document.getElementById('main')).getPropertyValue('--strip')) || 0")   # N-107: the pane's strip is on top
+        check(pb['x'] + pb['width'] <= lb['x'] + lb['width'] + 1 and pb['x'] > lb['x'] + lb['width'] / 2 and pb['y'] < lb['y'] + top2d + 60,
+              'the pen section is in the upper right of the sketch, under its strip (%d, %d in %d, %d %d wide)' % (pb['x'], pb['y'], lb['x'], lb['y'], lb['width']))
         rad = pg.evaluate('["black", "red", "shLine", "shRect", "shCircle", "hand"].map(i => getComputedStyle(document.getElementById(i)).borderRadius)')
         sz = pg.evaluate('["black", "red", "shLine", "shRect", "shCircle", "hand"].map(i => { const r = document.getElementById(i).getBoundingClientRect(); return Math.min(r.width, r.height); })')
         check(len(rad) == 6 and min(sz) >= 40 and pg.evaluate('NAPKIN_DEBUG.pens()') == ['black'], 'pencils, shapes and Hand are finger-sized buttons; the black pencil is on (%s)' % pg.evaluate('NAPKIN_DEBUG.pens()'))
@@ -1094,8 +1098,8 @@ try:
         check(wait_until(pg, 'window.__remote.shapeList().length === 3', 5), 'Undo takes the last shape back (for everyone)')
         # Redo: lit only when something was undone; puts it back for everyone; Ctrl+Y and Ctrl+Shift+Z; a new change greys it
         rdb = pg.locator('#redo').bounding_box()
-        check(abs(rdb['width'] - ub['width']) < 1 and abs(rdb['height'] - ub['height']) < 1 and rdb['y'] > ub['y'] and rdb['x'] > lb['x'] + lb['width'] / 2,
-              'Redo is the same size as Undo, just under it in the pen section (%d x %d)' % (rdb['width'], rdb['height']))
+        check(abs(rdb['width'] - ub['width']) < 1 and abs(rdb['height'] - ub['height']) < 1 and (rdb['y'] > ub['y'] or rdb['x'] > ub['x']) and rdb['x'] > lb['x'] + lb['width'] / 2,
+              'Redo is the same size as Undo, the next slot after it (T-2) in the pen section (%d x %d at %d, %d; Undo at %d, %d)' % (rdb['width'], rdb['height'], rdb['x'], rdb['y'], ub['x'], ub['y']))
         check(pg.is_enabled('#redo'), 'after Undo, Redo is lit')
         pg.click('#redo')
         check(wait_until(pg, 'window.__remote.shapeList().length === 4', 5) and SHP()[3]['p'] == fp, 'Redo puts the shape back where it was (for everyone)')
@@ -1582,13 +1586,14 @@ try:
         wait_until(pp, '!document.getElementById("setScale").hidden', 5)
         b = bar_fits(pp, '390 px phone, pen holder with a drawing')
         check(all(i in bar_ids(b) for i in HOLDER_ONLY) and b['rows'] <= 3, '390 px with a drawing: still every tool (%d rows)' % b['rows'])
-        pp.tap('#fileBtn')
-        fm = pp.locator('#fileMenu').bounding_box()
-        check(pp.is_visible('#setScale') and pp.is_visible('#removeBg') and fm['x'] >= 0 and fm['x'] + fm['width'] <= 391, '390 px: Set scale and Remove background in the File menu, on screen')
-        pp.tap('#fileBtn')
+        pp.tap(M2D)
+        fm = pp.locator('#menu2d').bounding_box()
+        check(pp.is_visible('#setScale') and pp.is_visible('#removeBg') and fm['x'] >= 0 and fm['x'] + fm['width'] <= 391, '390 px: Set scale and Remove background in the 2D menu, on screen')
+        pp.tap(M2D)
         shot(pp, 'phone_1b_bg_bar')
         pp.evaluate('window.__napkinRoom.clearBg()')
         check(pp.evaluate('document.documentElement.scrollHeight <= innerHeight + 1'), 'nothing hangs off the bottom of the screen')
+        if pp.is_visible('#chatpane'): pp.tap('#chatpane > .pipbar .pipmin'); pp.wait_for_timeout(200)   # the floating chat (set up low on the phone) would cover the toolbar's last rows
         pp.click('#type')
         kb = pp.locator('#keys').bounding_box()
         check(kb['y'] >= lb['y'] + lb['height'] - 1, 'phone: the keypad covers the 3D view, not the sketch (keypad top %d, sketch bottom %d)' % (kb['y'], lb['y'] + lb['height']))

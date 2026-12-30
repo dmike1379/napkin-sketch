@@ -3077,7 +3077,7 @@ function gripDrag(k, g) {
     if (!st.moved) {                     // pulled out of its space: it floats under the finger, grip in hand
       st.moved = true;
       const r = paneEl[k].getBoundingClientRect();
-      if (N.paneWhere(PL(), k) === 'f') { st.ox = e.clientX - r.left; st.oy = e.clientY - r.top; }
+      if (N.paneWhere(PL(), k) === 'f') { st.ox = st.x - r.left; st.oy = st.y - r.top; }   // held where the finger pressed: no lag of the 8 px start
       else { st.ox = 20; st.oy = 16; PS[ori] = N.paneFloat(PL(), k); applyLayout(); }
     }
     const s = winState(k); s.x = e.clientX - m.left - st.ox; s.y = e.clientY - m.top - st.oy;
