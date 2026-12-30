@@ -230,6 +230,9 @@ class Run:
         return wait_until(self.pg, 'document.getElementById("left").offsetWidth > 0', 6)
 
     def go_pane(self):    # to this run's own pane (for 3d: away to the sketch first; for half: the 3D half switched to Chat)
+        if self.pane == 'half' and self.ev('NAPKIN_DEBUG.panes().full') == '3d':   # moving in a short half: 3D is Full screen, Chat waits as a tab
+            self.tap('#tab_chat')
+            return wait_until(self.pg, '!document.getElementById("right").offsetWidth && document.getElementById("chatpane").offsetWidth > 0', 6)
         if self.pane == 'half':
             self.tap('#right .pswitch [data-pane="chat"]')
             return wait_until(self.pg, 'NAPKIN_DEBUG.panes().b === "chat" && !document.getElementById("right").offsetWidth', 6)
