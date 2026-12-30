@@ -513,6 +513,27 @@ try:
         pg.tap('#tbxMini'); pg.wait_for_timeout(800)
         check(folded and not pg.evaluate('document.getElementById("tbx").hidden') and pg.evaluate('document.getElementById("tbxMini").hidden'), 'finger: fold, then one tap on the folded button opens the toolbox and it stays open')
         check(pg.evaluate('NAPKIN_DEBUG.tool()') == t0 and pg.evaluate('localStorage.getItem("napkin_use")') == u0, 'finger: that tap picks no tool and counts nothing (tool %s)' % pg.evaluate('NAPKIN_DEBUG.tool()'))
+        # Must-4 at a moved spot: find a spot (edges, then floating) where the opened toolbox has a tool under the folded button's
+        # middle (probed by keyboard, which needs no swallow), then tap it there by finger: it opens, and picks and counts nothing
+        L2 = box(pg, '#left'); cx2, cy2 = L2['x'] + L2['w'] / 2, L2['y'] + L2['h'] / 2
+        UNDER = '([x, y]) => { const e = document.elementFromPoint(x, y), b = e && e.closest("#tbx [data-t]"); return b ? "tool " + b.dataset.t : (e ? e.id || e.className || e.tagName : "nothing"); }'
+        OPENK = 'document.getElementById("tbxMini").dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true}))'
+        FOLD = 'document.getElementById("tbx").hidden && !document.getElementById("tbxMini").hidden'
+        t0 = pg.evaluate('NAPKIN_DEBUG.tool()'); spot = None; tried = []
+        for nm, tx, ty in (('on the left edge', L2['x'] + 4, cy2), ('on the top edge', cx2, L2['y'] + 3), ('on the bottom edge', cx2, L2['y'] + L2['h'] - 3), ('floating', L2['x'] + L2['w'] * 0.45, L2['y'] + L2['h'] * 0.4), ('floating low', L2['x'] + L2['w'] * 0.3, L2['y'] + L2['h'] * 0.6)):
+            gb = box(pg, '#tbxGrip'); fdrag(gb['x'] + gb['w'] / 2, gb['y'] + gb['h'] / 2, tx, ty)
+            pg.evaluate('document.getElementById("tbxMin").click()'); wait_until(pg, FOLD, 3)
+            mb = box(pg, '#tbxMini'); mx, my = mb['x'] + mb['w'] / 2, mb['y'] + mb['h'] / 2
+            pg.evaluate(OPENK); pg.wait_for_timeout(300); under = pg.evaluate(UNDER, [mx, my]); tried.append('%s: %s' % (nm, under))
+            if under.startswith('tool ') and under != 'tool ' + str(t0): spot = nm; break
+        u0 = pg.evaluate('localStorage.getItem("napkin_use")')
+        if spot:
+            pg.evaluate('document.getElementById("tbxMin").click()'); folded = wait_until(pg, FOLD, 3)
+            pg.tap('#tbxMini'); pg.wait_for_timeout(800); t1, u1 = pg.evaluate('NAPKIN_DEBUG.tool()'), pg.evaluate('localStorage.getItem("napkin_use")')
+            check(folded and not pg.evaluate('document.getElementById("tbx").hidden') and t1 == t0 and u1 == u0,
+                  'finger, toolbox %s: one tap on the folded button opens it, and the %s under the finger is not picked or counted (tool %s -> %s)' % (spot, under, t0, t1))
+        else:
+            check(False, 'finger, toolbox moved: no spot found with a tool under the folded button (%s)' % '; '.join(tried))
         # Bug-9: a news dot on the 2-way switch goes when Chat comes back by its tab
         pg.wait_for_timeout(1600); pg.evaluate(SAY, [code, 'Which side should the hole go on?']); pg.wait_for_timeout(250)
         dot = pg.evaluate(SWDOTS)
