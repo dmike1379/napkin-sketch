@@ -1620,12 +1620,9 @@ try:
             return window.__napkinFakeStore.client().ref('napkin/rooms/' + c).update(u); }''')
         wait_until(pp, 'NAPKIN_DEBUG.chat() && NAPKIN_DEBUG.chat().items.length === 4', 5)
         pp.wait_for_timeout(300)
-        if not pp.is_visible('#chatpane'):     # the chat was minimized for the keypad: float it low again, as at the start
-            pp.evaluate("NAPKIN_DEBUG.paneOp('Float', 'chat')")
-            pp.evaluate("(() => { const H = innerHeight - 96; NAPKIN_DEBUG.paneBox('chat', {x: 8, y: Math.round(H * 0.74), w: innerWidth - 16, h: Math.round(H * 0.25)}); })()"); pp.wait_for_timeout(250)
-        free = pp.evaluate('''() => [['fpapply', '#fpapply'], ['fpsend', '#fpsend'], ['fpask', '#fpask'], ['chat strip', '#chatpane > .pipbar .pipmin']].map(([n, s]) => { const e0 = document.querySelector(s), r = e0.getBoundingClientRect();
+        free = pp.evaluate('''() => [['fpapply', '#fpapply'], ['fpsend', '#fpsend'], ['fpask', '#fpask'], ['chat tab', '#tab_chat']].map(([n, s]) => { const e0 = document.querySelector(s), r = e0.getBoundingClientRect();
             const el = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return n + ':' + !!(el && (el === e0 || e0.contains(el))); })''')
-        check(all(x.endswith(':true') for x in free), 'phone with the chat open: Apply, the chat box, Send and the chat window\'s strip are all reachable (%s)' % free)
+        check(all(x.endswith(':true') for x in free), 'phone, new chat lines with the chat waiting as a tab (N-107): Apply, the ask box, Send and the Chat tab are all reachable (%s)' % free)
         shot(pp, 'phone_1f_panel_and_chat')
         pp.click('#fpclose')
         check(pp.is_visible('#ftree'), 'phone: closing the panel brings the tree back')
