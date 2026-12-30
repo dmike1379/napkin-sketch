@@ -465,6 +465,78 @@ try:
         shot(pg, 'panes_kid_tablet')
         ctx.close()
 
+        # ---------------------------------------------------------------- the independent check's fixes, by finger (12/30)
+        log('10. by finger: a full pane pushed to an edge, news in a new room, Mark up from a floating 2D, the folded toolbox, the picker close')
+        def fingers(pg, ctx):
+            cdp = ctx.new_cdp_session(pg)
+            T = lambda kind, q: cdp.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': [{'x': x, 'y': y, 'id': 0} for x, y in q]})
+            def fdrag(x0, y0, x1, y1, steps=10):
+                T('touchStart', [(x0, y0)])
+                for i in range(1, steps + 1): T('touchMove', [(x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps)]); pg.wait_for_timeout(16)
+                T('touchEnd', []); pg.wait_for_timeout(250)
+            return fdrag
+        SAY = "([c, t]) => window.__napkinFakeStore.client().ref('napkin/rooms/' + c).update({['chat/c' + Date.now() + 'q']: {who: 'Claude', text: t, at: Date.now()}})"
+        MODEL = "(c) => window.__napkinFakeStore.client().ref('napkin/rooms/' + c).update({model: {name: 'blk', note: 'block to mark up', parts: [{type: 'extrude', outline: [[0, 0], [40, 0], [40, 20], [0, 20]], depth: 10}]}})"
+        SWDOTS = 'document.querySelectorAll(".pswitch [data-pane=\'chat\'].new").length'
+        # Must-1: tablet flat, one pane fills; its grip pushed straight to the left edge snaps it to the left half; the picker's close puts it back
+        ctx = context(br, 1280, 800, True); pg = page(ctx, 'f_flat'); fdrag = fingers(pg, ctx)
+        check(new_room(pg, 'Fay Finger'), 'in a room (tablet flat, touch)')
+        pg.evaluate("NAPKIN_DEBUG.paneLayout({one: '2d'})"); pg.wait_for_timeout(200)
+        g, M = box(pg, '#left > .pipbar .pipgrip'), box(pg, '#main'); gx, gy = g['x'] + g['w'] / 2, g['y'] + g['h'] / 2
+        fdrag(gx, gy, gx + 12, gy + 2, 4); L = pg.evaluate(PANES)
+        check('pick' not in (L.get('a'), L.get('b')), 'finger: a 12 px slip to the right on the grip of a full pane does not snap: %s' % L)
+        pg.evaluate("NAPKIN_DEBUG.paneLayout({one: '2d'})"); pg.wait_for_timeout(200)
+        fdrag(gx, gy, M['x'] + 2, gy); L = pg.evaluate(PANES)
+        check(L.get('a') == '2d' and L.get('b') == 'pick' and shown(pg, '#panePick'), 'finger: a full pane pushed straight to the left edge takes the left half, the picker in the other: %s' % L)
+        pg.tap('#pickClose'); pg.wait_for_timeout(250); L = pg.evaluate(PANES)
+        check(L.get('one') == '2d' and not shown(pg, '#panePick'), 'finger: the picker close (x) puts the full pane back: %s' % L)
+        # a floating 2D window: a finger on it says how to draw
+        pg.evaluate("NAPKIN_DEBUG.paneLayout({one: '3d', fl: {'2d': true}})"); pg.wait_for_timeout(250)
+        lb = box(pg, '#left'); pg.tap('#pad', position={'x': lb['w'] / 2, 'y': lb['h'] / 2}); pg.wait_for_timeout(150)
+        check('for looking' in pg.evaluate('NAPKIN_DEBUG.status()'), 'finger: a tap on a floating 2D window says how to draw there: "%s"' % pg.evaluate('NAPKIN_DEBUG.status()'))
+        # Must-3: Mark up this view with 2D floating: 2D takes a real space, a finger marks the still; Full screen fits the still again
+        code = pg.evaluate('window.__napkinRoom.code')
+        pg.evaluate(MODEL, code); wait_until(pg, 'NAPKIN_DEBUG.note() === "block to mark up"', 10); pg.wait_for_timeout(300)
+        pg.tap('#freeze'); ok_f = wait_until(pg, '!!window.__napkinRoom.frozen', 10); pg.wait_for_timeout(300)
+        check(ok_f and where(pg, '2d') not in ('f', 'd'), 'finger: Mark up this view with 2D floating brings 2D into a real space (2D %s)' % where(pg, '2d'))
+        lb = box(pg, '#left'); cx, cy = lb['x'] + lb['w'] * 0.4, lb['y'] + lb['h'] * 0.5
+        fdrag(cx, cy, cx + 90, cy + 40)
+        check(pg.evaluate('window.__napkinRoom.strokeList("f").length') == 1, 'finger: a line drawn on the still is a mark on it')
+        pg.tap('#left > .pipbar .pipbig'); pg.wait_for_timeout(300)
+        fw = pg.evaluate('(() => { const f = window.__napkinRoom.frozen, v = NAPKIN_DEBUG.view(); return {drawn: Math.round(v.s * f.w), pad: document.getElementById("pad").clientWidth}; })()')
+        check(fw['drawn'] >= fw['pad'] * 0.6, 'finger: Full screen fits the still to the bigger pane, no Reset view needed (%s)' % fw)
+        pg.evaluate('window.__napkinRoom.unfreeze()'); pg.wait_for_timeout(200)
+        # Must-4: the folded toolbox at its starting spot opens with one finger tap and stays open; the tool and the use counts are unchanged
+        pg.evaluate("NAPKIN_DEBUG.paneLayout({a: '2d', b: '3d', sw: 'b'})"); pg.wait_for_timeout(250)
+        t0, u0 = pg.evaluate('NAPKIN_DEBUG.tool()'), pg.evaluate('localStorage.getItem("napkin_use")')
+        pg.tap('#tbxMin'); folded = wait_until(pg, 'document.getElementById("tbx").hidden && !document.getElementById("tbxMini").hidden', 3)
+        pg.tap('#tbxMini'); pg.wait_for_timeout(800)
+        check(folded and not pg.evaluate('document.getElementById("tbx").hidden') and pg.evaluate('document.getElementById("tbxMini").hidden'), 'finger: fold, then one tap on the folded button opens the toolbox and it stays open')
+        check(pg.evaluate('NAPKIN_DEBUG.tool()') == t0 and pg.evaluate('localStorage.getItem("napkin_use")') == u0, 'finger: that tap picks no tool and counts nothing (tool %s)' % pg.evaluate('NAPKIN_DEBUG.tool()'))
+        # Bug-9: a news dot on the 2-way switch goes when Chat comes back by its tab
+        pg.wait_for_timeout(1600); pg.evaluate(SAY, [code, 'Which side should the hole go on?']); pg.wait_for_timeout(250)
+        dot = pg.evaluate(SWDOTS)
+        pg.tap('#tab_chat'); pg.wait_for_timeout(300)
+        check(dot >= 1 and pg.evaluate(SWDOTS) == 0 and where(pg, 'chat') != 'd', 'finger: the news dot on the switch (%d) goes when Chat comes back by its tab' % dot)
+        ctx.close()
+        # Must-1 upright: one pane fills; its grip pushed straight to the top edge takes the top half
+        ctx = context(br, 800, 1280, True); pg = page(ctx, 'f_tall'); fdrag = fingers(pg, ctx)
+        check(new_room(pg, 'Tad Tall'), 'in a room (tablet upright, touch)')
+        pg.evaluate("NAPKIN_DEBUG.paneLayout({one: '2d'})"); pg.wait_for_timeout(200)
+        g, M = box(pg, '#left > .pipbar .pipgrip'), box(pg, '#main'); gx, gy = g['x'] + g['w'] / 2, g['y'] + g['h'] / 2
+        fdrag(gx, gy, gx, M['y'] + 2); L = pg.evaluate(PANES)
+        check(L.get('a') == '2d' and L.get('b') == 'pick', 'finger, upright: a full pane pushed straight to the top edge takes the top half: %s' % L)
+        ctx.close()
+        # Must-2: phone, a new drawing, Chat in the dock: Claude's line gives the Chat tab a dot and its words in the status line
+        ctx = context(br, 390, 844, True); pg = page(ctx, 'f_phone')
+        check(new_room(pg, 'Pia Phone'), 'in a room (phone, touch)')
+        pg.wait_for_timeout(1800)
+        check(where(pg, 'chat') == 'd', 'phone: Chat starts in the dock')
+        pg.evaluate(SAY, [pg.evaluate('window.__napkinRoom.code'), 'Should the slot be 6 mm or 8 mm wide?']); pg.wait_for_timeout(300)
+        st = pg.evaluate('NAPKIN_DEBUG.status()')
+        check(pg.evaluate('document.getElementById("tab_chat").classList.contains("new")') and 'Claude in Chat' in st and '6 mm' in st, 'phone, new drawing: the Chat tab gets a dot and the status line shows the words from Claude: "%s"' % st)
+        ctx.close()
+
         br.close()
 finally:
     srv.terminate()
