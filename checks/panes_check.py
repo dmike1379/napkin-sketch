@@ -341,6 +341,20 @@ try:
         check(25 <= sp <= 35, 'drag the line: the halves resize (%s%%)' % sp)
         d = box(pg, '#divider'); pg.mouse.dblclick(d['x'] + d['w'] / 2, d['y'] + d['h'] / 2); pg.wait_for_timeout(150)
         check(pg.evaluate(PANES)['split'] == 50, 'double-tap the line: 50/50')
+        # a small slip on the grip of a pane that fills the page (its grip is in the edge zone) does not snap it to a half (P-2, P-12)
+        L1 = pg.evaluate(PANES)
+        pg.evaluate("NAPKIN_DEBUG.paneLayout({one: '2d'})"); pg.wait_for_timeout(150)
+        g = box(pg, '#left .pipbar .pipgrip'); gx, gy = g['x'] + g['w'] / 2, g['y'] + g['h'] / 2
+        pg.mouse.move(gx, gy); pg.mouse.down(); pg.mouse.move(gx + 12, gy + 3, steps=3); pg.mouse.up(); pg.wait_for_timeout(150)
+        L = pg.evaluate(PANES)
+        check('pick' not in (L.get('a'), L.get('b')) and not shown(pg, '#panePick'), 'a 12 px slip on the grip of a pane that fills the page: no snap, no picker: %s' % L)
+        # a floating chat at the smallest start size: Minimize and Full screen stay inside its strip (P-1)
+        pg.evaluate("NAPKIN_DEBUG.paneLayout({a: '2d', b: '3d', sw: 'b'})"); pg.evaluate("NAPKIN_DEBUG.paneOp('Float', 'chat')")
+        pg.evaluate("NAPKIN_DEBUG.paneBox('chat', {x: 200, y: 150, w: 240, h: 320})"); pg.wait_for_timeout(200)
+        cp = box(pg, '#chatpane')
+        check(cp and cp['w'] <= 250 and all(inside(box(pg, '#chatpane > .pipbar ' + s), cp) for s in ('.pipmin', '.pipbig')),
+              'a floating chat %s px wide: Minimize and Full screen are inside it' % (cp and cp['w']))
+        pg.evaluate('(L) => NAPKIN_DEBUG.paneLayout(L)', L1); pg.wait_for_timeout(150)
         # the layout is kept on this device, and comes back after a reload
         pg.evaluate("NAPKIN_DEBUG.paneOp('Set', 'b', 'chat')")
         pg.reload(wait_until='load')

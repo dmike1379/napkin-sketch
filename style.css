@@ -539,12 +539,13 @@ body.kid #kidOld[hidden] { display: none; }
 #main.three .win > .pipbar { background: #2f5f9e; }
 #main.three .pipbar .pipgrip { flex: none; width: 44px; font-size: 20px; line-height: var(--strip); text-align: center; }
 #main.three .pipbar .pipsize { display: none; } #main.three .win > .pipbar .pipsize { display: block; width: 26px; }
-#main.three .pipbar .pname { flex: none; display: flex; align-items: center; gap: 4px; padding: 0 12px; min-height: 0; font-size: 16px; font-weight: 700; border-radius: 0; background: transparent; color: #fff; }
+#main.three .pipbar .pname { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; display: flex; align-items: center; gap: 4px; padding: 0 12px; min-height: 0; font-size: 16px; font-weight: 700; border-radius: 0; background: transparent; color: #fff; }
 #main.three .pipbar button.pname.open { background: #3a4757; }
-#main.three .pipbar .pfill { flex: 1; min-width: 6px; display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding-right: 6px; }
+#main.three .pipbar .pfill { flex: 1 1 0; min-width: 0; overflow: hidden; display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding-right: 6px; }
+/* P-1: Minimize and Full screen never shrink; in a narrow window the name, the switch and Read to me give way */
 #main.three .pipbar .pipmin, #main.three .pipbar .pipbig { display: block; flex: none; min-width: 46px; padding: 0 10px; font-size: 20px; border-radius: 0; background: transparent; color: #fff; }
 #main.three .pipbar .pipbig.on { background: #2f7de1; }
-.pswitch { display: flex; align-items: center; margin: 5px 4px; } .pswitch[hidden] { display: none; }
+.pswitch { display: flex; flex: 0 1 auto; min-width: 0; overflow: hidden; align-items: center; margin: 5px 4px; } .pswitch[hidden] { display: none; }
 .pswitch button { min-height: 0; height: 100%; padding: 0 14px; font-size: 15px; font-weight: 600; border-radius: 0; background: #1d2632; color: #fff; border: 1px solid #5a6b80; }
 .pswitch button:first-child { border-radius: 10px 0 0 10px; border-right: 0; } .pswitch button:last-child { border-radius: 0 10px 10px 0; }
 .pswitch button.on { background: #2f7de1; border-color: #8fc1ff; }

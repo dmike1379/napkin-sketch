@@ -303,7 +303,13 @@ class Run:
         self.check(self.post_dog(), "Claude's model again replaces the file (3 parts)")
 
         self.step(4, 'Move parts on (3D toolbar)', 'the move bar shows, nothing picked, no handles')
+        h0 = self.ev('document.getElementById("right").clientHeight')
         self.tap('#moveBtn'); st = self.mv()
+        if h0 < 400:     # a 3D half too short for the bar and the handles (a phone): it takes Full screen while moving
+            self.check(self.ev('NAPKIN_DEBUG.panes().full') == '3d', 'a 3D pane %d px tall: Full screen while moving' % h0)
+            self.tap('#mvdone'); self.frame(2)
+            self.check(not self.ev('NAPKIN_DEBUG.panes().full') and self.ev('document.getElementById("right").clientHeight') == h0, 'Done: the layout from before comes back')
+            self.tap('#moveBtn'); st = self.mv()
         self.check(st['on'] and st['sel'] == -1 and not st['gizmo'] and pg.is_visible('#mvbar') and self.ev('document.getElementById("moveBtn").getAttribute("aria-pressed")') == 'true',
                    'on: bar shown, nothing picked, View menu says on')
         bar, right = self.rect('#mvbar'), self.rect('#right')

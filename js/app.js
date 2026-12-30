@@ -356,7 +356,7 @@ function flushPrefs() {
 function applyPrefs(prefs) {
   const st = N.readPrefs(prefs);
   myView = N.viewPrefs(Object.assign({}, st));
-  if (st.split !== null && !KID) { PL().split = st.split; applyLayout(); }
+  if (st.split !== null && !KID && !lay.three) { lay.split = st.split; applyLayout(); }   // N-107 panes: the split stays on this device (P-11)
   if (st.kb) { kb = Object.assign({ float: false, x: 0, y: 0, w: 420, h: 360 }, st.kb); kbApply(); try { if (store) store.setItem(KB_KEY, JSON.stringify(kb)); } catch (e) { /* ignore */ } }
   if (st.chat !== null) { chatOpen = st.chat; try { if (store) store.setItem(CHAT_KEY, chatOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } showChat(); }
   if (st.ftree !== null) { ftOpen = st.ftree; try { if (store) store.setItem(FT_KEY, ftOpen ? 'open' : 'shut'); } catch (e) { /* ignore */ } ftApply(); }
@@ -601,9 +601,9 @@ function frozenChanged() {
   const f = !!(room && room.frozen);
   if (f && !wasFrozen) {          // show the still, fitted to the pane; remember the sketch view
     sketchView = { s: v.s, x: v.x, y: v.y };
+    paneShow('2d');               // first: a 2D pane waiting in the dock measures 0 px, and the still would fit a 1 px box
     const W = pad.clientWidth || 1, H = pad.clientHeight || 1, k = Math.min(W / room.frozen.w, H / room.frozen.h) * 0.95;
     v.s = k; v.x = (W - room.frozen.w * k) / 2; v.y = (H - room.frozen.h * k) / 2;
-    paneShow('2d');
     if (!room.canDraw()) status((room.frozen.by || 'Someone') + ' froze the 3D view to mark it up.');
   } else if (!f && wasFrozen) {   // back to the hand sketch, same zoom as before
     if (sketchView) Object.assign(v, sketchView);
@@ -1632,7 +1632,10 @@ function holdButton(b, act) {
   const stop = () => { if (!t) return; clearTimeout(t); t = 0; b.classList.remove('arm'); status('Hold Clear until it fills. A tap does nothing.'); };
   b.addEventListener('pointerdown', e => { if (b.disabled) return; e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ } b.classList.add('arm'); t = setTimeout(() => { t = 0; b.classList.remove('arm'); closeMenus(); act(); }, 900); });
   b.addEventListener('pointerup', stop); b.addEventListener('pointercancel', stop);
-  b.addEventListener('click', e => e.stopPropagation());     // the menu stays open on a tap, so the words "hold" stay in sight
+  b.addEventListener('click', e => {     // the menu stays open on a tap, so the words "hold" stay in sight
+    e.stopPropagation();
+    if (e.detail === 0 && !b.disabled) { closeMenus(); act(); }   // Enter or Space (no pointer): a key press is on purpose; Undo brings it back
+  });
 }
 holdButton($('clear'), () => { if (room && room.canDraw()) { draft.cancel(); wipeDo('clear'); } });
 $('cno').onclick = () => { $('confirm').hidden = true; confirmAct = null; };
@@ -2367,7 +2370,15 @@ function textHash(t) {
   return (a >>> 0).toString(36) + '.' + (b >>> 0).toString(36);
 }
 const modelSig = m => m && m.mesh && typeof m.mesh.data === 'string' ? [m.name || '', m.mesh.format, m.mesh.data.length, textHash(m.mesh.data)].join('|') : null;
-mover = makeMover({ N, scene, cam, controls, canvas: renderer.domElement, right, kid: KID, status,
+// Move parts in a 3D pane too short for its bar and the handles (a phone's half, under 400 px tall, like the 3D toolbar's fold, T-6):
+// the 3D pane takes Full screen while moving, and Done puts the layout back (unless Full screen was ended by hand meanwhile)
+let moveFulled = false;
+function moveRoom(on) {
+  if (!lay.three) return; const L = PL();
+  if (on && !L.full && right.clientHeight && right.clientHeight < 400 && !right.classList.contains('small')) { moveFulled = true; setL(N.paneFull(L, '3d')); }
+  else if (!on && moveFulled) { moveFulled = false; if (L.full === '3d') setL(N.paneFull(L, '3d')); }
+}
+mover = makeMover({ N, scene, cam, controls, canvas: renderer.domElement, right, kid: KID, status, onToggle: on => moveRoom(on),
   store: store || { getItem: () => null, setItem: () => {}, removeItem: () => {} },
   parts: () => parts, unit: () => unit, snapOn: () => snapOn, small: () => right.classList.contains('small'), setLift: up => { if (up !== liftUp) { liftUp = up; viewShift(); } },
   key: () => (room ? 'napkin_moves_' + room.code : null),
@@ -2825,7 +2836,16 @@ function drawTriad() {
 }
 $('vbtn').onclick = () => { const m = $('vmenu'); m.hidden = !m.hidden; $('vbtn').setAttribute('aria-expanded', m.hidden ? 'false' : 'true');
   // a short 3D pane (phone, divider low): open the menu beside the cube instead of above it, so it is not cut off
-  if (!m.hidden) { m.classList.remove('side'); if (m.getBoundingClientRect().top < right.getBoundingClientRect().top + 4) m.classList.add('side'); } };
+  if (!m.hidden) { m.classList.remove('side'); if (m.getBoundingClientRect().top < right.getBoundingClientRect().top + 4) m.classList.add('side'); }
+  if (!m.hidden && m.closest('#tb3d')) {   // in the 3D toolbar it floats (position: fixed) under the button, on screen, never over it
+    const r = $('vbtn').getBoundingClientRect(), mw = m.offsetWidth, mh = m.offsetHeight;
+    m.style.left = Math.round(Math.max(4, Math.min(innerWidth - mw - 4, r.left))) + 'px';
+    m.style.top = Math.round(r.bottom + 4 + mh <= innerHeight - 4 ? r.bottom + 4 : Math.max(4, r.top - mh - 4)) + 'px';
+  } };
+addEventListener('pointerdown', e => {    // a tap anywhere else closes the Views menu
+  const m = $('vmenu'); if (m.hidden || m.contains(e.target) || $('vbtn').contains(e.target)) return;
+  m.hidden = true; $('vbtn').setAttribute('aria-expanded', 'false');
+}, true);
 for (const b of $('vmenu').querySelectorAll('button[data-view]')) b.onclick = () => { snapView(b.dataset.view); $('vmenu').hidden = true; $('vbtn').setAttribute('aria-expanded', 'false'); };
 
 renderer.setAnimationLoop(() => { stepView(performance.now()); controls.update(); drawTriad(); sectSync(); mover.frame(); renderer.render(scene, cam); });
@@ -3061,7 +3081,10 @@ function gripDrag(k, g) {
       else { st.ox = 20; st.oy = 16; PS[ori] = N.paneFloat(PL(), k); applyLayout(); }
     }
     const s = winState(k); s.x = e.clientX - m.left - st.ox; s.y = e.clientY - m.top - st.oy;
-    st.side = N.paneSide(e.clientX - m.left, e.clientY - m.top, m.width, m.height, portrait(), 40); dropHint(st.side);
+    // an edge counts only once the finger has been away from the edges in this drag: a grip that starts in the edge zone
+    // (a pane filling the screen) does not snap on a small slip (P-2, P-12)
+    const side = N.paneSide(e.clientX - m.left, e.clientY - m.top, m.width, m.height, portrait(), 40); if (!side) st.out = true;
+    st.side = st.out ? side : ''; dropHint(st.side);
     paneApply();
   });
   const end = e => {
@@ -3125,7 +3148,7 @@ let divDrag = null, divTap = 0;
 function setSplit(x) { x = Math.min(85, Math.max(15, x)); if (lay.three) PL().split = x; else lay.split = x; applyLayout(); }
 divider.addEventListener('pointerdown', e => {
   divider.setPointerCapture(e.pointerId); divDrag = e.pointerId; e.preventDefault();
-  const t = performance.now(); if (t - divTap < 350) { divTap = 0; setSplit(50); } else divTap = t;
+  const t = performance.now(); if (t - divTap < 350) { divTap = 0; divDrag = null; setSplit(50); } else divTap = t;
 });
 divider.addEventListener('pointermove', e => {
   if (divDrag !== e.pointerId) return;
@@ -3334,7 +3357,7 @@ window.NAPKIN_DEBUG = {
   prefs: () => viewNow(), flushPrefs: () => flushPrefs(), pendingCam: () => pendingCam,
   pip: () => ({ box: null, pad: [pad.width, pad.height], dpr: devicePixelRatio || 1,
     view: [renderer.domElement.clientWidth, renderer.domElement.clientHeight], aspect: cam.aspect }), mode: () => (erasing ? 'erase' : typing ? 'type' : moving ? 'move' : dimming ? 'dim' : holing ? 'hole' : /^sh/.test(drafting || '') ? 'shape' : drafting ? 'draft' : handing ? 'hand' : 'draw'),
-  shapes: () => shapes().filter(N.isDrawn).map(x => ({ id: x.id, k: x.k, p: x.p.map(q => q.slice()), c: x.c })), shapeKind: () => ({ shLine: 'l', shRect: 'r', shCircle: 'c' })[drafting] || null, tool: () => toolNow(), picked: () => draft.picked(), points: () => draft.points(), tb: () => tb, opts: () => opts, stage: () => lay.three ? (PL().full || PL().one || null) : null, panes: () => lay.three ? JSON.parse(JSON.stringify(PL())) : null, paneOp: (op, ...a) => { setL(N['pane' + op](PL(), ...a)); return JSON.parse(JSON.stringify(PL())); }, paneUse: () => paneUse, paneLayout: L => { if (lay.three) setL(L); }, paneTab: (k, e, at) => { const w = winState(k); w.e = e; w.at = at; paneApply(); }, curLayer: () => curLayer, layerList: () => layers(), history: () => histList_(room.code), marks: () => draft.marks(), full: () => shapes(), pay: () => N.shapesPayload(payShapes(), unit, layerName), snap: () => snapOn, unit: () => unit,
+  shapes: () => shapes().filter(N.isDrawn).map(x => ({ id: x.id, k: x.k, p: x.p.map(q => q.slice()), c: x.c })), shapeKind: () => ({ shLine: 'l', shRect: 'r', shCircle: 'c' })[drafting] || null, tool: () => toolNow(), picked: () => draft.picked(), points: () => draft.points(), tb: () => tb, opts: () => opts, stage: () => lay.three ? (PL().full || PL().one || null) : null, panes: () => lay.three ? JSON.parse(JSON.stringify(PL())) : null, paneOp: (op, ...a) => { setL(N['pane' + op](PL(), ...a)); return JSON.parse(JSON.stringify(PL())); }, paneUse: () => paneUse, paneLayout: L => { if (lay.three) setL(L); }, paneTab: (k, e, at) => { const w = winState(k); w.e = e; w.at = at; paneApply(); }, paneBox: (k, b) => { Object.assign(winState(k), b); paneApply(); }, curLayer: () => curLayer, layerList: () => layers(), history: () => histList_(room.code), marks: () => draft.marks(), full: () => shapes(), pay: () => N.shapesPayload(payShapes(), unit, layerName), snap: () => snapOn, unit: () => unit,
   shapesPayload: () => N.shapesPayload(shapes(), unit), pens: () => [...document.querySelectorAll('#pens button')].filter(b => b.classList.contains('go')).map(b => b.id),
   holes: () => holes().map(h => ({ id: h.id, k: h.k, s: h.s, f: h.f, d: h.d, x: h.x, y: h.y, g: h.g })), callouts: () => N.holeCallouts(holes()).map(c => c.text),
   holeSet: () => Object.assign({ edit: holeEdit, depthKeys: holeDepth }, holeSet), labelEdit: () => labelEdit && Object.assign({ text: typed }, labelEdit),

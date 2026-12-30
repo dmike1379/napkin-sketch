@@ -396,6 +396,7 @@ export function makeMover(A) {
     if (on === M.on) { refresh(); return; }
     M.on = on;
     if (!on) { if (drag) endDrag(); if (press) { clearTimeout(press.lp); press = null; } sel = -1; }   // a held view goes free when that finger lifts
+    if (A.onToggle) A.onToggle(on);     // app.js: a 3D pane too short for the bar and the handles takes Full screen while moving
     refresh();
     if (on) A.status(A.small() ? 'Move parts is on. Snap the 3D pane to a half (drag its grip to a side) or tap its Full screen, then tap a part.' : 'Move parts: tap a part, then drag an arrow, the part or its ring. Only you see the moves.');
     else A.status(poses.some(moved) ? 'Move parts is off. Your moves stay on this device (Put all parts back to undo them).' : 'Move parts is off.');
@@ -452,7 +453,7 @@ export function makeMover(A) {
     drag = null; cancelDrag();                     // the old model's poses go with it: nothing to put back
     poses = []; sel = -1; sig = s || null;
     restored = load();
-    if (M.on && !parts().length) { M.on = false; A.status(s ? 'Move parts is off: this model is a single piece.' : 'Move parts is off: no model made of parts is showing.'); }
+    if (M.on && !parts().length) { M.on = false; if (A.onToggle) A.onToggle(false); A.status(s ? 'Move parts is off: this model is a single piece.' : 'Move parts is off: no model made of parts is showing.'); }
     refresh();
     if (restored) { A.moved(); A.status('Your moves on this model are back (' + restored + (restored === 1 ? ' part' : ' parts') + ', only on this device). Put all back undoes them.'); }
     return restored;

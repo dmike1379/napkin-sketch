@@ -161,7 +161,7 @@
       if (d.e === 'l' || d.e === 'r') { x = d.e === 'l' ? f.l : W - w - f.r; y = clamp(y0 + d.at * (y1 - y0), y0, y1); }
       else if (d.e) { x = clamp(d.at * (W - w), 0, W - w); y = d.e === 't' ? f.t + (top || 0) : H - h - f.b; }
       else { x = clamp(d.x * (W - w), 0, W - w); y = clamp(f.t + d.y * (H - h - f.t), f.t, H - h); }
-      e.style.left = Math.round(x) + 'px'; e.style.top = Math.round(y) + 'px';
+      e.style.left = Math.round(x) + 'px'; e.style.top = Math.round(y) + 'px'; e._free = f;   // the drop measures from the same insets
     }
     function drag(handle, name, e0) {
       let st = null;
@@ -176,8 +176,9 @@
       const end = e => {
         if (!st || st.id !== e.pointerId) return; const s = st; st = null; dragging = null; delete host.dataset.drop;
         if (!s.moved) { if (e.type === 'pointerup' && e0) open(name); return; }
-        const W = host.clientWidth, H = host.clientHeight, w = s.el.offsetWidth, h = s.el.offsetHeight, d = dock[name], fx = W > w ? s.el.offsetLeft / (W - w) : 0, fy = H > h ? s.el.offsetTop / (H - h) : 0;
-        d.e = s.e || ''; d.x = fx; d.y = fy; d.at = d.e === 'l' || d.e === 'r' ? fy : fx; keepDock(); layout(); layout();
+        const W = host.clientWidth, H = host.clientHeight, w = s.el.offsetWidth, h = s.el.offsetHeight, d = dock[name], fx = W > w ? s.el.offsetLeft / (W - w) : 0, f = s.el._free || { t: 0, b: 0 },
+          fy = H - h - f.t > 0 ? Math.max(0, s.el.offsetTop - f.t) / (H - h - f.t) : 0, fa = H - h - f.t - f.b > 0 ? Math.max(0, s.el.offsetTop - f.t) / (H - h - f.t - f.b) : 0;
+        d.e = s.e || ''; d.x = fx; d.y = fy; d.at = d.e === 'l' || d.e === 'r' ? Math.min(1, fa) : fx;   // put() places it from the insets (the strip on top): no jump on drop keepDock(); layout(); layout();
       };
       handle.addEventListener('pointerup', end); handle.addEventListener('pointercancel', end);
     }
