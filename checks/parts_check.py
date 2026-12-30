@@ -321,6 +321,7 @@ try:
         pg.evaluate(POST, [code, model(THREE, 'three parts', feats=BALL_FEATS)])
         check(wait_until(pg, 'NAPKIN_DEBUG.note() === "three parts" && NAPKIN_DEBUG.parts() !== null', 10), 'phone: the Parts panel shows')
         check(not pg.evaluate('NAPKIN_DEBUG.parts()')['open'], 'phone: it starts folded to a small "Parts" tab')
+        if not pg.evaluate('document.getElementById("right").offsetWidth > 0'): pg.tap('#tab_3d'); pg.wait_for_timeout(300)   # N-107: a tall phone starts on 2D; the 3D waits as a tab
         pg.tap('#pvtoggle')
         check(pg.evaluate('NAPKIN_DEBUG.parts()')['open'], 'phone: a tap opens it')
         hs = [pg.locator('#pvlist li:nth-child(%d)' % i).bounding_box()['height'] for i in (1, 2, 3)]
