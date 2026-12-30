@@ -161,7 +161,7 @@
       if (d.e === 'l' || d.e === 'r') { x = d.e === 'l' ? f.l : W - w - f.r; y = clamp(y0 + d.at * (y1 - y0), y0, y1); }
       else if (d.e) { x = clamp(d.at * (W - w), 0, W - w); y = d.e === 't' ? f.t + (top || 0) : H - h - f.b; }
       else { x = clamp(d.x * (W - w), 0, W - w); y = clamp(f.t + d.y * (H - h - f.t), f.t, H - h); }
-      e.style.left = Math.round(x) + 'px'; e.style.top = Math.round(y) + 'px'; e._free = f;   // the drop measures from the same insets
+      e.style.left = Math.round(x) + 'px'; e.style.top = Math.round(y) + 'px'; e._free = { t: f.t, b: f.b };   // the drop measures from the same insets (a copy: layout() keeps adding to free)
     }
     function drag(handle, name, e0) {
       let st = null;

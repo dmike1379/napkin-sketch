@@ -251,7 +251,13 @@ def ui(d):
         try: g.wait_for_function(js, timeout=2000); return True
         except Exception: return False
     at_min = ev('''(() => { const b = document.getElementById('tbxMin').getBoundingClientRect(), e = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2); return e ? (e.id || e.className || e.tagName) + ' at ' + Math.round(b.x) + ',' + Math.round(b.y) : 'nothing'; })()''')
-    d.tap_el('#tbxMin'); d.check(soon('() => { const m = document.getElementById("tbxMini"); return document.getElementById("tbx").hidden && m && !m.hidden && m.offsetWidth > 0; }'), 'folds to one button (under the finger: %s)' % at_min); d.shot('8_folded')
+    ev("(() => { window.__minEv = []; for (const t of ['pointerdown', 'pointerup', 'click', 'touchstart', 'touchend']) document.getElementById('tbxMin').addEventListener(t, e => window.__minEv.push(t + (e.defaultPrevented ? '!' : '')), true); })()")
+    FOLDED = '() => { const m = document.getElementById("tbxMini"); return document.getElementById("tbx").hidden && m && !m.hidden && m.offsetWidth > 0; }'
+    d.tap_el('#tbxMin'); ok_fold = soon(FOLDED); evs = ev('window.__minEv'); again = ''
+    # the test's synthetic touch tap sometimes gets no click from Chrome right after the drag (about 1 run in 3 here, with the
+    # toolbox code before N-107 too); then one more tap, and the message says so
+    if not ok_fold and 'click' not in evs: d.tap_el('#tbxMin'); ok_fold = soon(FOLDED); again = '; no click on the first tap, folded on the second'
+    d.check(ok_fold, 'folds to one button (under the finger: %s; events %s; shut %s%s)' % (at_min, evs, ev('NAPKIN_DEBUG.tb().dock().tbx.shut'), again)); d.shot('8_folded')
     d.tap_el('#tbxMini'); d.check(soon('() => !document.getElementById("tbx").hidden && document.getElementById("tbx").offsetWidth > 0'), 'one tap opens it again')
     grip(L['x'] + L['width'] - 3, L['y'] + 30); d.check(e()['e'] == 'r', 'docks right')
     # tool options
